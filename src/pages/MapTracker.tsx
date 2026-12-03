@@ -91,8 +91,17 @@ interface LiveTrainStatus {
   currentStationCode?: string;
 }
 
-type CategoryFilter = 'ALL' | 'PREMIUM' | 'SUPERFAST' | 'EXPRESS' | 'PASSENGER';
+type CategoryFilter = 'ALL' | 'VANDE' | 'ELITE' | 'SUPERFAST' | 'EXPRESS' | 'PASSENGER' | 'SPECIAL';
 type DelayFilter = 'ALL' | 'ON_TIME' | 'DELAYED';
+
+const RADAR_LEGEND: { key: CategoryFilter; label: string; color: string }[] = [
+  { key: 'VANDE', label: 'Vande Bharat', color: '#06b6d4' },
+  { key: 'ELITE', label: 'Raj / Shatabdi', color: '#a855f7' },
+  { key: 'SUPERFAST', label: 'Superfast', color: '#f59e0b' },
+  { key: 'EXPRESS', label: 'Express', color: '#f97316' },
+  { key: 'PASSENGER', label: 'Local / MEMU', color: '#10b981' },
+  { key: 'SPECIAL', label: 'Special (0x)', color: '#ec4899' },
+];
 
 const CLIENT_CACHE_TTL_MS = 3 * 60 * 1000;
 const RADAR_DEBOUNCE_MS = 900;
@@ -107,54 +116,50 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function getArrowColor(pin: RadarTrainPin): string {
-  const delay = pin.delayMinutes ?? 0;
-  const type = (pin.trainType || '').toUpperCase();
-  if (delay > 45) return '#fb7185'; // rose-400
-  if (delay > 10) return '#f59e0b'; // amber-500
+function classifyPinCategory(pin: RadarTrainPin): Exclude<CategoryFilter, 'ALL'> {
+  const num = (pin.trainNumber || '').trim();
+  const type = `${pin.trainType || ''} ${pin.trainName || ''}`.toUpperCase();
+  if (type.includes('VANDE') || type.includes('TEJAS') || type.includes('GATIMAAN')) {
+    return 'VANDE';
+  }
   if (
-    type.includes('VANDE') ||
     type.includes('RAJDHANI') ||
     type.includes('SHATABDI') ||
     type.includes('DURONTO') ||
-    type.includes('TEJAS')
+    type.includes('HUMSAFAR') ||
+    type.includes('GARIB')
   ) {
-    return '#38bdf8'; // sky-400
+    return 'ELITE';
   }
-  return '#f97316'; // orange-500 (RailRadar signature warm arrow)
+  if (
+    type.includes('MEMU') ||
+    type.includes('DEMU') ||
+    type.includes('MMTS') ||
+    type.includes('PASS') ||
+    type.includes('LOCAL') ||
+    type.includes('EMU') ||
+    /^[45679]\d{4}$/.test(num)
+  ) {
+    return 'PASSENGER';
+  }
+  if (num.startsWith('0') || type.includes('SPECIAL') || type.includes('SPL')) {
+    return 'SPECIAL';
+  }
+  if (type.includes('SF') || type.includes('SUPERFAST') || type.includes('AC EXP') || num.startsWith('12') || num.startsWith('22') || num.startsWith('20')) {
+    return 'SUPERFAST';
+  }
+  return 'EXPRESS';
+}
+
+function getArrowColor(pin: RadarTrainPin): string {
+  const cat = classifyPinCategory(pin);
+  const found = RADAR_LEGEND.find((item) => item.key === cat);
+  return found ? found.color : '#f97316';
 }
 
 function matchesCategoryFilter(pin: RadarTrainPin, filter: CategoryFilter): boolean {
   if (filter === 'ALL') return true;
-  const type = `${pin.trainType || ''} ${pin.trainName || ''}`.toUpperCase();
-  if (filter === 'PREMIUM') {
-    return (
-      type.includes('VANDE') ||
-      type.includes('RAJDHANI') ||
-      type.includes('SHATABDI') ||
-      type.includes('DURONTO') ||
-      type.includes('TEJAS') ||
-      type.includes('GARIB') ||
-      type.includes('HUMSAFAR') ||
-      type.includes('GATIMAAN')
-    );
-  }
-  if (filter === 'SUPERFAST') {
-    return type.includes('SF') || type.includes('SUPERFAST') || type.includes('AC EXP');
-  }
-  if (filter === 'PASSENGER') {
-    return (
-      type.includes('MEMU') ||
-      type.includes('DEMU') ||
-      type.includes('PASS') ||
-      type.includes('LOCAL') ||
-      type.includes('EMU')
-    );
-  }
-  return (
-    !matchesCategoryFilter(pin, 'PREMIUM') &&
-    !matchesCategoryFilter(pin, 'PASSENGER')
-  );
+  return classifyPinCategory(pin) === filter;
 }
 
 function matchesDelayFilter(pin: RadarTrainPin, filter: DelayFilter): boolean {
@@ -290,8 +295,14 @@ const MapTracker: React.FC = () => {
         });
         lastFetchedCenterRef.current = { lat: center.lat, lng: center.lng, zoom };
         setRadarData(data);
+        setRadarError(null);
       } catch (err: any) {
-        if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') {
+        if (
+          err?.name === 'CanceledError' ||
+          err?.name === 'AbortError' ||
+          err?.code === 'ERR_CANCELED' ||
+          String(err?.message || '').toLowerCase().includes('canceled')
+        ) {
           return;
         }
         setRadarError(
@@ -741,55 +752,94 @@ const MapTracker: React.FC = () => {
       {/* Interactive Dark Radar Map Canvas (OSM tiles styled in dark mode) */}
       <div ref={mapContainerRef} className="radar-dark-map w-full h-full z-0" />
 
-      {/* Top Left HUD Pill: Regional Radar Status or Locked Train Back Action */}
-      <div className="absolute top-3 left-3 right-14 z-[450] flex flex-wrap items-center gap-2 pointer-events-none">
+      {/* Top HUD Stack: Regional Radar Status + Train Color Legend */}
+      <div className="absolute top-3 left-3 right-14 z-[450] flex flex-col items-start gap-1.5 pointer-events-none">
         {!lockedTrainNumber ? (
-          <div className="pointer-events-auto flex items-center gap-2.5 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 text-slate-100 px-3.5 py-2 rounded-xl shadow-lg">
-            <span className="relative flex h-2.5 w-2.5">
-              <span
-                className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                  radarLoading ? 'bg-amber-400' : 'bg-emerald-400'
-                }`}
-              />
-              <span
-                className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
-                  radarLoading ? 'bg-amber-500' : 'bg-emerald-500'
-                }`}
-              />
-            </span>
-            <div className="text-xs leading-tight">
-              <div className="font-semibold flex items-center gap-1.5">
-                <Radio className="w-3.5 h-3.5 text-sky-400" />
-                <span>
-                  {radarData?.hubCode
-                    ? `Radar Sector: ${radarData.hubCode} • ${radarData.hubName}`
-                    : 'Regional Live Radar'}
-                </span>
+          <>
+            <div className="pointer-events-auto flex items-center gap-2.5 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 text-slate-100 px-3.5 py-2 rounded-xl shadow-lg">
+              <span className="relative flex h-2.5 w-2.5">
+                <span
+                  className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                    radarLoading ? 'bg-amber-400' : 'bg-emerald-400'
+                  }`}
+                />
+                <span
+                  className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                    radarLoading ? 'bg-amber-500' : 'bg-emerald-500'
+                  }`}
+                />
+              </span>
+              <div className="text-xs leading-tight">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <Radio className="w-3.5 h-3.5 text-sky-400" />
+                  <span>
+                    {radarData?.hubCode
+                      ? `Radar Sector: ${radarData.hubCode} • ${radarData.hubName}`
+                      : 'Regional Live Radar'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                  <span>{filteredRadarTrains.length} trains plotted</span>
+                  <span>•</span>
+                  <span>Zoom {currentZoom}x</span>
+                  {radarData?.cacheHit && (
+                    <>
+                      <span>•</span>
+                      <span className="text-emerald-400 font-medium">Cached (0 API cost)</span>
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
-                <span>{filteredRadarTrains.length} trains plotted</span>
-                <span>•</span>
-                <span>Zoom {currentZoom}x</span>
-                {radarData?.cacheHit && (
-                  <>
-                    <span>•</span>
-                    <span className="text-emerald-400 font-medium">Cached (0 API cost)</span>
-                  </>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => executeRadarScan({ force: true })}
+                disabled={radarLoading}
+                title="Rescan current map sector"
+                className="ml-1 p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${radarLoading ? 'animate-spin' : ''}`}
+                />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => executeRadarScan({ force: true })}
-              disabled={radarLoading}
-              title="Rescan current map sector"
-              className="ml-1 p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${radarLoading ? 'animate-spin' : ''}`}
-              />
-            </button>
-          </div>
+
+            {/* Interactive Top Arrow Color Legend */}
+            <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto max-w-full bg-slate-950/85 backdrop-blur-md border border-slate-800/90 px-2.5 py-1.5 rounded-xl shadow-md no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setCategoryFilter('ALL')}
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap transition cursor-pointer ${
+                  categoryFilter === 'ALL'
+                    ? 'bg-slate-100 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                All
+              </button>
+              {RADAR_LEGEND.map((item) => {
+                const isSelected = categoryFilter === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() =>
+                      setCategoryFilter((prev) => (prev === item.key ? 'ALL' : item.key))
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap border transition cursor-pointer ${
+                      isSelected
+                        ? 'bg-slate-800 border-white/60 text-white shadow'
+                        : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill={item.color}>
+                      <polygon points="12,2 20,20 12,16 4,20" />
+                    </svg>
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
         ) : (
           <div className="pointer-events-auto flex items-center gap-2 bg-slate-900/95 backdrop-blur-md border border-sky-500/40 text-white px-3.5 py-2 rounded-xl shadow-lg">
             <button
@@ -1003,10 +1053,12 @@ const MapTracker: React.FC = () => {
                 {(
                   [
                     ['ALL', 'All'],
-                    ['PREMIUM', 'Vande / Raj'],
+                    ['VANDE', 'Vande Bharat'],
+                    ['ELITE', 'Raj / Shatabdi'],
                     ['SUPERFAST', 'Superfast'],
                     ['EXPRESS', 'Express'],
-                    ['PASSENGER', 'Local/MEMU'],
+                    ['PASSENGER', 'Local / MEMU'],
+                    ['SPECIAL', 'Special (0x)'],
                   ] as [CategoryFilter, string][]
                 ).map(([key, label]) => (
                   <button
