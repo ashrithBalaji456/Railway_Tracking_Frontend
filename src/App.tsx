@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import BottomNavDock from './components/BottomNavDock';
 import Footer from './components/Footer';
 import Home from './pages/Home';
+import ExploreHub from './pages/ExploreHub';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import ForgotPassword from './pages/ForgotPassword';
@@ -26,6 +27,66 @@ import InAppNotificationToast from './components/InAppNotificationToast';
 import ActiveAlarmBanner from './components/ActiveAlarmBanner';
 import PermissionPromptBanner from './components/PermissionPromptBanner';
 import WelcomeGuideModal from './components/WelcomeGuideModal';
+
+function AppLayout({
+  isGuideOpen,
+  setIsGuideOpen,
+}: {
+  isGuideOpen: boolean;
+  setIsGuideOpen: (open: boolean) => void;
+}) {
+  const location = useLocation();
+  const isFullPageCanvas =
+    location.pathname.startsWith('/map') ||
+    location.pathname.startsWith('/explore');
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 selection:bg-indigo-650 selection:text-white">
+      <Navbar />
+
+      <main
+        className={
+          isFullPageCanvas
+            ? 'flex-grow w-full'
+            : 'flex-grow max-w-7xl w-full mx-auto px-2 sm:px-6 lg:px-8 py-3 sm:py-8'
+        }
+      >
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/explore" element={<ExploreHub />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/stations" element={<StationExplorer />} />
+          <Route path="/trains/:trainNumber" element={<TrainDetails />} />
+          <Route path="/map" element={<MapTracker />} />
+          <Route path="/favorites" element={<ProtectedRoute><Favorites /></ProtectedRoute>} />
+          <Route path="/alerts" element={<ProtectedRoute><Favorites /></ProtectedRoute>} />
+          <Route path="/reminders" element={<PnrStatus />} />
+          <Route path="/journey" element={<JourneyPlanner />} />
+          <Route path="/trains-between" element={<TrainsBetweenStations />} />
+          <Route path="/pnr" element={<PnrStatus />} />
+          <Route path="/disruptions" element={<DisruptionsPage />} />
+          <Route path="/blogs" element={<Blogs />} />
+          <Route path="/blogs/:slug" element={<BlogDetail />} />
+          <Route path="/history" element={<SearchHistoryPage />} />
+        </Routes>
+      </main>
+
+      {!isFullPageCanvas && <Footer />}
+      <div className="h-20 sm:h-24 shrink-0" aria-hidden="true" />
+      <BottomNavDock />
+      <RailAiWidget />
+      <InAppNotificationToast />
+      <PermissionPromptBanner />
+      <WelcomeGuideModal
+        isOpen={isGuideOpen}
+        onClose={() => setIsGuideOpen(false)}
+        onMarkAsRead={() => setIsGuideOpen(false)}
+      />
+    </div>
+  );
+}
 
 export default function App() {
   const [isGuideOpen, setIsGuideOpen] = useState(false);
@@ -53,43 +114,7 @@ export default function App() {
       <Router>
         <AndroidBackButtonHandler />
         <ActiveAlarmBanner />
-        <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 selection:bg-indigo-650 selection:text-white">
-          <Navbar />
-          
-          <main className="flex-grow max-w-7xl w-full mx-auto px-2 sm:px-6 lg:px-8 py-3 sm:py-8">
-            <Routes>
-              <Route path="/" element={<Home />} />
-              <Route path="/login" element={<Login />} />
-              <Route path="/register" element={<Register />} />
-              <Route path="/forgot-password" element={<ForgotPassword />} />
-              <Route path="/stations" element={<StationExplorer />} />
-              <Route path="/trains/:trainNumber" element={<TrainDetails />} />
-              <Route path="/map" element={<MapTracker />} />
-              <Route path="/favorites" element={<ProtectedRoute><Favorites /></ProtectedRoute>} />
-              <Route path="/alerts" element={<ProtectedRoute><Favorites /></ProtectedRoute>} />
-              <Route path="/reminders" element={<PnrStatus />} />
-              <Route path="/journey" element={<JourneyPlanner />} />
-              <Route path="/trains-between" element={<TrainsBetweenStations />} />
-              <Route path="/pnr" element={<PnrStatus />} />
-              <Route path="/disruptions" element={<DisruptionsPage />} />
-              <Route path="/blogs" element={<Blogs />} />
-              <Route path="/blogs/:slug" element={<BlogDetail />} />
-              <Route path="/history" element={<SearchHistoryPage />} />
-            </Routes>
-          </main>
-
-          <Footer />
-          <div className="h-20 sm:h-24 shrink-0" aria-hidden="true" />
-          <BottomNavDock />
-          <RailAiWidget />
-          <InAppNotificationToast />
-          <PermissionPromptBanner />
-          <WelcomeGuideModal
-            isOpen={isGuideOpen}
-            onClose={() => setIsGuideOpen(false)}
-            onMarkAsRead={() => setIsGuideOpen(false)}
-          />
-        </div>
+        <AppLayout isGuideOpen={isGuideOpen} setIsGuideOpen={setIsGuideOpen} />
       </Router>
     </LanguageProvider>
   );

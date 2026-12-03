@@ -1,514 +1,1172 @@
-import { useEffect, useRef, useState } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import L from 'leaflet';
-import { Search, Train, RefreshCw, AlertCircle, MapPin, ArrowLeft } from 'lucide-react';
-import api from '../services/api';
+import 'leaflet/dist/leaflet.css';
+import {
+  Search,
+  Crosshair,
+  SlidersHorizontal,
+  X,
+  Radio,
+  Gauge,
+  Clock,
+  MapPin,
+  Train,
+  RefreshCw,
+  ArrowLeft,
+  Compass,
+  Zap,
+  AlertTriangle,
+  ChevronRight,
+} from 'lucide-react';
+import api, { getViewportRadar } from '../services/api';
 import { getStationDisplayName } from '../utils/stationUtils';
+import { searchTrainsFast } from '../utils/stationSearchHelper';
 
-export default function MapTracker() {
-  const navigate = useNavigate();
+interface RadarHub {
+  stationCode: string;
+  stationName: string;
+  category?: string;
+  latitude: number;
+  longitude: number;
+}
+
+interface RadarTrainPin {
+  trainNumber: string;
+  trainName: string;
+  trainType?: string;
+  sourceStation?: string;
+  destinationStation?: string;
+  nearStationCode?: string;
+  nearStationName?: string;
+  latitude: number;
+  longitude: number;
+  bearingDegrees: number;
+  delayMinutes?: number;
+  isHalt?: boolean;
+  liveStatus?: string;
+  scheduledTime?: string;
+}
+
+interface RadarResponse {
+  hubCode?: string;
+  hubName?: string;
+  hubLat?: number;
+  hubLng?: number;
+  cacheHit?: boolean;
+  fetchedAtEpochMs?: number;
+  visibleHubs?: RadarHub[];
+  trains?: RadarTrainPin[];
+}
+
+interface TrainSearchItem {
+  trainNumber: string;
+  trainName: string;
+  sourceStation?: string;
+  destinationStation?: string;
+  trainType?: string;
+}
+
+interface RouteStation {
+  sequenceNumber: number;
+  stationCode: string;
+  stationName: string;
+  latitude?: number;
+  longitude?: number;
+  isHalt?: boolean;
+  haltMinutes?: number;
+  arrivalTime?: string;
+  departureTime?: string;
+}
+
+interface LiveTrainStatus {
+  trainNumber: string;
+  trainName: string;
+  runStatus?: string;
+  lastLocationInfo?: string;
+  delayMinutes?: number;
+  speed?: number;
+  latitude?: number;
+  longitude?: number;
+  currentStationCode?: string;
+}
+
+type CategoryFilter = 'ALL' | 'PREMIUM' | 'SUPERFAST' | 'EXPRESS' | 'PASSENGER';
+type DelayFilter = 'ALL' | 'ON_TIME' | 'DELAYED';
+
+const CLIENT_CACHE_TTL_MS = 3 * 60 * 1000;
+const RADAR_DEBOUNCE_MS = 900;
+const INDIA_CENTER: [number, number] = [22.5937, 78.9629];
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getArrowColor(pin: RadarTrainPin): string {
+  const delay = pin.delayMinutes ?? 0;
+  const type = (pin.trainType || '').toUpperCase();
+  if (delay > 45) return '#fb7185'; // rose-400
+  if (delay > 10) return '#f59e0b'; // amber-500
+  if (
+    type.includes('VANDE') ||
+    type.includes('RAJDHANI') ||
+    type.includes('SHATABDI') ||
+    type.includes('DURONTO') ||
+    type.includes('TEJAS')
+  ) {
+    return '#38bdf8'; // sky-400
+  }
+  return '#f97316'; // orange-500 (RailRadar signature warm arrow)
+}
+
+function matchesCategoryFilter(pin: RadarTrainPin, filter: CategoryFilter): boolean {
+  if (filter === 'ALL') return true;
+  const type = `${pin.trainType || ''} ${pin.trainName || ''}`.toUpperCase();
+  if (filter === 'PREMIUM') {
+    return (
+      type.includes('VANDE') ||
+      type.includes('RAJDHANI') ||
+      type.includes('SHATABDI') ||
+      type.includes('DURONTO') ||
+      type.includes('TEJAS') ||
+      type.includes('GARIB') ||
+      type.includes('HUMSAFAR') ||
+      type.includes('GATIMAAN')
+    );
+  }
+  if (filter === 'SUPERFAST') {
+    return type.includes('SF') || type.includes('SUPERFAST') || type.includes('AC EXP');
+  }
+  if (filter === 'PASSENGER') {
+    return (
+      type.includes('MEMU') ||
+      type.includes('DEMU') ||
+      type.includes('PASS') ||
+      type.includes('LOCAL') ||
+      type.includes('EMU')
+    );
+  }
+  return (
+    !matchesCategoryFilter(pin, 'PREMIUM') &&
+    !matchesCategoryFilter(pin, 'PASSENGER')
+  );
+}
+
+function matchesDelayFilter(pin: RadarTrainPin, filter: DelayFilter): boolean {
+  if (filter === 'ALL') return true;
+  const delay = pin.delayMinutes ?? 0;
+  if (filter === 'ON_TIME') return delay <= 10;
+  return delay > 10;
+}
+
+const MapTracker: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const trainParam = searchParams.get('train') || '';
+  const initialTrainParam = searchParams.get('train') || '';
 
-  const [query, setQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [selectedTrain, setSelectedTrain] = useState<any>(null);
-  
-  const [routeData, setRouteData] = useState<any>(null);
-  const [liveData, setLiveData] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  const [syncState, setSyncState] = useState<'IDLE' | 'CONNECTING' | 'CONNECTED' | 'POLLING'>('IDLE');
-  const sseRef = useRef<EventSource | null>(null);
-  const intervalRef = useRef<number | null>(null);
-
-  // Map references
-  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const stationsGroupRef = useRef<L.LayerGroup | null>(null);
-  const trainGroupRef = useRef<L.LayerGroup | null>(null);
-  const polylineRef = useRef<L.Polyline | null>(null);
+  const radarLayerRef = useRef<L.LayerGroup | null>(null);
+  const lockedLayerRef = useRef<L.LayerGroup | null>(null);
+  const userLocationLayerRef = useRef<L.LayerGroup | null>(null);
 
-  // Initialize Map
+  const clientRadarCacheRef = useRef<
+    Map<string, { data: RadarResponse; fetchedAt: number }>
+  >(new Map());
+  const lastFetchedCenterRef = useRef<{ lat: number; lng: number; zoom: number } | null>(
+    null
+  );
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
+
+  // Regional radar state
+  const [radarData, setRadarData] = useState<RadarResponse | null>(null);
+  const [radarLoading, setRadarLoading] = useState(false);
+  const [radarError, setRadarError] = useState<string | null>(null);
+  const [selectedRadarPin, setSelectedRadarPin] = useState<RadarTrainPin | null>(null);
+  const [currentZoom, setCurrentZoom] = useState<number>(5);
+
+  // Filters & floating controls
+  const [showFilters, setShowFilters] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('ALL');
+  const [delayFilter, setDelayFilter] = useState<DelayFilter>('ALL');
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState<string | null>(null);
+
+  // Search state (0 API calls — local compressed catalog)
+  const [searchQuery, setSearchQuery] = useState(initialTrainParam);
+  const [searchResults, setSearchResults] = useState<TrainSearchItem[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  // Single-train locked tracking mode
+  const [lockedTrainNumber, setLockedTrainNumber] = useState<string>(initialTrainParam);
+  const [lockedTrainMeta, setLockedTrainMeta] = useState<TrainSearchItem | null>(null);
+  const [routeStations, setRouteStations] = useState<RouteStation[]>([]);
+  const [liveStatus, setLiveStatus] = useState<LiveTrainStatus | null>(null);
+  const [liveModeLoading, setLiveModeLoading] = useState(false);
+  const [liveStreamConnected, setLiveStreamConnected] = useState(false);
+
+  const filteredRadarTrains = useMemo(() => {
+    const raw = radarData?.trains || [];
+    return raw.filter(
+      (pin) =>
+        matchesCategoryFilter(pin, categoryFilter) &&
+        matchesDelayFilter(pin, delayFilter)
+    );
+  }, [radarData, categoryFilter, delayFilter]);
+
+  const executeRadarScan = useCallback(
+    async (options?: { force?: boolean; explicitHub?: string }) => {
+      const map = mapRef.current;
+      if (!map || lockedTrainNumber) return;
+
+      const bounds = map.getBounds();
+      const center = map.getCenter();
+      const zoom = map.getZoom();
+      setCurrentZoom(zoom);
+
+      const minLat = Number(bounds.getSouth().toFixed(3));
+      const maxLat = Number(bounds.getNorth().toFixed(3));
+      const minLng = Number(bounds.getWest().toFixed(3));
+      const maxLng = Number(bounds.getEast().toFixed(3));
+
+      // Skip micro-pans unless forced or explicit hub selected
+      if (!options?.force && !options?.explicitHub && lastFetchedCenterRef.current) {
+        const prev = lastFetchedCenterRef.current;
+        const threshold = zoom >= 8 ? 0.12 : 0.45;
+        const dLat = Math.abs(center.lat - prev.lat);
+        const dLng = Math.abs(center.lng - prev.lng);
+        const dZoom = Math.abs(zoom - prev.zoom);
+        if (dLat < threshold && dLng < threshold && dZoom < 2) {
+          return;
+        }
+      }
+
+      const gridKey = options?.explicitHub
+        ? `hub:${options.explicitHub}`
+        : `g:${Math.round(center.lat * 2) / 2},${Math.round(center.lng * 2) / 2}:z${
+            zoom >= 8 ? 'in' : 'out'
+          }`;
+
+      if (!options?.force) {
+        const cached = clientRadarCacheRef.current.get(gridKey);
+        if (cached && Date.now() - cached.fetchedAt < CLIENT_CACHE_TTL_MS) {
+          setRadarData(cached.data);
+          setRadarError(null);
+          lastFetchedCenterRef.current = { lat: center.lat, lng: center.lng, zoom };
+          return;
+        }
+      }
+
+      if (activeAbortRef.current) {
+        activeAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      activeAbortRef.current = controller;
+
+      setRadarLoading(true);
+      setRadarError(null);
+
+      try {
+        const payload = await getViewportRadar(
+          {
+            minLat,
+            maxLat,
+            minLng,
+            maxLng,
+            hub: options?.explicitHub,
+          },
+          controller.signal
+        );
+
+        const data: RadarResponse = payload || {};
+        clientRadarCacheRef.current.set(gridKey, {
+          data,
+          fetchedAt: Date.now(),
+        });
+        lastFetchedCenterRef.current = { lat: center.lat, lng: center.lng, zoom };
+        setRadarData(data);
+      } catch (err: any) {
+        if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') {
+          return;
+        }
+        setRadarError(
+          err?.response?.data?.message ||
+            'Unable to scan live radar for this sector right now.'
+        );
+      } finally {
+        setRadarLoading(false);
+      }
+    },
+    [lockedTrainNumber]
+  );
+
+  // Initialize Leaflet map once
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
-    // Center on India
     const map = L.map(mapContainerRef.current, {
-      zoomControl: false // Custom zoom position later or default
-    }).setView([20.5937, 78.9629], 5);
+      center: INDIA_CENTER,
+      zoom: 5,
+      minZoom: 4,
+      maxZoom: 16,
+      zoomControl: false,
+      attributionControl: true,
+    });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors'
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; OpenStreetMap &copy; CARTO',
+      subdomains: 'abcd',
+      maxZoom: 19,
     }).addTo(map);
 
-    L.control.zoom({ position: 'bottomright' }).addTo(map);
+    L.control.zoom({ position: 'topright' }).addTo(map);
+
+    const radarLayer = L.layerGroup().addTo(map);
+    const lockedLayer = L.layerGroup().addTo(map);
+    const userLayer = L.layerGroup().addTo(map);
 
     mapRef.current = map;
-    stationsGroupRef.current = L.layerGroup().addTo(map);
-    trainGroupRef.current = L.layerGroup().addTo(map);
+    radarLayerRef.current = radarLayer;
+    lockedLayerRef.current = lockedLayer;
+    userLocationLayerRef.current = userLayer;
 
     return () => {
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current);
       }
+      if (activeAbortRef.current) {
+        activeAbortRef.current.abort();
+      }
+      map.remove();
+      mapRef.current = null;
+      radarLayerRef.current = null;
+      lockedLayerRef.current = null;
+      userLocationLayerRef.current = null;
     };
   }, []);
 
-  const formatDelay = (minutes: number) => {
-    if (!minutes || minutes <= 0) return 'On Time';
-    const hrs = Math.floor(minutes / 60);
-    const mins = minutes % 60;
-    return hrs > 0 ? `${hrs} hr${hrs > 1 ? 's' : ''} ${mins} min${mins > 1 ? 's' : ''} (${minutes} mins)` : `${mins} mins`;
-  };
-
-  const formatDelayForPopup = (minutes: number) => {
-    if (!minutes || minutes <= 0) return '<span style="color: #16A34A; font-weight: bold;">On Time</span>';
-    const hrs = Math.floor(minutes / 60);
-    const mins = minutes % 60;
-    const timeStr = hrs > 0 ? `${hrs} hr${hrs > 1 ? 's' : ''} ${mins} min${mins > 1 ? 's' : ''}` : `${mins} mins`;
-    return `<span style="color: #DC2626; font-weight: bold;">${timeStr} (${minutes} mins)</span>`;
-  };
-
-  // Handle Map container resize and invalidate Leaflet size
+  // Bind debounced moveend listener & run initial radar scan
   useEffect(() => {
     const map = mapRef.current;
-    const container = mapContainerRef.current;
-    if (!map || !container) return;
+    if (!map) return;
 
-    const resizeObserver = new ResizeObserver(() => {
-      map.invalidateSize();
-    });
+    const handleMoveEnd = () => {
+      if (lockedTrainNumber) return;
+      setCurrentZoom(map.getZoom());
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        executeRadarScan();
+      }, RADAR_DEBOUNCE_MS);
+    };
 
-    resizeObserver.observe(container);
+    map.on('moveend', handleMoveEnd);
+
+    if (!lockedTrainNumber) {
+      executeRadarScan();
+    }
 
     return () => {
-      resizeObserver.unobserve(container);
+      map.off('moveend', handleMoveEnd);
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
     };
-  }, [routeData]);
+  }, [lockedTrainNumber, executeRadarScan]);
 
-  // Debounced Search with stale-request protection
+  // Render Regional Radar hubs & directional arrows
   useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      setSearchResults([]);
-      return;
-    }
+    const layer = radarLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
 
-    const controller = new AbortController();
-    const delayDebounce = setTimeout(async () => {
-      try {
-        const response: any = await api.get(`/api/v1/trains?query=${encodeURIComponent(trimmed)}`, {
-          signal: controller.signal
-        });
-        if (response?.success && response?.data) {
-          setSearchResults(response.data);
-        }
-      } catch (err: any) {
-        if (err?.name !== 'CanceledError' && err?.name !== 'AbortError') {
-          console.error('Error searching trains', err);
-        }
-      }
-    }, 250);
+    if (lockedTrainNumber || !radarData) return;
 
-    return () => {
-      clearTimeout(delayDebounce);
-      controller.abort();
-    };
-  }, [query]);
-
-  // Load selected train route and live status
-  useEffect(() => {
-    if (!trainParam) {
-      setSyncState('IDLE');
-      setSelectedTrain(null);
-      setRouteData(null);
-      setLiveData(null);
-      return;
-    }
-
-    const fetchMapTelemetry = async () => {
-      setLoading(true);
-      setError('');
-      try {
-        // 1. Fetch details
-        const detailsResp: any = await api.get(`/api/v1/trains/${trainParam}`);
-        if (detailsResp.success) {
-          setSelectedTrain(detailsResp.data);
-        }
-
-        // 2. Fetch complete route geometry
-        const routeResp: any = await api.get(`/api/v1/trains/${trainParam}/route`);
-        if (routeResp.success) {
-          setRouteData(routeResp.data);
-        }
-      } catch (err: any) {
-        setError(err.message || 'Failed to retrieve train map telemetry');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchMapTelemetry();
-
-    // Setup Live Updates via SSE + Polling Fallback
-    setSyncState('CONNECTING');
-    
-    const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://railway-tracking-backend-gwa2.onrender.com';
-    const sse = new EventSource(`${API_BASE_URL}/api/v1/live-updates/${trainParam}`);
-    sseRef.current = sse;
-
-    sse.addEventListener('live-update', (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        setLiveData(data);
-        setSyncState('CONNECTED');
-      } catch (err) {
-        console.error('Error parsing live update event data', err);
-      }
-    });
-
-    const startPolling = () => {
-      const poll = async () => {
-        try {
-          const response: any = await api.get(`/api/v1/trains/${trainParam}/live`);
-          if (response.success && response.data) {
-            setLiveData(response.data);
-          }
-        } catch (err) {
-          console.error('REST polling fallback error', err);
-        }
-      };
-      poll(); // initial call
-      intervalRef.current = window.setInterval(poll, 10000);
-    };
-
-    sse.onerror = (err) => {
-      console.warn('SSE stream failed on map. Switching to fallback REST polling.', err);
-      sse.close();
-      sseRef.current = null;
-      setSyncState('POLLING');
-      startPolling();
-    };
-
-    return () => {
-      if (sseRef.current) {
-        sseRef.current.close();
-        sseRef.current = null;
-      }
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-    };
-  }, [trainParam]);
-
-  // Render Route and Live Position on Map
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !routeData) return;
-
-    // Clear previous layers
-    if (stationsGroupRef.current) stationsGroupRef.current.clearLayers();
-    if (trainGroupRef.current) trainGroupRef.current.clearLayers();
-    if (polylineRef.current) {
-      polylineRef.current.remove();
-      polylineRef.current = null;
-    }
-
-    // Filter stations that have valid coordinates
-    const pathCoordinates: L.LatLngExpression[] = [];
-    const bounds: L.LatLngBounds = L.latLngBounds([]);
-
-    // Draw Station Markers
-    routeData.stations.forEach((s: any) => {
-      if (s.latitude && s.longitude) {
-        const pos: L.LatLngExpression = [s.latitude, s.longitude];
-        pathCoordinates.push(pos);
-        bounds.extend(pos);
-
-        // Customize marker based on halt status
-        const color = s.isHalt ? '#10B981' : '#64748B'; // Emerald vs Slate
-        const radius = s.isHalt ? 6 : 4;
-
-        const stationMarker = L.circleMarker(pos, {
-          radius,
-          fillColor: color,
-          color: '#0F172A', // border slate-900
-          weight: 2,
-          opacity: 1,
-          fillOpacity: 0.9
-        });
-
-        // Add popup details
-        stationMarker.bindPopup(`
-          <div style="font-family: sans-serif; color: #1E293B;">
-            <div style="font-weight: bold; font-size: 14px;">${s.stationName} (${s.stationCode})</div>
-            <div style="font-size: 11px; color: #64748B; margin-top: 2px;">Sequence Stop: #${s.sequenceNumber}</div>
-            <div style="margin-top: 6px; font-size: 12px; font-weight: 550;">
-              ${s.isHalt 
-                ? `Halt Duration: ${s.haltMinutes} mins<br/>Scheduled Arr: ${s.arrivalTime?.substring(0,5)} | Dep: ${s.departureTime?.substring(0,5)}` 
-                : 'Pass-Through (No Halt)'
-              }
-            </div>
-          </div>
-        `);
-
-        if (stationsGroupRef.current) {
-          stationsGroupRef.current.addLayer(stationMarker);
-        }
-      }
-    });
-
-    // Draw Route Polyline
-    if (pathCoordinates.length > 1) {
-      polylineRef.current = L.polyline(pathCoordinates, {
-        color: '#6366F1', // indigo-500
-        weight: 3.5,
-        opacity: 0.7,
-        dashArray: '2, 6'
-      }).addTo(map);
-    }
-
-    // Draw Current Live Train Position
-    let trainPos: L.LatLngExpression | null = null;
-    if (liveData) {
-      if (liveData.latitude && liveData.longitude) {
-        trainPos = [liveData.latitude, liveData.longitude];
-      } else if (liveData.currentStationCode && routeData && routeData.stations) {
-        const currentStation = routeData.stations.find(
-          (s: any) => s.stationCode.toUpperCase() === liveData.currentStationCode.toUpperCase()
-        );
-        if (currentStation && currentStation.latitude && currentStation.longitude) {
-          trainPos = [currentStation.latitude, currentStation.longitude];
-        }
-      }
-    }
-
-    if (trainPos) {
-      bounds.extend(trainPos);
-
-      // Stylized Pulsing SVG Train Icon
-      const trainIcon = L.divIcon({
-        className: 'custom-train-marker',
-        html: `
-          <div class="relative flex items-center justify-center w-10 h-10">
-            <span class="absolute inline-flex h-full w-full rounded-full bg-indigo-500 opacity-30 animate-ping"></span>
-            <div class="relative flex items-center justify-center w-8 h-8 rounded-full bg-indigo-650 border border-slate-100 text-white shadow-lg">
-              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-              </svg>
-            </div>
-          </div>
-        `,
-        iconSize: [40, 40],
-        iconAnchor: [20, 20]
+    const hubs = radarData.visibleHubs || [];
+    hubs.forEach((hub) => {
+      const isFocal = hub.stationCode === radarData.hubCode;
+      const hubMarker = L.circleMarker([hub.latitude, hub.longitude], {
+        radius: isFocal ? 7 : 4.5,
+        color: isFocal ? '#38bdf8' : '#64748b',
+        weight: isFocal ? 2 : 1.2,
+        fillColor: isFocal ? '#0ea5e9' : '#1e293b',
+        fillOpacity: isFocal ? 0.85 : 0.7,
       });
 
-      const trainMarker = L.marker(trainPos, { icon: trainIcon });
+      const safeName = escapeHtml(hub.stationName || hub.stationCode);
+      const safeCode = escapeHtml(hub.stationCode);
+      hubMarker.bindTooltip(
+        `<div style="font-size:11px;font-weight:600">${safeName} (${safeCode})${
+          isFocal ? ' • Focal Radar Hub' : ''
+        }</div>`,
+        { direction: 'top', opacity: 0.92 }
+      );
 
-      trainMarker.bindPopup(`
-        <div style="font-family: sans-serif; color: #1E293B; width: 180px;">
-          <div style="font-weight: 800; font-size: 14px; color: #4F46E5;">${liveData.trainName}</div>
-          <div style="font-size: 11px; font-weight: bold; color: #475569; margin-top: 1px;">#${liveData.trainNumber}</div>
-          <hr style="margin: 8px 0; border: 0; border-top: 1px solid #E2E8F0;"/>
-          <div style="font-size: 12px; line-height: 1.5;">
-            <p><strong>Status:</strong> <span style="color: #D97706;">${liveData.runStatus}</span></p>
-            <p><strong>Location:</strong> ${liveData.lastLocationInfo}</p>
-            <p><strong>Delay:</strong> ${formatDelayForPopup(liveData.delayMinutes)}</p>
-            <p><strong>Speed:</strong> ${liveData.speed != null ? `${liveData.speed} km/h` : '--'}</p>
+      hubMarker.on('click', () => {
+        mapRef.current?.flyTo([hub.latitude, hub.longitude], Math.max(currentZoom, 8), {
+          duration: 0.7,
+        });
+        executeRadarScan({ force: true, explicitHub: hub.stationCode });
+      });
+
+      hubMarker.addTo(layer);
+    });
+
+    filteredRadarTrains.forEach((pin) => {
+      const color = getArrowColor(pin);
+      const isSelected = selectedRadarPin?.trainNumber === pin.trainNumber;
+      const deg = Number.isFinite(pin.bearingDegrees) ? pin.bearingDegrees : 0;
+
+      const icon = L.divIcon({
+        className: 'radar-train-arrow-icon',
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+        html: `
+          <div style="
+            width: 28px;
+            height: 28px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transform: rotate(${deg}deg);
+            filter: drop-shadow(0 0 ${isSelected ? '8px' : '4px'} ${color});
+            transition: transform 0.25s ease;
+          ">
+            <svg width="${isSelected ? '24' : '19'}" height="${
+          isSelected ? '24' : '19'
+        }" viewBox="0 0 24 24" fill="${color}" stroke="#020617" stroke-width="1.5">
+              <polygon points="12,2 20,20 12,16 4,20" />
+            </svg>
           </div>
-        </div>
-      `);
+        `,
+      });
 
-      if (trainGroupRef.current) {
-        trainGroupRef.current.addLayer(trainMarker);
+      const marker = L.marker([pin.latitude, pin.longitude], { icon });
+      const safeTrainNo = escapeHtml(pin.trainNumber);
+      const safeTrainName = escapeHtml(pin.trainName || 'Express');
+      const delayLabel =
+        (pin.delayMinutes ?? 0) > 0 ? `+${pin.delayMinutes}m` : 'On Time';
+
+      marker.bindTooltip(
+        `<div style="font-size:11px;line-height:1.3">
+          <strong>${safeTrainNo}</strong> ${safeTrainName}<br/>
+          <span style="color:#94a3b8">${escapeHtml(
+            pin.nearStationName || pin.nearStationCode || ''
+          )} • ${delayLabel}</span>
+        </div>`,
+        { direction: 'top', offset: [0, -8] }
+      );
+
+      marker.on('click', () => {
+        setSelectedRadarPin(pin);
+      });
+
+      marker.addTo(layer);
+    });
+  }, [
+    radarData,
+    filteredRadarTrains,
+    lockedTrainNumber,
+    selectedRadarPin,
+    currentZoom,
+    executeRadarScan,
+  ]);
+
+  // Single-Train Lock Mode: load route + SSE live stream + 10s REST fallback
+  useEffect(() => {
+    const lockedLayer = lockedLayerRef.current;
+    if (!lockedTrainNumber) {
+      lockedLayer?.clearLayers();
+      setRouteStations([]);
+      setLiveStatus(null);
+      setLiveStreamConnected(false);
+      return;
+    }
+
+    let isCancelled = false;
+    let eventSource: EventSource | null = null;
+    let pollInterval: number | null = null;
+
+    const loadSingleTrain = async () => {
+      setLiveModeLoading(true);
+      try {
+        const [routeResp, liveResp] = await Promise.allSettled([
+          api.get(`/trains/${encodeURIComponent(lockedTrainNumber)}/route`),
+          api.get(`/trains/${encodeURIComponent(lockedTrainNumber)}/live`),
+        ]);
+
+        if (isCancelled) return;
+
+        if (routeResp.status === 'fulfilled') {
+          const stations: RouteStation[] = routeResp.value.data?.stations || [];
+          setRouteStations(stations);
+
+          const coords: [number, number][] = stations
+            .filter(
+              (s) =>
+                typeof s.latitude === 'number' &&
+                typeof s.longitude === 'number' &&
+                s.latitude !== 0 &&
+                s.longitude !== 0
+            )
+            .map((s) => [s.latitude as number, s.longitude as number]);
+
+          if (coords.length > 1 && mapRef.current) {
+            mapRef.current.fitBounds(L.latLngBounds(coords), {
+              padding: [55, 55],
+              maxZoom: 10,
+            });
+          }
+        }
+
+        if (liveResp.status === 'fulfilled') {
+          setLiveStatus(liveResp.value.data);
+        }
+      } finally {
+        if (!isCancelled) {
+          setLiveModeLoading(false);
+        }
       }
+    };
 
-      // Open popup automatically
-      trainMarker.openPopup();
+    loadSingleTrain();
+
+    const baseUrl = api.defaults.baseURL || '/api/v1';
+    try {
+      const sseUrl = `${baseUrl.replace(/\/$/, '')}/live-updates/${encodeURIComponent(
+        lockedTrainNumber
+      )}`;
+      eventSource = new EventSource(sseUrl);
+      eventSource.onopen = () => {
+        if (!isCancelled) setLiveStreamConnected(true);
+      };
+      eventSource.onmessage = (evt) => {
+        if (isCancelled) return;
+        try {
+          const parsed = JSON.parse(evt.data);
+          setLiveStatus(parsed);
+        } catch {
+          // ignore keepalive frames
+        }
+      };
+      eventSource.onerror = () => {
+        if (!isCancelled) setLiveStreamConnected(false);
+      };
+    } catch {
+      setLiveStreamConnected(false);
     }
 
-    // Fit map bounds to show route
-    if (bounds.isValid()) {
-      map.fitBounds(bounds, { padding: [40, 40] });
+    pollInterval = window.setInterval(async () => {
+      try {
+        const resp = await api.get(
+          `/trains/${encodeURIComponent(lockedTrainNumber)}/live`
+        );
+        if (!isCancelled && resp.data) {
+          setLiveStatus(resp.data);
+        }
+      } catch {
+        // silent fallback retry
+      }
+    }, 10000);
+
+    return () => {
+      isCancelled = true;
+      eventSource?.close();
+      if (pollInterval) window.clearInterval(pollInterval);
+    };
+  }, [lockedTrainNumber]);
+
+  // Draw Single-Train route polyline, station pins & live train marker
+  useEffect(() => {
+    const layer = lockedLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (!lockedTrainNumber) return;
+
+    const validStations = routeStations.filter(
+      (s) =>
+        typeof s.latitude === 'number' &&
+        typeof s.longitude === 'number' &&
+        s.latitude !== 0 &&
+        s.longitude !== 0
+    );
+
+    if (validStations.length > 1) {
+      const latLngs = validStations.map(
+        (s) => [s.latitude as number, s.longitude as number] as [number, number]
+      );
+      L.polyline(latLngs, {
+        color: '#38bdf8',
+        weight: 4,
+        opacity: 0.85,
+      }).addTo(layer);
     }
 
-  }, [routeData, liveData]);
+    validStations.forEach((st) => {
+      const isCurrent = st.stationCode === liveStatus?.currentStationCode;
+      const isHalt = st.isHalt !== false;
+      const marker = L.circleMarker([st.latitude as number, st.longitude as number], {
+        radius: isCurrent ? 7 : isHalt ? 4.5 : 2.5,
+        color: isCurrent ? '#fbbf24' : isHalt ? '#e2e8f0' : '#475569',
+        weight: isCurrent ? 2.5 : 1.2,
+        fillColor: isCurrent ? '#f59e0b' : isHalt ? '#0f172a' : '#334155',
+        fillOpacity: 0.95,
+      });
 
-  const selectTrain = (trainNumber: string) => {
-    setSearchParams({ train: trainNumber });
-    setQuery('');
-    setSearchResults([]);
+      const label = escapeHtml(
+        st.stationName || getStationDisplayName(st.stationCode)
+      );
+      marker.bindTooltip(
+        `<div style="font-size:11px"><strong>${label}</strong> (${escapeHtml(
+          st.stationCode
+        )})${st.departureTime ? `<br/>Dep: ${escapeHtml(st.departureTime)}` : ''}</div>`
+      );
+      marker.addTo(layer);
+    });
+
+    if (
+      liveStatus &&
+      typeof liveStatus.latitude === 'number' &&
+      typeof liveStatus.longitude === 'number' &&
+      liveStatus.latitude !== 0 &&
+      liveStatus.longitude !== 0
+    ) {
+      const trainIcon = L.divIcon({
+        className: 'locked-live-train-icon',
+        iconSize: [36, 36],
+        iconAnchor: [18, 18],
+        html: `
+          <div style="
+            width:36px;height:36px;border-radius:9999px;
+            background:linear-gradient(135deg,#0ea5e9,#2563eb);
+            border:2.5px solid #fef08a;
+            display:flex;align-items:center;justify-content:center;
+            box-shadow:0 0 16px rgba(56,189,248,0.85);
+            color:#ffffff;font-size:16px;
+          ">🚆</div>
+        `,
+      });
+      L.marker([liveStatus.latitude, liveStatus.longitude], { icon: trainIcon })
+        .bindTooltip(
+          `<strong>${escapeHtml(liveStatus.trainNumber)}</strong> • ${
+            liveStatus.speed ?? 0
+          } km/h`
+        )
+        .addTo(layer);
+    }
+  }, [lockedTrainNumber, routeStations, liveStatus]);
+
+  const handleSearchInput = (value: string) => {
+    setSearchQuery(value);
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setSearchResults([]);
+      setSearchOpen(false);
+      return;
+    }
+    const matches = searchTrainsFast(trimmed, 18);
+    setSearchResults(matches);
+    setSearchOpen(true);
   };
 
-  const handleRefreshTelemetry = async () => {
-    if (!trainParam) return;
-    try {
-      const liveResp: any = await api.get(`/api/v1/trains/${trainParam}/live`);
-      if (liveResp.success && liveResp.data) {
-        setLiveData(liveResp.data);
-      }
-    } catch (err) {
-      console.error('Error refreshing telemetry', err);
+  const lockOnTrain = (train: TrainSearchItem) => {
+    setSearchOpen(false);
+    setSearchQuery(`${train.trainNumber} - ${train.trainName}`);
+    setSelectedRadarPin(null);
+    setLockedTrainMeta(train);
+    setLockedTrainNumber(train.trainNumber);
+    setSearchParams({ train: train.trainNumber });
+  };
+
+  const unlockToRegionalRadar = () => {
+    setLockedTrainNumber('');
+    setLockedTrainMeta(null);
+    setSearchQuery('');
+    setSearchParams({});
+    if (mapRef.current) {
+      executeRadarScan({ force: true });
     }
+  };
+
+  const handleLocateMe = () => {
+    if (!navigator.geolocation) {
+      setGpsStatus('GPS is not supported by this browser.');
+      return;
+    }
+    setLocatingGps(true);
+    setGpsStatus(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingGps(false);
+        const { latitude, longitude } = pos.coords;
+        if (userLocationLayerRef.current) {
+          userLocationLayerRef.current.clearLayers();
+          L.circleMarker([latitude, longitude], {
+            radius: 8,
+            color: '#38bdf8',
+            weight: 3,
+            fillColor: '#0ea5e9',
+            fillOpacity: 0.9,
+          })
+            .bindTooltip('Your Location')
+            .addTo(userLocationLayerRef.current);
+          L.circle([latitude, longitude], {
+            radius: 18000,
+            color: '#38bdf8',
+            weight: 1,
+            fillColor: '#0ea5e9',
+            fillOpacity: 0.08,
+          }).addTo(userLocationLayerRef.current);
+        }
+        mapRef.current?.flyTo([latitude, longitude], 9, { duration: 0.9 });
+        window.setTimeout(() => {
+          executeRadarScan({ force: true });
+        }, 950);
+      },
+      () => {
+        setLocatingGps(false);
+        setGpsStatus('Location permission denied or unavailable.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
   };
 
   return (
-    <div className="space-y-4">
-      {/* Back to previous page button */}
-      <div className="flex items-center justify-between">
-        <button
-          onClick={() => navigate(-1)}
-          className="flex items-center space-x-2 text-slate-400 hover:text-slate-200 transition-colors text-sm font-semibold cursor-pointer bg-slate-900/40 border border-slate-800/80 px-3.5 py-1.5 rounded-lg hover:bg-slate-900"
-        >
-          <ArrowLeft className="h-4 w-4 text-indigo-400" />
-          <span>Back to Previous Page</span>
-        </button>
+    <div className="relative w-full h-[calc(100vh-8.25rem)] md:h-[calc(100vh-9.5rem)] min-h-[540px] rounded-none sm:rounded-2xl overflow-hidden border-0 sm:border sm:border-slate-800 bg-slate-950 shadow-2xl">
+      {/* Interactive Dark Radar Map Canvas */}
+      <div ref={mapContainerRef} className="w-full h-full z-0" />
+
+      {/* Top Left HUD Pill: Regional Radar Status or Locked Train Back Action */}
+      <div className="absolute top-3 left-3 right-14 z-[450] flex flex-wrap items-center gap-2 pointer-events-none">
+        {!lockedTrainNumber ? (
+          <div className="pointer-events-auto flex items-center gap-2.5 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 text-slate-100 px-3.5 py-2 rounded-xl shadow-lg">
+            <span className="relative flex h-2.5 w-2.5">
+              <span
+                className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                  radarLoading ? 'bg-amber-400' : 'bg-emerald-400'
+                }`}
+              />
+              <span
+                className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                  radarLoading ? 'bg-amber-500' : 'bg-emerald-500'
+                }`}
+              />
+            </span>
+            <div className="text-xs leading-tight">
+              <div className="font-semibold flex items-center gap-1.5">
+                <Radio className="w-3.5 h-3.5 text-sky-400" />
+                <span>
+                  {radarData?.hubCode
+                    ? `Radar Sector: ${radarData.hubCode} • ${radarData.hubName}`
+                    : 'Regional Live Radar'}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                <span>{filteredRadarTrains.length} trains plotted</span>
+                <span>•</span>
+                <span>Zoom {currentZoom}x</span>
+                {radarData?.cacheHit && (
+                  <>
+                    <span>•</span>
+                    <span className="text-emerald-400 font-medium">Cached (0 API cost)</span>
+                  </>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => executeRadarScan({ force: true })}
+              disabled={radarLoading}
+              title="Rescan current map sector"
+              className="ml-1 p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${radarLoading ? 'animate-spin' : ''}`}
+              />
+            </button>
+          </div>
+        ) : (
+          <div className="pointer-events-auto flex items-center gap-2 bg-slate-900/95 backdrop-blur-md border border-sky-500/40 text-white px-3.5 py-2 rounded-xl shadow-lg">
+            <button
+              type="button"
+              onClick={unlockToRegionalRadar}
+              className="flex items-center gap-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-sky-300 px-2.5 py-1.5 rounded-lg transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              All Trains Radar
+            </button>
+            <div className="text-xs leading-tight pl-1">
+              <div className="font-bold text-white flex items-center gap-1.5">
+                <Train className="w-3.5 h-3.5 text-amber-400" />
+                {lockedTrainNumber}{' '}
+                {liveStatus?.trainName || lockedTrainMeta?.trainName || ''}
+              </div>
+              <div className="text-[11px] text-slate-300 flex items-center gap-2">
+                <span>{liveStreamConnected ? 'SSE Live Connected' : '10s Auto Sync'}</span>
+                {liveStatus?.speed !== undefined && (
+                  <span className="text-sky-400 font-semibold">
+                    • {liveStatus.speed} km/h
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {(radarError || gpsStatus) && (
+          <div className="pointer-events-auto flex items-center gap-2 bg-rose-950/90 border border-rose-500/40 text-rose-200 text-xs px-3 py-1.5 rounded-xl shadow">
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            <span>{radarError || gpsStatus}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setRadarError(null);
+                setGpsStatus(null);
+              }}
+              className="text-rose-300 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className="flex flex-col md:flex-row h-[calc(100vh-8rem)] min-h-[520px] border border-slate-800 rounded-xl sm:rounded-2xl overflow-hidden shadow-2xl bg-slate-900/60">
-      {/* Sidebar Controls */}
-      <aside className="w-full md:w-80 lg:w-96 h-[220px] sm:h-[280px] md:h-full bg-slate-900 border-b md:border-b-0 md:border-r border-slate-800 flex flex-col shrink-0">
-        {/* Search Panel */}
-        <div className="p-4 border-b border-slate-800 space-y-3 bg-slate-950/20">
-          <h3 className="font-bold text-slate-200 text-sm tracking-wide uppercase flex items-center space-x-2">
-            <Train className="h-4 w-4 text-indigo-400" />
-            <span>Search Train to Map</span>
-          </h3>
-          <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-500">
-              <Search className="h-4 w-4" />
-            </span>
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="bg-slate-950 border border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-lg w-full pl-9 pr-3 py-2 text-slate-200 outline-none transition-all placeholder:text-slate-650 text-xs"
-              placeholder="Enter train number/name (e.g. 12760)"
-            />
+      {/* Selected Radar Train Popover Card */}
+      {!lockedTrainNumber && selectedRadarPin && (
+        <div className="absolute bottom-24 left-3 right-3 md:left-auto md:right-4 md:w-96 z-[460] bg-slate-900/95 backdrop-blur-xl border border-slate-700 text-white rounded-2xl p-4 shadow-2xl">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">
+                  {selectedRadarPin.trainNumber}
+                </span>
+                {selectedRadarPin.trainType && (
+                  <span className="text-[11px] text-slate-400 uppercase tracking-wide">
+                    {selectedRadarPin.trainType}
+                  </span>
+                )}
+              </div>
+              <h3 className="text-sm font-bold text-white mt-1">
+                {selectedRadarPin.trainName}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedRadarPin(null)}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
-            {/* Dropdown Results */}
-            {searchResults.length > 0 && (
-              <div className="absolute left-0 right-0 mt-2 bg-slate-900 border border-slate-800 rounded-lg shadow-xl max-h-48 overflow-y-auto z-30">
-                {searchResults.map((t) => (
+          <div className="grid grid-cols-2 gap-2 mt-3 text-xs">
+            <div className="bg-slate-800/80 rounded-xl p-2.5 border border-slate-700/60">
+              <div className="text-slate-400 flex items-center gap-1 text-[11px]">
+                <MapPin className="w-3 h-3 text-sky-400" />
+                Near Station
+              </div>
+              <div className="font-semibold text-slate-100 mt-0.5 truncate">
+                {selectedRadarPin.nearStationName || selectedRadarPin.nearStationCode}
+              </div>
+            </div>
+            <div className="bg-slate-800/80 rounded-xl p-2.5 border border-slate-700/60">
+              <div className="text-slate-400 flex items-center gap-1 text-[11px]">
+                <Clock className="w-3 h-3 text-amber-400" />
+                Schedule / Delay
+              </div>
+              <div
+                className={`font-semibold mt-0.5 ${
+                  (selectedRadarPin.delayMinutes ?? 0) > 10
+                    ? 'text-amber-400'
+                    : 'text-emerald-400'
+                }`}
+              >
+                {selectedRadarPin.scheduledTime || 'Live'}{' '}
+                {(selectedRadarPin.delayMinutes ?? 0) > 0
+                  ? `(+${selectedRadarPin.delayMinutes}m)`
+                  : '(On Time)'}
+              </div>
+            </div>
+          </div>
+
+          {(selectedRadarPin.sourceStation || selectedRadarPin.destinationStation) && (
+            <div className="mt-2.5 text-[11px] text-slate-300 flex items-center justify-between px-1">
+              <span>
+                Route:{' '}
+                <strong className="text-white">
+                  {selectedRadarPin.sourceStation || '—'} →{' '}
+                  {selectedRadarPin.destinationStation || '—'}
+                </strong>
+              </span>
+              <span className="flex items-center gap-1 text-slate-400">
+                <Compass className="w-3 h-3" />
+                {Math.round(selectedRadarPin.bearingDegrees)}°
+              </span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() =>
+              lockOnTrain({
+                trainNumber: selectedRadarPin.trainNumber,
+                trainName: selectedRadarPin.trainName,
+                sourceStation: selectedRadarPin.sourceStation,
+                destinationStation: selectedRadarPin.destinationStation,
+                trainType: selectedRadarPin.trainType,
+              })
+            }
+            className="mt-3 w-full flex items-center justify-center gap-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs py-2.5 rounded-xl transition shadow-lg"
+          >
+            <Zap className="w-4 h-4" />
+            Lock & Track Full Live Route
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Locked Single-Train Telemetry Card */}
+      {lockedTrainNumber && (
+        <div className="absolute bottom-24 left-3 right-3 md:left-4 md:right-auto md:w-96 z-[460] bg-slate-900/95 backdrop-blur-xl border border-slate-700 text-white rounded-2xl p-4 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-[11px] uppercase tracking-wider text-sky-400 font-semibold">
+                Live Train Telemetry
+              </div>
+              <div className="text-sm font-bold text-white mt-0.5">
+                {lockedTrainNumber} •{' '}
+                {liveStatus?.trainName || lockedTrainMeta?.trainName || 'Loading...'}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-700">
+              <Gauge className="w-4 h-4 text-sky-400" />
+              <span className="text-sm font-extrabold text-white">
+                {liveStatus?.speed ?? 0}
+              </span>
+              <span className="text-[10px] text-slate-400">km/h</span>
+            </div>
+          </div>
+
+          <div className="mt-2.5 text-xs text-slate-300 bg-slate-800/70 rounded-xl p-2.5 border border-slate-700/60">
+            {liveModeLoading
+              ? 'Loading route geometry and live position...'
+              : liveStatus?.lastLocationInfo ||
+                liveStatus?.runStatus ||
+                'Synced with live tracking feed.'}
+          </div>
+
+          <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
+            <span>
+              Delay:{' '}
+              <strong
+                className={
+                  (liveStatus?.delayMinutes ?? 0) > 10
+                    ? 'text-amber-400'
+                    : 'text-emerald-400'
+                }
+              >
+                {(liveStatus?.delayMinutes ?? 0) > 0
+                  ? `+${liveStatus?.delayMinutes} min`
+                  : 'On Time'}
+              </strong>
+            </span>
+            <span>{routeStations.length} route stops loaded</span>
+          </div>
+        </div>
+      )}
+
+      {/* Category & Delay Filter Popover */}
+      {showFilters && !lockedTrainNumber && (
+        <div className="absolute bottom-20 right-3 md:right-auto md:left-1/2 md:-translate-x-1/2 z-[480] w-80 bg-slate-900/95 backdrop-blur-xl border border-slate-700 text-white rounded-2xl p-4 shadow-2xl">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+              Radar Arrow Filters
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowFilters(false)}
+              className="text-slate-400 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="space-y-3 text-xs">
+            <div>
+              <div className="text-slate-400 mb-1.5 text-[11px]">Train Category</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['ALL', 'All'],
+                    ['PREMIUM', 'Vande / Raj'],
+                    ['SUPERFAST', 'Superfast'],
+                    ['EXPRESS', 'Express'],
+                    ['PASSENGER', 'Local/MEMU'],
+                  ] as [CategoryFilter, string][]
+                ).map(([key, label]) => (
                   <button
-                    key={t.trainNumber}
-                    onClick={() => selectTrain(t.trainNumber)}
-                    className="w-full text-left px-3 py-2.5 hover:bg-slate-800 border-b border-slate-850 last:border-b-0 flex items-center justify-between text-xs group"
+                    key={key}
+                    type="button"
+                    onClick={() => setCategoryFilter(key)}
+                    className={`px-2 py-1.5 rounded-lg font-medium border transition ${
+                      categoryFilter === key
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                    }`}
                   >
-                    <div>
-                      <span className="font-bold text-indigo-400 mr-1.5">{t.trainNumber}</span>
-                      <span className="text-slate-200">{t.trainName}</span>
-                    </div>
-                    <span className="text-[10px] text-slate-500 bg-slate-950 px-1.5 py-0.5 rounded">{t.trainType}</span>
+                    {label}
                   </button>
                 ))}
               </div>
-            )}
+            </div>
+
+            <div>
+              <div className="text-slate-400 mb-1.5 text-[11px]">Punctuality</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['ALL', 'All'],
+                    ['ON_TIME', 'On Time'],
+                    ['DELAYED', 'Delayed'],
+                  ] as [DelayFilter, string][]
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setDelayFilter(key)}
+                    className={`px-2 py-1.5 rounded-lg font-medium border transition ${
+                      delayFilter === key
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
+      )}
 
-        {/* Selected Train & Live Status Panel */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {loading ? (
-            <div className="text-center py-10 text-slate-500">
-              <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-indigo-500 mx-auto mb-2" />
-              <p className="text-xs">Loading route geometry...</p>
-            </div>
-          ) : error ? (
-            <div className="bg-red-950/30 border border-red-900/30 p-3 rounded-lg flex items-center space-x-2 text-red-400 text-xs">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          ) : selectedTrain && routeData ? (
-            <div className="space-y-4">
-              {/* Header Info */}
-              <div className="space-y-1 bg-slate-950/45 p-3 rounded-lg border border-slate-800">
-                <div className="flex items-center space-x-2">
-                  <h4 className="font-bold text-slate-100 text-sm leading-snug">{selectedTrain.trainName}</h4>
-                  <span className="bg-indigo-950 text-indigo-400 border border-indigo-850 px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0">{selectedTrain.trainNumber}</span>
-                </div>
-                <p className="text-[11px] text-slate-450">{getStationDisplayName(selectedTrain.sourceStation)} → {getStationDisplayName(selectedTrain.destinationStation)}</p>
-              </div>
-
-              {/* Live telemetry values */}
-              {liveData ? (
-                <div className="bg-amber-950/15 border border-amber-900/20 p-3 rounded-lg space-y-3 text-xs">
-                  <div className="flex items-center justify-between border-b border-amber-900/10 pb-1.5">
-                    <span className="text-[10px] uppercase font-bold tracking-wider flex items-center space-x-1.5">
-                      {syncState === 'CONNECTED' && (
-                        <>
-                          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                          <span className="text-emerald-450">Streaming Live</span>
-                        </>
-                      )}
-                      {syncState === 'CONNECTING' && (
-                        <>
-                          <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse"></span>
-                          <span className="text-amber-500">Connecting...</span>
-                        </>
-                      )}
-                      {syncState === 'POLLING' && (
-                        <>
-                          <span className="h-2 w-2 rounded-full bg-slate-500"></span>
-                          <span className="text-slate-400">Polling Fallback</span>
-                        </>
-                      )}
-                    </span>
-                    <button
-                      onClick={handleRefreshTelemetry}
-                      className="text-slate-400 hover:text-white transition-colors cursor-pointer"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                    </button>
+      {/* Floating Bottom Search + Locate Me + Filter Pill (RailJournal Style) */}
+      <div className="absolute bottom-3 left-3 right-3 md:left-1/2 md:-translate-x-1/2 md:w-[540px] z-[470]">
+        {searchOpen && searchResults.length > 0 && (
+          <div className="mb-2 max-h-60 overflow-y-auto rounded-2xl bg-slate-900/95 backdrop-blur-xl border border-slate-700 shadow-2xl divide-y divide-slate-800">
+            {searchResults.map((tr) => (
+              <button
+                key={tr.trainNumber}
+                type="button"
+                onClick={() => lockOnTrain(tr)}
+                className="w-full text-left px-4 py-2.5 hover:bg-slate-800/90 transition flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    <span className="text-amber-400 mr-1.5">{tr.trainNumber}</span>
+                    {tr.trainName}
                   </div>
-                  
-                  <div className="space-y-1.5">
-                    <p className="text-slate-450">Current Position: <span className="text-slate-200 font-medium">{liveData.lastLocationInfo}</span></p>
-                    <p className="text-slate-450">Delay: <span className={`font-semibold ${liveData.delayMinutes > 0 ? 'text-amber-400' : 'text-emerald-450'}`}>{formatDelay(liveData.delayMinutes)}</span></p>
-                    <p className="text-slate-450">Speed: <span className="text-slate-200 font-medium">{liveData.speed != null ? `${liveData.speed} km/h` : '--'}</span></p>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-slate-950/20 border border-slate-800/80 p-3 rounded-lg text-[11px] text-slate-500 text-center py-5">
-                  <p>No active telemetry for this train run. Click markers on the map to inspect static halts schedule.</p>
-                </div>
-              )}
-
-              {/* Station sequence listing */}
-              <div className="space-y-2">
-                <h5 className="font-bold text-slate-350 text-[11px] uppercase tracking-wider">Stations along Route</h5>
-                <div className="relative border-l-2 border-slate-800 ml-2.5 pl-4 space-y-3">
-                  {routeData.stations.map((s: any) => (
-                    <div key={s.sequenceNumber} className="relative group text-xs">
-                      {/* Timeline dot */}
-                      <span className={`absolute -left-[23px] top-1 h-2.5 w-2.5 rounded-full border border-slate-900 ${s.isHalt ? 'bg-emerald-500' : 'bg-slate-500'}`}></span>
-                      <div className="flex items-center justify-between">
-                        <div className="font-bold text-slate-200">{s.stationName} <span className="text-[10px] text-slate-500 uppercase font-medium">{s.stationCode}</span></div>
-                        <div className="text-[10px] text-slate-400">
-                          {s.isHalt ? s.arrivalTime?.substring(0, 5) || s.departureTime?.substring(0, 5) : 'Pass'}
-                        </div>
-                      </div>
+                  {(tr.sourceStation || tr.destinationStation) && (
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {tr.sourceStation} → {tr.destinationStation}
                     </div>
-                  ))}
+                  )}
                 </div>
-              </div>
-            </div>
-          ) : (
-            <div className="text-center py-20 text-slate-600 space-y-2">
-              <MapPin className="h-8 w-8 mx-auto opacity-35 text-indigo-400" />
-              <p className="text-xs">Select a train to see the route polyline and live location.</p>
-            </div>
-          )}
-        </div>
-      </aside>
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700 shrink-0">
+                  Track
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
 
-      {/* Interactive Leaflet Map */}
-      <div ref={mapContainerRef} className="flex-1 h-[400px] md:h-full z-10 bg-slate-950"></div>
+        <div className="flex items-center gap-1.5 bg-white/95 backdrop-blur-md p-1.5 rounded-full shadow-2xl border border-slate-200">
+          <div className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
+            <Train className="w-4 h-4 text-slate-800" />
+          </div>
+
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => handleSearchInput(e.target.value)}
+            onFocus={() => {
+              if (searchResults.length > 0) setSearchOpen(true);
+            }}
+            placeholder="Search train number or name..."
+            className="flex-1 min-w-0 bg-transparent text-slate-900 placeholder-slate-400 text-sm px-2 outline-none"
+          />
+
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSearchResults([]);
+                setSearchOpen(false);
+                if (lockedTrainNumber) unlockToRegionalRadar();
+              }}
+              className="p-1.5 rounded-full text-slate-400 hover:text-slate-700"
+              title="Clear search"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleLocateMe}
+            disabled={locatingGps}
+            title="Locate Me & scan nearby trains"
+            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition shrink-0"
+          >
+            <Crosshair
+              className={`w-4 h-4 ${locatingGps ? 'animate-spin text-sky-600' : ''}`}
+            />
+          </button>
+
+          {!lockedTrainNumber && (
+            <button
+              type="button"
+              onClick={() => setShowFilters((v) => !v)}
+              title="Filter radar trains"
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition shrink-0 ${
+                showFilters || categoryFilter !== 'ALL' || delayFilter !== 'ALL'
+                  ? 'bg-sky-100 text-sky-700'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (searchResults.length > 0) {
+                lockOnTrain(searchResults[0]);
+              } else if (searchQuery.trim().length >= 4) {
+                lockOnTrain({
+                  trainNumber: searchQuery.trim(),
+                  trainName: 'Live Train',
+                });
+              } else {
+                executeRadarScan({ force: true });
+              }
+            }}
+            title="Search train or scan region"
+            className="w-10 h-9 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center transition shadow shrink-0"
+          >
+            <Search className="w-4 h-4 font-bold" />
+          </button>
+        </div>
+      </div>
     </div>
-  </div>
   );
-}
+};
+
+export default MapTracker;
