@@ -64,6 +64,13 @@ const HUB_SECTIONS: HubSection[] = [
         illustration: 'between-stations',
       },
       {
+        title: 'Local, MMTS & Metro Guide',
+        subtitle: 'Mumbai, Kolkata, Chennai, Hyderabad locals + 18 Metro cities & RRTS',
+        path: '/local-metro',
+        illustration: 'local-metro',
+        badge: 'NEW',
+      },
+      {
         title: 'Multi-City Trip Planner',
         subtitle: 'Smart layover connections across Indian Railways junctions',
         path: '/journey',

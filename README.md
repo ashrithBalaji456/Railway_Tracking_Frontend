@@ -375,18 +375,22 @@ src/
 │   ├── Favorites.tsx      # User saved train and station bookmarks
 │   ├── Home.tsx           # Clean Hero + Trains Between + Train/Station search
 │   ├── JourneyPlanner.tsx # Mobile-first stacked multi-leg journey solver
+│   ├── LocalAndMetroPage.tsx # All-India Local/MEMU search + 18-city Metro Guide (/local-metro)
 │   ├── Login.tsx          # Full-page mobile / centered desktop JWT sign-in
-│   ├── MapTracker.tsx     # Zoom-aware Regional Live Radar + single-train GPS tracking
+│   ├── MapTracker.tsx     # Zoom-aware Regional Live Radar (OSM dark tiles) + single-train GPS tracking
 │   ├── Register.tsx       # Account creation & registration
 │   ├── SearchHistoryPage.tsx # Synced user search records
 │   ├── StationExplorer.tsx# Station live boards (arrivals/departures)
-│   └── TrainDetails.tsx   # Live timetable, cancellation badges, fares & delay report
+│   ├── TrainDetails.tsx   # Live timetable, cancellation badges, fares & delay report
+│   └── TrainsBetweenStations.tsx # Typing-triggered station search, Popular Corridors & direct/connecting results
 ├── services/
 │   ├── api.ts             # Axios client, interceptors & endpoint contracts (incl. getViewportRadar)
 │   ├── searchHistoryService.ts # Hybrid local storage & backend synced history
 │   └── stationService.ts  # Station metadata & suggestions cache
 ├── types/
 │   └── index.ts           # Unified TypeScript interfaces and DTO models
+├── data/
+│   └── metroSystemsData.ts # Offline 18+ Metro city & Namo Bharat RRTS corridor guide
 └── utils/
     ├── stationSearchHelper.ts # Local catalog + 24h backend train sync hydration
     └── transliteration.ts# Multi-script Indian language transliteration engine

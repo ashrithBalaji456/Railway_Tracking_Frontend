@@ -104,6 +104,7 @@ export type HubIllustrationKey =
   | 'disruptions'
   | 'find-train'
   | 'between-stations'
+  | 'local-metro'
   | 'journey-planner'
   | 'stories'
   | 'favorites-history';
@@ -189,6 +190,17 @@ export function HubAnimatedIllustration({ kind }: { kind: HubIllustrationKey }):
           <circle cx="20" cy="13" r="3.2" fill="#fbbf24" className="animate-pulse" />
           <circle cx="30" cy="24" r="3.2" fill="#34d399" />
           <path d="M12.5 25.5L18.2 15.6M22.2 15.3L28 21.8" stroke="#94a3b8" strokeWidth="1.8" strokeDasharray="3 2" />
+        </svg>
+      );
+
+    case 'local-metro':
+      return (
+        <svg viewBox="0 0 40 40" className="w-8 h-8" fill="none">
+          <rect x="8" y="8" width="24" height="20" rx="5" fill="rgba(16,185,129,0.16)" stroke="#34d399" strokeWidth="1.8" />
+          <rect x="12" y="12" width="16" height="7" rx="2" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.3" />
+          <circle cx="14" cy="23.5" r="1.5" fill="#fbbf24" />
+          <circle cx="26" cy="23.5" r="1.5" fill="#fbbf24" />
+          <path d="M11 32L14 28M29 32L26 28" stroke="#34d399" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
       );
 

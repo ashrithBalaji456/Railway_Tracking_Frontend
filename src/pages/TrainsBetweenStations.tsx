@@ -30,6 +30,8 @@ export default function TrainsBetweenStations() {
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
 
   // Dropdown UI toggles
+  const [showSourceDrop, setShowSourceDrop] = useState(false);
+  const [showDestDrop, setShowDestDrop] = useState(false);
   const [showDateDropdown, setShowDateDropdown] = useState(false);
   const [showSortDropdown, setShowSortDropdown] = useState(false);
   const dateDropdownRef = useRef<HTMLDivElement>(null);
@@ -53,10 +55,10 @@ export default function TrainsBetweenStations() {
         setShowSortDropdown(false);
       }
       if (sourceBoxRef.current && !sourceBoxRef.current.contains(e.target as Node)) {
-        setSourceList([]);
+        setShowSourceDrop(false);
       }
       if (destBoxRef.current && !destBoxRef.current.contains(e.target as Node)) {
-        setDestList([]);
+        setShowDestDrop(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -116,10 +118,14 @@ export default function TrainsBetweenStations() {
     return 'Mail/Express';
   };
 
-  // Debounced search for source station with instant local A-Z & relevance ranking
+  // Debounced search for source station — ONLY suggests after user starts typing
   useEffect(() => {
     const trimmed = sourceQuery.trim();
-    // Instant local results (alphabetical if empty, relevance-ranked if query)
+    if (!trimmed || selectedSource) {
+      setSourceList([]);
+      return;
+    }
+
     setSourceList(searchStationsFast(trimmed));
 
     if (trimmed.length < 2) return;
@@ -138,12 +144,16 @@ export default function TrainsBetweenStations() {
       }
     }, 250);
     return () => clearTimeout(delayDebounce);
-  }, [sourceQuery]);
+  }, [sourceQuery, selectedSource]);
 
-  // Debounced search for destination station with instant local A-Z & relevance ranking
+  // Debounced search for destination station — ONLY suggests after user starts typing
   useEffect(() => {
     const trimmed = destQuery.trim();
-    // Instant local results (alphabetical if empty, relevance-ranked if query)
+    if (!trimmed || selectedDest) {
+      setDestList([]);
+      return;
+    }
+
     setDestList(searchStationsFast(trimmed));
 
     if (trimmed.length < 2) return;
@@ -162,7 +172,7 @@ export default function TrainsBetweenStations() {
       }
     }, 250);
     return () => clearTimeout(delayDebounce);
-  }, [destQuery]);
+  }, [destQuery, selectedDest]);
 
   // Helper to deduplicate journeys across cluster queries while prioritizing exact user inputs
   const deduplicateJourneys = (items: any[], primarySrc: string, primaryDst: string): any[] => {
@@ -538,13 +548,15 @@ export default function TrainsBetweenStations() {
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <h1 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+            <h1 className="text-lg sm:text-2xl font-extrabold text-white flex items-center gap-2 tracking-tight">
               <span>{getHeaderSourceTitle()}</span>
-              <span className="text-slate-500 font-normal">→</span>
+              <span className="text-sky-400 font-bold">→</span>
               <span>{getHeaderDestTitle()}</span>
             </h1>
-            <p className="text-[11px] text-slate-400">
-              {sortedTrains.length} {routeFilter === 'DIRECT' ? 'direct trains' : 'connecting routes'} available {travelDate ? `on ${travelDate}` : '(irrespective of dates)'}
+            <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+              {searched
+                ? `${sortedTrains.length} ${routeFilter === 'DIRECT' ? 'direct trains' : 'connecting routes'} available ${travelDate ? `on ${travelDate}` : '(irrespective of dates)'}`
+                : 'Type any city or station code below to discover direct & connecting trains'}
             </p>
           </div>
         </div>
@@ -697,20 +709,20 @@ export default function TrainsBetweenStations() {
         </div>
       </div>
 
-      {/* "Find Trains" Top Card (Matching exact user screenshot) */}
-      <div className="bg-[#0c1322] border border-slate-800 rounded-2xl p-4 sm:p-5 relative shadow-xl">
-        <div className="text-xs font-bold text-slate-300 flex items-center gap-2 mb-3">
-          <ArrowRight className="w-3.5 h-3.5 text-blue-400" />
-          <span>Find Trains</span>
+      {/* "Find Trains" Hero Card */}
+      <div className="bg-gradient-to-b from-[#0f172a] to-[#0c1322] border border-slate-800 rounded-2xl p-4 sm:p-6 relative shadow-2xl">
+        <div className="text-xs sm:text-sm font-bold text-sky-400 uppercase tracking-wider flex items-center gap-2 mb-4">
+          <ArrowRight className="w-4 h-4 text-sky-400" />
+          <span>Find Trains Between Stations</span>
         </div>
 
         <div className="relative space-y-3">
           {/* Origin Station Row */}
           <div ref={sourceBoxRef} className="relative">
-            <div className="flex items-center gap-2.5 px-3 py-2 bg-slate-950/70 border border-slate-800 rounded-xl focus-within:border-blue-500/70 transition">
-              <span className="w-3 h-3 rounded-full border-2 border-emerald-400 shrink-0"></span>
+            <div className="flex items-center gap-3 px-4 py-3.5 bg-slate-950/85 border border-slate-700/80 rounded-2xl focus-within:border-emerald-400/80 focus-within:ring-1 focus-within:ring-emerald-400/30 transition">
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-emerald-400 bg-emerald-400/20 animate-pulse shrink-0"></span>
               {selectedSource && (
-                <span className="bg-blue-900/40 text-blue-300 border border-blue-500/30 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold shrink-0">
+                <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 px-2 py-0.5 rounded-md text-xs font-mono font-bold shrink-0">
                   {selectedSource.stationCode}
                 </span>
               )}
@@ -718,18 +730,24 @@ export default function TrainsBetweenStations() {
                 type="text"
                 value={selectedSource ? `${translateName(selectedSource.stationName, language)}` : sourceQuery}
                 onChange={(e) => {
-                  setSourceQuery(e.target.value);
+                  const val = e.target.value;
+                  setSourceQuery(val);
                   setSelectedSource(null);
+                  setShowSourceDrop(val.trim().length > 0);
+                  setShowDestDrop(false);
                 }}
                 onFocus={() => {
+                  setShowDestDrop(false);
                   if (selectedSource) {
                     setSourceQuery('');
                     setSelectedSource(null);
+                    setShowSourceDrop(false);
+                  } else if (sourceQuery.trim().length > 0) {
+                    setShowSourceDrop(true);
                   }
-                  setSourceList(searchStationsFast(sourceQuery));
                 }}
-                placeholder="Search origin station..."
-                className="w-full bg-transparent text-xs sm:text-sm font-semibold text-white outline-none placeholder-slate-500"
+                placeholder="Type From station (e.g. SC, Mancherial, NDLS)..."
+                className="w-full bg-transparent text-sm sm:text-base font-bold text-white outline-none placeholder-slate-500"
               />
               {(selectedSource || sourceQuery) && (
                 <button
@@ -737,21 +755,23 @@ export default function TrainsBetweenStations() {
                   onClick={() => {
                     setSelectedSource(null);
                     setSourceQuery('');
+                    setSourceList([]);
+                    setShowSourceDrop(false);
                   }}
-                  className="text-slate-500 hover:text-slate-300 p-1"
+                  className="text-slate-400 hover:text-white p-1 cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               )}
             </div>
 
-            {/* Source Autocomplete Dropdown */}
-            {sourceList.length > 0 && !selectedSource && (
-              <div className="absolute left-0 right-0 mt-1 bg-[#151c2c] border border-slate-700/80 rounded-xl shadow-2xl max-h-56 overflow-y-auto z-40 divide-y divide-white/5">
-                <div className="px-3.5 py-1.5 text-[10px] font-bold text-slate-400 bg-slate-950/90 sticky top-0 flex items-center justify-between border-b border-white/5 uppercase tracking-wider backdrop-blur-md">
-                  <span>{sourceQuery.trim() ? 'Matching Stations' : 'All 10,794 Stations (A - Z)'}</span>
-                  <span className="text-[9px] text-blue-400 font-mono">
-                    {sourceQuery.trim() ? `${sourceList.length} matching` : `${TOTAL_STATIONS_COUNT.toLocaleString()} stations`}
+            {/* Source Autocomplete Dropdown (only after typing) */}
+            {showSourceDrop && sourceList.length > 0 && !selectedSource && sourceQuery.trim().length > 0 && (
+              <div className="absolute left-0 right-0 mt-1.5 bg-[#151c2c] border border-slate-700/80 rounded-2xl shadow-2xl max-h-60 overflow-y-auto z-40 divide-y divide-white/5 animate-fade-in">
+                <div className="px-4 py-2 text-[10px] font-bold text-slate-400 bg-slate-950/90 sticky top-0 flex items-center justify-between border-b border-white/5 uppercase tracking-wider backdrop-blur-md">
+                  <span>Matching Origin Stations</span>
+                  <span className="text-[10px] text-emerald-400 font-mono">
+                    {sourceList.length} of {TOTAL_STATIONS_COUNT.toLocaleString()}
                   </span>
                 </div>
                 {sourceList.map((s) => (
@@ -762,17 +782,18 @@ export default function TrainsBetweenStations() {
                       setSelectedSource(s);
                       setSourceQuery(`${translateName(s.stationName, language)} (${s.stationCode})`);
                       setSourceList([]);
+                      setShowSourceDrop(false);
                     }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-white/10 flex items-center justify-between text-xs cursor-pointer"
+                    className="w-full text-left px-4 py-2.5 hover:bg-white/10 flex items-center justify-between text-xs sm:text-sm cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <span className="bg-blue-500/20 text-blue-300 border border-blue-500/30 px-1.5 py-0.5 rounded font-mono font-bold text-[10px]">
+                      <span className="bg-blue-500/20 text-blue-300 border border-blue-500/30 px-2 py-0.5 rounded font-mono font-bold text-xs">
                         {s.stationCode}
                       </span>
                       <span className="font-semibold text-white">{translateName(s.stationName, language)}</span>
                     </div>
                     {(s.state || s.district) && (
-                      <span className="text-[10px] text-slate-400 font-normal">
+                      <span className="text-[11px] text-slate-400 font-normal">
                         {[s.district, s.state].filter(Boolean).join(', ')}
                       </span>
                     )}
@@ -783,24 +804,24 @@ export default function TrainsBetweenStations() {
           </div>
 
           {/* Connected track line with Swap Button on right */}
-          <div className="relative flex items-center justify-between px-3 h-5">
-            <div className="w-0.5 h-full bg-slate-700 ml-1"></div>
+          <div className="relative flex items-center justify-between px-4 h-6">
+            <div className="w-0.5 h-full bg-gradient-to-b from-emerald-400/50 to-sky-400/50 ml-1.5"></div>
             <button
               type="button"
               onClick={handleSwapStations}
-              className="w-8 h-8 rounded-full bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shadow-lg transition active:scale-95 cursor-pointer z-10"
+              className="w-9 h-9 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white flex items-center justify-center shadow-lg transition-all duration-300 hover:rotate-180 active:scale-95 cursor-pointer z-10"
               title="Swap Stations"
             >
-              <ArrowUpDown className="w-3.5 h-3.5" />
+              <ArrowUpDown className="w-4 h-4" />
             </button>
           </div>
 
           {/* Destination Station Row */}
           <div ref={destBoxRef} className="relative">
-            <div className="flex items-center gap-2.5 px-3 py-2 bg-slate-950/70 border border-slate-800 rounded-xl focus-within:border-blue-500/70 transition">
-              <span className="w-3 h-3 rounded-full border-2 border-blue-400 shrink-0"></span>
+            <div className="flex items-center gap-3 px-4 py-3.5 bg-slate-950/85 border border-slate-700/80 rounded-2xl focus-within:border-sky-400/80 focus-within:ring-1 focus-within:ring-sky-400/30 transition">
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-sky-400 bg-sky-400/20 animate-pulse shrink-0"></span>
               {selectedDest && (
-                <span className="bg-blue-900/40 text-blue-300 border border-blue-500/30 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold shrink-0">
+                <span className="bg-sky-500/20 text-sky-300 border border-sky-500/35 px-2 py-0.5 rounded-md text-xs font-mono font-bold shrink-0">
                   {selectedDest.stationCode}
                 </span>
               )}
@@ -808,18 +829,24 @@ export default function TrainsBetweenStations() {
                 type="text"
                 value={selectedDest ? `${translateName(selectedDest.stationName, language)}` : destQuery}
                 onChange={(e) => {
-                  setDestQuery(e.target.value);
+                  const val = e.target.value;
+                  setDestQuery(val);
                   setSelectedDest(null);
+                  setShowDestDrop(val.trim().length > 0);
+                  setShowSourceDrop(false);
                 }}
                 onFocus={() => {
+                  setShowSourceDrop(false);
                   if (selectedDest) {
                     setDestQuery('');
                     setSelectedDest(null);
+                    setShowDestDrop(false);
+                  } else if (destQuery.trim().length > 0) {
+                    setShowDestDrop(true);
                   }
-                  setDestList(searchStationsFast(destQuery));
                 }}
-                placeholder="Search destination station..."
-                className="w-full bg-transparent text-xs sm:text-sm font-semibold text-white outline-none placeholder-slate-500"
+                placeholder="Type To station (e.g. VSKP, BZA, CSMT)..."
+                className="w-full bg-transparent text-sm sm:text-base font-bold text-white outline-none placeholder-slate-500"
               />
               {(selectedDest || destQuery) && (
                 <button
@@ -827,21 +854,23 @@ export default function TrainsBetweenStations() {
                   onClick={() => {
                     setSelectedDest(null);
                     setDestQuery('');
+                    setDestList([]);
+                    setShowDestDrop(false);
                   }}
-                  className="text-slate-500 hover:text-slate-300 p-1"
+                  className="text-slate-400 hover:text-white p-1 cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               )}
             </div>
 
-            {/* Destination Autocomplete Dropdown */}
-            {destList.length > 0 && !selectedDest && (
-              <div className="absolute left-0 right-0 mt-1 bg-[#151c2c] border border-slate-700/80 rounded-xl shadow-2xl max-h-56 overflow-y-auto z-40 divide-y divide-white/5">
-                <div className="px-3.5 py-1.5 text-[10px] font-bold text-slate-400 bg-slate-950/90 sticky top-0 flex items-center justify-between border-b border-white/5 uppercase tracking-wider backdrop-blur-md">
-                  <span>{destQuery.trim() ? 'Matching Stations' : 'All 10,794 Stations (A - Z)'}</span>
-                  <span className="text-[9px] text-blue-400 font-mono">
-                    {destQuery.trim() ? `${destList.length} matching` : `${TOTAL_STATIONS_COUNT.toLocaleString()} stations`}
+            {/* Destination Autocomplete Dropdown (only after typing) */}
+            {showDestDrop && destList.length > 0 && !selectedDest && destQuery.trim().length > 0 && (
+              <div className="absolute left-0 right-0 mt-1.5 bg-[#151c2c] border border-slate-700/80 rounded-2xl shadow-2xl max-h-60 overflow-y-auto z-40 divide-y divide-white/5 animate-fade-in">
+                <div className="px-4 py-2 text-[10px] font-bold text-slate-400 bg-slate-950/90 sticky top-0 flex items-center justify-between border-b border-white/5 uppercase tracking-wider backdrop-blur-md">
+                  <span>Matching Destination Stations</span>
+                  <span className="text-[10px] text-sky-400 font-mono">
+                    {destList.length} of {TOTAL_STATIONS_COUNT.toLocaleString()}
                   </span>
                 </div>
                 {destList.map((d) => (
@@ -852,17 +881,18 @@ export default function TrainsBetweenStations() {
                       setSelectedDest(d);
                       setDestQuery(`${translateName(d.stationName, language)} (${d.stationCode})`);
                       setDestList([]);
+                      setShowDestDrop(false);
                     }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-white/10 flex items-center justify-between text-xs cursor-pointer"
+                    className="w-full text-left px-4 py-2.5 hover:bg-white/10 flex items-center justify-between text-xs sm:text-sm cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <span className="bg-blue-500/20 text-blue-300 border border-blue-500/30 px-1.5 py-0.5 rounded font-mono font-bold text-[10px]">
+                      <span className="bg-blue-500/20 text-blue-300 border border-blue-500/30 px-2 py-0.5 rounded font-mono font-bold text-xs">
                         {d.stationCode}
                       </span>
                       <span className="font-semibold text-white">{translateName(d.stationName, language)}</span>
                     </div>
                     {(d.state || d.district) && (
-                      <span className="text-[10px] text-slate-400 font-normal">
+                      <span className="text-[11px] text-slate-400 font-normal">
                         {[d.district, d.state].filter(Boolean).join(', ')}
                       </span>
                     )}
@@ -873,7 +903,7 @@ export default function TrainsBetweenStations() {
           </div>
 
           {/* Search nearby checkbox */}
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex items-center gap-2.5 pt-1">
             <input
               type="checkbox"
               id="nearbyStations"
@@ -881,8 +911,8 @@ export default function TrainsBetweenStations() {
               onChange={(e) => handleToggleNearby(e.target.checked)}
               className="rounded bg-slate-950 border-slate-700 text-blue-600 focus:ring-0 h-4 w-4 cursor-pointer"
             />
-            <label htmlFor="nearbyStations" className="text-xs text-slate-400 cursor-pointer select-none">
-              Search nearby stations
+            <label htmlFor="nearbyStations" className="text-xs sm:text-sm text-slate-300 cursor-pointer select-none font-medium">
+              Include nearby corridor &amp; satellite stations
             </label>
           </div>
 
@@ -892,15 +922,15 @@ export default function TrainsBetweenStations() {
               type="button"
               onClick={handleViewTrains}
               disabled={loading}
-              className="w-full bg-[#2563eb] hover:bg-blue-500 active:bg-blue-700 text-white font-bold py-3 px-4 rounded-xl shadow-lg shadow-blue-600/20 transition flex items-center justify-center gap-2 text-xs sm:text-sm cursor-pointer"
+              className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.99] text-white font-extrabold py-3.5 px-5 rounded-2xl shadow-lg shadow-blue-600/25 transition flex items-center justify-center gap-2 text-sm sm:text-base cursor-pointer"
             >
               {loading ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Loading Trains...</span>
+                  <span>Searching Trains...</span>
                 </>
               ) : (
-                <span>View Trains →</span>
+                <span>Find Trains →</span>
               )}
             </button>
           </div>
@@ -1275,6 +1305,58 @@ export default function TrainsBetweenStations() {
             </div>
           )}
         </>
+      )}
+
+      {/* Attractive Popular Corridors Quick-Fill Section when user has not searched yet */}
+      {!searched && !loading && (
+        <section className="space-y-3 pt-2 animate-fade-in">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-400">
+              Popular Express Corridors
+            </h2>
+            <span className="text-[11px] text-sky-400 font-semibold">Tap to load trains</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {[
+              { from: 'SC', fromName: 'Secunderabad', to: 'VSKP', toName: 'Visakhapatnam', tag: 'Godavari • Vande Bharat' },
+              { from: 'MCI', fromName: 'Mancherial', to: 'SC', toName: 'Secunderabad', tag: 'Singareni • Telangana Exp' },
+              { from: 'HYB', fromName: 'Hyderabad', to: 'BZA', toName: 'Vijayawada', tag: 'Golconda • Satavahana' },
+              { from: 'NDLS', fromName: 'New Delhi', to: 'CNB', toName: 'Kanpur', tag: 'Shatabdi • Rajdhani' },
+              { from: 'CSMT', fromName: 'Mumbai CSMT', to: 'PUNE', toName: 'Pune Jn', tag: 'Deccan Queen • Pragati' },
+              { from: 'SBC', fromName: 'KSR Bengaluru', to: 'MAS', toName: 'Chennai Central', tag: 'Shatabdi • Brindavan' },
+            ].map((corridor) => (
+              <button
+                key={`${corridor.from}-${corridor.to}`}
+                type="button"
+                onClick={() => {
+                  const sObj = { stationCode: corridor.from, stationName: corridor.fromName };
+                  const dObj = { stationCode: corridor.to, stationName: corridor.toName };
+                  setSelectedSource(sObj);
+                  setSourceQuery(`${corridor.fromName} (${corridor.from})`);
+                  setSelectedDest(dObj);
+                  setDestQuery(`${corridor.toName} (${corridor.to})`);
+                  const dateQuery = travelDate ? `&date=${travelDate}` : '';
+                  navigate(`/trains-between?source=${corridor.from}&destination=${corridor.to}${dateQuery}&nearby=${searchNearby}`, { replace: true });
+                  fetchTrainsBetween(corridor.from, corridor.to, travelDate, searchNearby);
+                }}
+                className="text-left p-4 rounded-2xl bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-sky-500/50 transition-all duration-200 cursor-pointer group shadow-sm"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-base font-extrabold text-white">
+                    <span className="text-emerald-300 font-mono">{corridor.from}</span>
+                    <span className="text-slate-500 group-hover:text-sky-400 group-hover:translate-x-0.5 transition">→</span>
+                    <span className="text-sky-300 font-mono">{corridor.to}</span>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-sky-400 transition" />
+                </div>
+                <div className="text-sm font-semibold text-slate-200 mt-1">
+                  {corridor.fromName} to {corridor.toName}
+                </div>
+                <div className="text-xs text-slate-400 mt-0.5">{corridor.tag}</div>
+              </button>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

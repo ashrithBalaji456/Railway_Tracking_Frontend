@@ -65,6 +65,38 @@ export const getTrainsBetween = async (from: string, to: string, date?: string):
   return api.get(`/api/v1/trains/between?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${dateQuery}`);
 };
 
+export const getLocalTrainCities = async (): Promise<any> => {
+  return api.get('/api/v1/trains/local/cities');
+};
+
+export const getLocalTrainsByCity = async (
+  city: string,
+  query?: string,
+  limit = 200
+): Promise<any> => {
+  const params = new URLSearchParams({ city, limit: String(limit) });
+  if (query && query.trim()) params.set('q', query.trim());
+  return api.get(`/api/v1/trains/local?${params.toString()}`);
+};
+
+export const getLocalTrainsByStation = async (
+  stationCode: string,
+  query?: string,
+  limit = 200
+): Promise<any> => {
+  const params = new URLSearchParams({ stationCode, limit: String(limit) });
+  if (query && query.trim()) params.set('q', query.trim());
+  return api.get(`/api/v1/trains/local/station?${params.toString()}`);
+};
+
+export const searchPanIndiaLocalCatalog = async (
+  query: string,
+  limit = 100
+): Promise<any> => {
+  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  return api.get(`/api/v1/trains/local/search?${params.toString()}`);
+};
+
 export const getViewportRadar = async (
   bounds: { minLat: number; maxLat: number; minLng: number; maxLng: number; hub?: string },
   signal?: AbortSignal

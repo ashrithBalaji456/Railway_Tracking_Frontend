@@ -5,6 +5,7 @@ import BottomNavDock from './components/BottomNavDock';
 import Footer from './components/Footer';
 import Home from './pages/Home';
 import ExploreHub from './pages/ExploreHub';
+import LocalAndMetroPage from './pages/LocalAndMetroPage';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import ForgotPassword from './pages/ForgotPassword';
@@ -38,7 +39,8 @@ function AppLayout({
   const location = useLocation();
   const isFullPageCanvas =
     location.pathname.startsWith('/map') ||
-    location.pathname.startsWith('/explore');
+    location.pathname.startsWith('/explore') ||
+    location.pathname.startsWith('/local-metro');
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 selection:bg-indigo-650 selection:text-white">
@@ -54,6 +56,7 @@ function AppLayout({
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/explore" element={<ExploreHub />} />
+          <Route path="/local-metro" element={<LocalAndMetroPage />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />

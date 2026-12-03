@@ -149,3 +149,8 @@
 .animate-sheet-up {
   animation: sheetSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+/* Dark-mode filter applied ONLY to OSM map tiles so markers/arrows stay bright */
+.radar-dark-map .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(185deg) brightness(92%) contrast(92%);
+}

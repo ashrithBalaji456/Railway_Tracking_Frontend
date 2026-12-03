@@ -283,7 +283,7 @@ const MapTracker: React.FC = () => {
           controller.signal
         );
 
-        const data: RadarResponse = payload || {};
+        const data: RadarResponse = payload?.data ?? payload ?? {};
         clientRadarCacheRef.current.set(gridKey, {
           data,
           fetchedAt: Date.now(),
@@ -318,9 +318,8 @@ const MapTracker: React.FC = () => {
       attributionControl: true,
     });
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      subdomains: 'abcd',
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(map);
 
@@ -497,8 +496,8 @@ const MapTracker: React.FC = () => {
       setLiveModeLoading(true);
       try {
         const [routeResp, liveResp] = await Promise.allSettled([
-          api.get(`/trains/${encodeURIComponent(lockedTrainNumber)}/route`),
-          api.get(`/trains/${encodeURIComponent(lockedTrainNumber)}/live`),
+          api.get(`/api/v1/trains/${encodeURIComponent(lockedTrainNumber)}/route`),
+          api.get(`/api/v1/trains/${encodeURIComponent(lockedTrainNumber)}/live`),
         ]);
 
         if (isCancelled) return;
@@ -537,9 +536,9 @@ const MapTracker: React.FC = () => {
 
     loadSingleTrain();
 
-    const baseUrl = api.defaults.baseURL || '/api/v1';
+    const baseUrl = api.defaults.baseURL || '';
     try {
-      const sseUrl = `${baseUrl.replace(/\/$/, '')}/live-updates/${encodeURIComponent(
+      const sseUrl = `${baseUrl.replace(/\/$/, '')}/api/v1/live-updates/${encodeURIComponent(
         lockedTrainNumber
       )}`;
       eventSource = new EventSource(sseUrl);
@@ -565,7 +564,7 @@ const MapTracker: React.FC = () => {
     pollInterval = window.setInterval(async () => {
       try {
         const resp = await api.get(
-          `/trains/${encodeURIComponent(lockedTrainNumber)}/live`
+          `/api/v1/trains/${encodeURIComponent(lockedTrainNumber)}/live`
         );
         if (!isCancelled && resp.data) {
           setLiveStatus(resp.data);
@@ -738,9 +737,9 @@ const MapTracker: React.FC = () => {
   };
 
   return (
-    <div className="relative w-full h-[calc(100vh-8.25rem)] md:h-[calc(100vh-9.5rem)] min-h-[540px] rounded-none sm:rounded-2xl overflow-hidden border-0 sm:border sm:border-slate-800 bg-slate-950 shadow-2xl">
-      {/* Interactive Dark Radar Map Canvas */}
-      <div ref={mapContainerRef} className="w-full h-full z-0" />
+    <div className="fixed inset-x-0 top-16 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] md:bottom-[5.25rem] z-10 overflow-hidden bg-slate-950">
+      {/* Interactive Dark Radar Map Canvas (OSM tiles styled in dark mode) */}
+      <div ref={mapContainerRef} className="radar-dark-map w-full h-full z-0" />
 
       {/* Top Left HUD Pill: Regional Radar Status or Locked Train Back Action */}
       <div className="absolute top-3 left-3 right-14 z-[450] flex flex-wrap items-center gap-2 pointer-events-none">

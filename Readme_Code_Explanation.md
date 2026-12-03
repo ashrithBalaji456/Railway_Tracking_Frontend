@@ -82,6 +82,7 @@ This documentation is engineered for frontend developers, mobile engineers, UI/U
 23. [Multi-Station Clusters & Offline Nearby Discovery](#23-multi-station-clusters--offline-nearby-discovery)
 24. [24-Hour Dynamic Train Catalog Hydration & Race-Safe Search (`stationSearchHelper.ts`)](#24-24-hour-dynamic-train-catalog-hydration--race-safe-search-stationsearchhelperts)
 25. [Animated Bottom Navigation Dock, Full-Page Explorer Hub (`/explore`) & Zoom-Aware Live Radar (`/map`)](#25-animated-bottom-navigation-dock-full-page-explorer-hub-explore--zoom-aware-live-radar-map)
+26. [All-India Local/MEMU Finder & 18-City Metro Guide (`/local-metro`) & Search UX Polish](#26-all-india-localmemu-finder--18-city-metro-guide-local-metro--search-ux-polish)
 
 ## 1. High-Level Architecture & User Interface Flow
 
@@ -4200,11 +4201,27 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   2. Minimum pan/zoom threshold (`0.12°` when `zoom >= 8`, `0.45°` when `zoom < 8`, or zoom delta `< 2`).
   3. 3-minute spatial-grid in-memory cache (`CLIENT_CACHE_TTL_MS = 3 * 60 * 1000`).
   4. `AbortController` cancels prior in-flight radar requests when panning quickly.
-- **Map Features:**
-  - CartoDB DarkMatter base layer (`rounded-none sm:rounded-2xl` edge-to-edge container).
+- **Map Features & Mobile Viewport Polish:**
+  - OpenStreetMap tiles (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`) styled via `.radar-dark-map .leaflet-tile-pane` in `src/index.css` (requires no tile API key; keeps directional arrows and station hubs bright).
+  - Unwraps `payload?.data ?? payload` from the Axios interceptor's `ApiResponse` wrapper and uses `/api/v1/...` prefixes for locked single-train telemetry.
+  - Uses `fixed inset-x-0 top-16 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] md:bottom-[5.25rem]` so the floating search bar stays cleanly above `BottomNavDock` with zero page scrolling; `RailAiWidget.tsx` suppresses its floating FAB on `/map` to keep map search controls unobstructed.
   - Clickable station hub circles (clicking any hub triggers `?hub=CODE` focus scan).
   - Bearing-rotated directional train arrows color-coded by train tier and delay severity.
   - Bottom floating search pill (`searchTrainsFast`, 0 API calls), **Locate Me** GPS button (`navigator.geolocation` + `flyTo` zoom 9x), **Category/Delay Filter Popover**, and **Lock & Track Full Live Route** mode with SSE + 10s fallback polling.
+
+---
+
+## 26. All-India Local/MEMU Finder & 18-City Metro Guide (`/local-metro`) & Search UX Polish
+
+### 26.1. `LocalAndMetroPage.tsx` & `metroSystemsData.ts`
+- **Pan-India Station Local/MEMU Discovery:** Uses `searchStationsFast` across 10,794 stations (dropdown opens only as user types) and `getLocalTrainsByStation` (lazy 24h backend cache per opened station) + `searchPanIndiaLocalCatalog` (0 API calls) so users can discover **MEMU, DEMU, EMU, MMTS, and Passenger** trains anywhere in India (e.g., Mancherial `MCI`, Kazipet `KZJ`, Delhi `NDLS`, Pune `PUNE`, Bengaluru `SBC`, Patna `PNBE`).
+- **4 Dedicated Suburban City Feeds:** `getLocalTrainCities` and `getLocalTrainsByCity` support Mumbai, Kolkata, Chennai, and Hyderabad MMTS (24h cached).
+- **Zero-API-Cost Metro Guide (`src/data/metroSystemsData.ts`):** Maps lines, stations, interchanges, first/last train timings, peak frequency, fare ranges, NCMC/QR apps, and clickable `IR:CODE` railway hub connections across **18+ Indian Metro cities** (`Hyderabad`, `Delhi NCR`, `Mumbai & Navi Mumbai`, `Bengaluru`, `Kolkata`, `Chennai`, `Pune`, `Ahmedabad & Gandhinagar`, `Kochi`, `Lucknow`, `Jaipur`, `Nagpur`, `Kanpur`, `Agra`, `Indore`, `Patna`, `Bhopal`) plus **Delhi–Meerut Namo Bharat RRTS**.
+
+### 26.2. `TrainsBetweenStations.tsx` UX Improvements
+- Added explicit `showSourceDrop` and `showDestDrop` toggles so origin/destination autocomplete only opens after typing (`>= 1` char) and never stacks overlapping lists on initial load.
+- Upgraded input sizing, pulsing origin/destination indicators, animated swap button, and a **Popular Express Corridors** quick-fill section (`SC → VSKP`, `MCI → SC`, `HYB → BZA`, `NDLS → CNB`, `CSMT → PUNE`, `SBC → MAS`) visible prior to running a search.
+
 
 
 
