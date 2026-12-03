@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Bell, ShieldCheck, X, CheckCircle2, Smartphone, ExternalLink, ArrowRight } from 'lucide-react';
+import { Bell, ShieldCheck, X, CheckCircle2, Smartphone, ExternalLink, ArrowRight, BatteryCharging } from 'lucide-react';
 import webNotificationService from '../utils/webNotificationService';
 import { 
   isNativeApp, 
@@ -7,6 +7,7 @@ import {
   requestNativeNotificationPermission,
   openNativeNotificationSettings,
   requestNativeOverlayPermission,
+  requestNativeBatteryOptimizationExemption,
   type NativeAlarmPermissions 
 } from '../utils/nativeAlarmBridge';
 
@@ -32,7 +33,7 @@ export default function PermissionPromptBanner() {
           if (!isMounted) return;
           if (perms) {
             setNativePerms(perms);
-            if (!perms.notifications || !perms.overlay) {
+            if (!perms.notifications || !perms.overlay || perms.batteryOptimization === false) {
               if (!sessionStorage.getItem('rail_permission_modal_dismissed')) {
                 setShowModal(true);
               }
@@ -63,7 +64,7 @@ export default function PermissionPromptBanner() {
             if (!isMounted) return;
             if (perms) {
               setNativePerms(perms);
-              if (perms.notifications && perms.overlay) {
+              if (perms.notifications && perms.overlay && perms.batteryOptimization !== false) {
                 setGrantedSuccess(true);
                 setTimeout(() => {
                   if (isMounted) {
@@ -154,6 +155,16 @@ export default function PermissionPromptBanner() {
     }
   };
 
+  const handleRequestBatteryExemption = async () => {
+    if (isNativeApp()) {
+      try {
+        await requestNativeBatteryOptimizationExemption();
+      } catch (err) {
+        console.warn('requestNativeBatteryOptimizationExemption failed:', err);
+      }
+    }
+  };
+
   const handleDismiss = () => {
     sessionStorage.setItem('rail_permission_modal_dismissed', 'true');
     setShowModal(false);
@@ -208,7 +219,7 @@ export default function PermissionPromptBanner() {
 
             <p className="text-xs text-slate-300 leading-relaxed">
               {isNativeApp()
-                ? 'To ensure your departure alarms wake you even when your phone is locked or muted, RailTrack requires two device permissions:'
+                ? 'To ensure your dynamic wake-up alarms keep polling overnight and wake your phone even when locked, RailTrack requires these device permissions:'
                 : 'Allow notifications to get instant train delay updates, platform changes, and wake-up reminders.'}
             </p>
 
@@ -245,33 +256,64 @@ export default function PermissionPromptBanner() {
 
               {/* 2. Display Over Other Apps Card (Android Native Only) */}
               {isNativeApp() && (
-                <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-400 shrink-0">
-                      <Smartphone className="w-4 h-4" />
+                <>
+                  <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-400 shrink-0">
+                        <Smartphone className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-white">2. Display Over Other Apps</h4>
+                        <p className="text-[10px] text-slate-400">Wakes screen & displays full-screen alarm</p>
+                      </div>
                     </div>
-                    <div>
-                      <h4 className="text-xs font-bold text-white">2. Display Over Other Apps</h4>
-                      <p className="text-[10px] text-slate-400">Wakes screen & displays full-screen alarm</p>
-                    </div>
+
+                    {nativePerms?.overlay ? (
+                      <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/30">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Granted
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleRequestOverlay}
+                        className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold transition cursor-pointer flex items-center gap-1 active:scale-95"
+                      >
+                        <span>Enable</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
 
-                  {nativePerms?.overlay ? (
-                    <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/30">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Granted
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleRequestOverlay}
-                      className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold transition cursor-pointer flex items-center gap-1 active:scale-95"
-                    >
-                      <span>Enable</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+                  {/* 3. Unrestricted Background Battery (Android Native Only) */}
+                  <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400 shrink-0">
+                        <BatteryCharging className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-white">3. Unrestricted Battery</h4>
+                        <p className="text-[10px] text-slate-400">Prevents Doze from pausing live delay checks</p>
+                      </div>
+                    </div>
+
+                    {nativePerms?.batteryOptimization ? (
+                      <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/30">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Granted
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleRequestBatteryExemption}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-bold transition cursor-pointer flex items-center gap-1 active:scale-95"
+                      >
+                        <span>Allow</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </>
               )}
             </div>
 

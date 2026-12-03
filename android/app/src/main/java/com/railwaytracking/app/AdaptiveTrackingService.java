@@ -117,12 +117,11 @@ public class AdaptiveTrackingService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
 
-        if (!isTracking) {
-            isTracking = true;
-            // Run first check after 10 seconds, then every 5 minutes
-            handler.postDelayed(pollTask, 10000L);
-            Log.d(TAG, "AdaptiveTrackingService started in foreground. Continuous telemetry polling enabled.");
-        }
+        isTracking = true;
+        // Run fresh check after 10 seconds whenever alarm is armed/updated, then follow adaptive cadence
+        handler.removeCallbacks(pollTask);
+        handler.postDelayed(pollTask, 10000L);
+        Log.d(TAG, "AdaptiveTrackingService active in foreground. Continuous telemetry polling scheduled.");
 
         return START_STICKY;
     }
@@ -138,6 +137,7 @@ public class AdaptiveTrackingService extends Service {
                     return;
                 }
 
+                long minIntervalAcrossAlarms = 60 * 60 * 1000L;
                 Iterator<String> keys = alarmsMap.keys();
                 while (keys.hasNext()) {
                     String alarmId = keys.next();
@@ -168,13 +168,14 @@ public class AdaptiveTrackingService extends Service {
                     URL url = new URL(urlBuilder.toString());
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(15000);
+                    conn.setConnectTimeout(45000);
+                    conn.setReadTimeout(45000);
                     conn.setRequestProperty("Accept", "application/json");
 
                     int responseCode = conn.getResponseCode();
                     if (responseCode != 200) {
-                        Log.w(TAG, "Live check HTTP " + responseCode + " for train " + trainNumber);
+                        Log.w(TAG, "Live check HTTP " + responseCode + " for train " + trainNumber + ". Retrying in 2 mins.");
+                        currentPollIntervalMs = Math.min(currentPollIntervalMs, 2 * 60 * 1000L);
                         continue;
                     }
 
@@ -320,32 +321,10 @@ public class AdaptiveTrackingService extends Service {
                         return;
                     }
 
-                    // Smart Sleep Back-Off for unstarted overnight trains
-                    if (!isOriginStation && !hasDepartedOrigin && millisUntilOriginDeparture > (60 * 60 * 1000L)) {
-                        long sleepDelay = Math.min(60 * 60 * 1000L, Math.max(15 * 60 * 1000L, millisUntilOriginDeparture - (30 * 60 * 1000L)));
-                        currentPollIntervalMs = sleepDelay;
-                        Log.d(TAG, "Train " + trainNumber + " unstarted from origin. Service polling relaxed to " + (sleepDelay / 60000) + "m.");
-                    } else {
-                        currentPollIntervalMs = POLL_INTERVAL_MS;
-                    }
-
-                    // High precision polling based on remaining distance to target milestone
-                    if (targetDistanceKm > 0 && currentDist > 0) {
-                        double remaining = targetDistanceKm - currentDist;
-                        if (remaining > 0) {
-                            if (remaining <= 2.0) {
-                                currentPollIntervalMs = 30 * 1000L; // 30 sec within 2 km
-                            } else if (remaining <= 5.0) {
-                                currentPollIntervalMs = 60 * 1000L; // 1 min within 5 km
-                            } else if (remaining <= 12.0) {
-                                currentPollIntervalMs = 2 * 60 * 1000L; // 2 min within 12 km
-                            } else if (remaining <= 25.0) {
-                                currentPollIntervalMs = 3 * 60 * 1000L; // 3 min within 25 km
-                            } else if (remaining <= 40.0) {
-                                currentPollIntervalMs = 5 * 60 * 1000L; // 5 min within 40 km
-                            }
-                        }
-                    }
+                    // Far-distance + approach cadence (scales 60m -> 45m -> 20m -> 10m -> 5m -> 3m -> 2m -> 1m -> 45s -> 30s)
+                    double remainingKmForCadence = (hasDepartedOrigin && targetDistanceKm > 0 && currentDist > 0 && targetDistanceKm >= currentDist)
+                            ? (targetDistanceKm - currentDist)
+                            : -1.0;
 
                     long newTargetMillis = 0L;
                     long expectedArrivalMillis = 0L;
@@ -360,21 +339,29 @@ public class AdaptiveTrackingService extends Service {
                         }
                     }
 
+                    long effectiveTargetMillisForCadence = newTargetMillis > 0 ? newTargetMillis : currentTargetMillis;
+                    long remainingToTargetForCadence = effectiveTargetMillisForCadence > 0
+                            ? (effectiveTargetMillisForCadence - System.currentTimeMillis())
+                            : (60 * 60 * 1000L);
+
+                    long alarmIntervalMs;
+                    if (!isOriginStation && !hasDepartedOrigin && millisUntilOriginDeparture > (60 * 60 * 1000L)) {
+                        alarmIntervalMs = Math.min(60 * 60 * 1000L, Math.max(15 * 60 * 1000L, millisUntilOriginDeparture - (30 * 60 * 1000L)));
+                        Log.d(TAG, "Train " + trainNumber + " unstarted from origin. Service polling relaxed to " + (alarmIntervalMs / 60000) + "m.");
+                    } else {
+                        alarmIntervalMs = AdaptiveAlarmManager.computeAdaptivePollIntervalMillis(
+                                remainingToTargetForCadence,
+                                remainingKmForCadence,
+                                triggerMinutes == 0 && remainingToTargetForCadence <= 0
+                        );
+                    }
+                    // Offset service checks by +20s for >= 10m intervals so they reuse backend 2-min cache instead of doubling RailRadar quota
+                    long serviceAlignedInterval = alarmIntervalMs >= (10 * 60 * 1000L) ? (alarmIntervalMs + 20_000L) : alarmIntervalMs;
+                    minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, serviceAlignedInterval);
+
                     if (newTargetMillis > 0) {
                         long shiftDelta = Math.abs(newTargetMillis - currentTargetMillis);
                         long remainingToNewTarget = newTargetMillis - System.currentTimeMillis();
-
-                        if (remainingToNewTarget > 0) {
-                            if (remainingToNewTarget <= (3 * 60 * 1000L)) {
-                                currentPollIntervalMs = Math.min(currentPollIntervalMs, 45 * 1000L); // 45s within 3 mins
-                            } else if (remainingToNewTarget <= (8 * 60 * 1000L)) {
-                                currentPollIntervalMs = Math.min(currentPollIntervalMs, 60 * 1000L); // 1 min within 8 mins
-                            } else if (remainingToNewTarget <= (15 * 60 * 1000L)) {
-                                currentPollIntervalMs = Math.min(currentPollIntervalMs, 2 * 60 * 1000L); // 2 mins within 15 mins
-                            } else if (remainingToNewTarget <= (30 * 60 * 1000L)) {
-                                currentPollIntervalMs = Math.min(currentPollIntervalMs, 3 * 60 * 1000L); // 3 mins within 30 mins
-                            }
-                        }
 
                         // 2. Train running early: Target time reached or passed! Fire alarm now!
                         if (remainingToNewTarget <= 0) {
@@ -393,7 +380,7 @@ public class AdaptiveTrackingService extends Service {
                                     return;
                                 }
                                 Log.d(TAG, "Target time passed (" + remainingToNewTarget + "ms), but Landmark alarms purely consider distance. Polling rapidly (30s) until 1km radius or arrival!");
-                                currentPollIntervalMs = 30 * 1000L;
+                                minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, 30 * 1000L);
                             } else {
                                 Log.d(TAG, "Train running early or target reached! Firing alarm now!");
                                 triggerAlarmNow(stationName, trainNumber, stationCode, livePlatform, triggerMinutes);
@@ -436,13 +423,31 @@ public class AdaptiveTrackingService extends Service {
                                     remainingDist,
                                     triggerMinutes
                             );
+                        }
 
-                            updateNotification(trainNumber, stationName, triggerMinutes, newTargetMillis);
+                        long displayTargetMillis = shiftDelta >= (3 * 60 * 1000L) ? newTargetMillis : currentTargetMillis;
+                        double remainingDistInfo = (targetDistanceKm > 0 && currentDist > 0) ? Math.max(0.0, targetDistanceKm - currentDist) : -1.0;
+                        AdaptiveAlarmManager.getInstance().postTelemetryStatusNotification(
+                                this,
+                                trainNumber,
+                                stationName,
+                                stationCode,
+                                currentDelay,
+                                expectedArrivalMillis > 0 ? new SimpleDateFormat("hh:mm a", Locale.getDefault()).format(new Date(expectedArrivalMillis)) : liveArrival,
+                                displayTargetMillis > 0 ? displayTargetMillis : newTargetMillis,
+                                System.currentTimeMillis() + minIntervalAcrossAlarms,
+                                remainingDistInfo,
+                                triggerMinutes
+                        );
+                        if (displayTargetMillis > 0) {
+                            updateNotification(trainNumber, stationName, triggerMinutes, displayTargetMillis);
                         }
                     }
+                    currentPollIntervalMs = minIntervalAcrossAlarms;
                 }
             } catch (Exception e) {
                 Log.w(TAG, "Background telemetry check exception: " + e.getMessage());
+                currentPollIntervalMs = Math.min(currentPollIntervalMs, 2 * 60 * 1000L);
             } finally {
                 handler.post(() -> {
                     if (isTracking) {

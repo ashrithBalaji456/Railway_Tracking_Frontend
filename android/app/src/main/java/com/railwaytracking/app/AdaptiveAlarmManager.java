@@ -92,6 +92,25 @@ public class AdaptiveAlarmManager {
             double distanceKm,
             String scheduledTime
     ) {
+        armAlarm(context, trainNumber, trainName, stationCode, stationName, triggerMinutes, expectedArrival, journeyDate, backendUrl, platform, backupEmail, distanceKm, -1.0, scheduledTime);
+    }
+
+    public synchronized void armAlarm(
+            Context context,
+            String trainNumber,
+            String trainName,
+            String stationCode,
+            String stationName,
+            int triggerMinutes,
+            String expectedArrival,
+            String journeyDate,
+            String backendUrl,
+            String platform,
+            String backupEmail,
+            double distanceKm,
+            double currentDistanceKm,
+            String scheduledTime
+    ) {
         String effectiveTime = (expectedArrival != null && !expectedArrival.trim().isEmpty() && !expectedArrival.equalsIgnoreCase("null"))
                 ? expectedArrival : scheduledTime;
         long targetTriggerMillis = calculateTriggerMillis(effectiveTime, triggerMinutes);
@@ -125,7 +144,7 @@ public class AdaptiveAlarmManager {
             alarmsMap.put(alarmId, alarmObj);
 
             // Save map and legacy fallback values
-            prefs.edit()
+            SharedPreferences.Editor editor = prefs.edit()
                     .putString(PREF_ALARMS_MAP, alarmsMap.toString())
                     .putBoolean("isArmed", true)
                     .putString("trainNumber", trainNumber)
@@ -140,42 +159,24 @@ public class AdaptiveAlarmManager {
                     .putString("journeyDate", journeyDate != null ? journeyDate : "")
                     .putString("backendUrl", backendUrl != null ? backendUrl : "https://railway-tracking-backend-gwa2.onrender.com")
                     .putLong("targetTriggerMillis", targetTriggerMillis)
-                    .putLong("lastSyncMillis", System.currentTimeMillis())
-                    .apply();
+                    .putLong("lastSyncMillis", System.currentTimeMillis());
+            if (currentDistanceKm > 0) {
+                editor.putFloat("lastKnownDistanceKm", (float) currentDistanceKm);
+            }
+            editor.apply();
 
             Log.d(TAG, "Adaptive alarm armed for ID [" + alarmId + "] (" + stationName + ", Train " + trainNumber + "). Target: " + new Date(targetTriggerMillis));
 
             // 1. Schedule exact system alarm clock for this specific alarm
             scheduleAlarmClock(context, targetTriggerMillis, trainNumber, trainName, stationCode, stationName, platform, triggerMinutes);
 
-            // 2. Schedule adaptive periodic background sync with high-precision approach ladder
+            // 2. Schedule adaptive periodic background sync with far-distance + approach cadence
             long timeUntilTarget = targetTriggerMillis - System.currentTimeMillis();
-            long initialSyncDelay;
-            if (timeUntilTarget <= (3 * 60 * 1000L)) {
-                initialSyncDelay = 45 * 1000L;
-            } else if (timeUntilTarget <= (8 * 60 * 1000L)) {
-                initialSyncDelay = 60 * 1000L;
-            } else if (timeUntilTarget <= (15 * 60 * 1000L)) {
-                initialSyncDelay = 2 * 60 * 1000L;
-            } else if (timeUntilTarget <= (30 * 60 * 1000L)) {
-                initialSyncDelay = 3 * 60 * 1000L;
-            } else if (timeUntilTarget <= (60 * 60 * 1000L)) {
-                initialSyncDelay = 5 * 60 * 1000L;
-            } else {
-                initialSyncDelay = 10 * 60 * 1000L;
-            }
-
-            if (distanceKm > 0) {
-                if (distanceKm <= 2.0) {
-                    initialSyncDelay = Math.min(initialSyncDelay, 30 * 1000L);
-                } else if (distanceKm <= 5.0) {
-                    initialSyncDelay = Math.min(initialSyncDelay, 60 * 1000L);
-                } else if (distanceKm <= 12.0) {
-                    initialSyncDelay = Math.min(initialSyncDelay, 2 * 60 * 1000L);
-                } else if (distanceKm <= 25.0) {
-                    initialSyncDelay = Math.min(initialSyncDelay, 3 * 60 * 1000L);
-                }
-            }
+            double effectiveCurrDist = currentDistanceKm > 0 ? currentDistanceKm : prefs.getFloat("lastKnownDistanceKm", -1.0f);
+            double remainingKm = (distanceKm > 0 && effectiveCurrDist > 0 && distanceKm >= effectiveCurrDist)
+                    ? (distanceKm - effectiveCurrDist)
+                    : -1.0;
+            long initialSyncDelay = computeAdaptivePollIntervalMillis(timeUntilTarget, remainingKm, false);
             scheduleNextSync(context, trainNumber, stationCode, initialSyncDelay);
 
             // 3. Start Foreground Telemetry Service to guarantee unthrottled network polling
@@ -337,20 +338,26 @@ public class AdaptiveAlarmManager {
 
         long triggerAt = System.currentTimeMillis() + delayMillis;
         try {
-            // For approach intervals (delayMillis <= 5 minutes), use setAlarmClock to bypass Android Doze 9-minute throttling!
-            if (delayMillis <= (5 * 60 * 1000L) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            // Use setAlarmClock on Lollipop+ so Android Doze never defers adaptive telemetry checks (even 10m+ tiers)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 Intent showIntent = new Intent(context, MainActivity.class);
                 PendingIntent showPI = PendingIntent.getActivity(context, syncReqCode, showIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 AlarmManager.AlarmClockInfo clockInfo = new AlarmManager.AlarmClockInfo(triggerAt, showPI);
                 alarmManager.setAlarmClock(clockInfo, syncPendingIntent);
-                Log.d(TAG, "Approach sync for [" + alarmId + "] scheduled via unthrottled AlarmClock in " + (delayMillis / 1000) + "s (" + new Date(triggerAt) + ")");
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
-                Log.d(TAG, "Standard sync for [" + alarmId + "] scheduled via exact RTC in " + (delayMillis / 1000) + "s (" + new Date(triggerAt) + ")");
+                Log.d(TAG, "Adaptive sync for [" + alarmId + "] scheduled via unthrottled AlarmClock in " + (delayMillis / 1000) + "s (" + new Date(triggerAt) + ")");
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                 alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
             } else {
                 alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
+            }
+        } catch (SecurityException se) {
+            Log.w(TAG, "setAlarmClock denied, falling back to setExactAndAllowWhileIdle: " + se.getMessage());
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
+                }
+            } catch (Exception fallbackEx) {
+                Log.e(TAG, "Fallback exact sync scheduling failed: " + fallbackEx.getMessage());
             }
         } catch (Exception e) {
             Log.e(TAG, "Error scheduling adaptive sync: " + e.getMessage());
@@ -607,42 +614,112 @@ public class AdaptiveAlarmManager {
         postScheduleShiftNotification(context, trainNumber, stationName, newTriggerMillis, delayMinutes, -1.0, 30);
     }
 
+    /**
+     * Unified far-distance + approach polling cadence (whichever is closer between time and remaining distance wins).
+     * Conserves API quota on 4-12+ hour journeys (60m -> 45m -> 20m -> 10m) while escalating smoothly to 30s near arrival.
+     */
+    public static long computeAdaptivePollIntervalMillis(long remainingToTargetMillis, double remainingKm, boolean isLandmarkPastTarget) {
+        long interval;
+        if (isLandmarkPastTarget && remainingToTargetMillis <= 0) {
+            interval = 30 * 1000L;
+        } else if (remainingToTargetMillis <= (3 * 60 * 1000L)) {
+            interval = 45 * 1000L;
+        } else if (remainingToTargetMillis <= (8 * 60 * 1000L)) {
+            interval = 60 * 1000L;
+        } else if (remainingToTargetMillis <= (15 * 60 * 1000L)) {
+            interval = 2 * 60 * 1000L;
+        } else if (remainingToTargetMillis <= (30 * 60 * 1000L)) {
+            interval = 3 * 60 * 1000L;
+        } else if (remainingToTargetMillis <= (60 * 60 * 1000L)) {
+            interval = 5 * 60 * 1000L;
+        } else if (remainingToTargetMillis <= (2 * 60 * 60 * 1000L)) {
+            interval = 10 * 60 * 1000L;
+        } else if (remainingToTargetMillis <= (4 * 60 * 60 * 1000L)) {
+            interval = 20 * 60 * 1000L;
+        } else if (remainingToTargetMillis <= (8 * 60 * 60 * 1000L)) {
+            interval = 45 * 60 * 1000L;
+        } else {
+            interval = 60 * 60 * 1000L;
+        }
+
+        if (remainingKm > 0) {
+            if (remainingKm <= 2.0) {
+                interval = Math.min(interval, 30 * 1000L);
+            } else if (remainingKm <= 5.0) {
+                interval = Math.min(interval, 60 * 1000L);
+            } else if (remainingKm <= 12.0) {
+                interval = Math.min(interval, 2 * 60 * 1000L);
+            } else if (remainingKm <= 25.0) {
+                interval = Math.min(interval, 3 * 60 * 1000L);
+            } else if (remainingKm <= 40.0) {
+                interval = Math.min(interval, 5 * 60 * 1000L);
+            } else if (remainingKm <= 80.0) {
+                interval = Math.min(interval, 10 * 60 * 1000L);
+            } else if (remainingKm <= 160.0) {
+                interval = Math.min(interval, 20 * 60 * 1000L);
+            }
+        }
+        return interval;
+    }
+
+    /**
+     * Parses 24h ("00:00", "24:00"), 12h ("12:00 AM", "11:45 PM"), or ISO timestamps ("2026-12-04T00:00:00+05:30")
+     * into normalized 24-hour [hour, minute], or null if unparseable.
+     */
+    private static int[] parseHourMinute(String timeStr) {
+        if (timeStr == null || timeStr.trim().isEmpty() || timeStr.equalsIgnoreCase("null")) {
+            return null;
+        }
+        try {
+            String clean = timeStr.trim().toUpperCase(Locale.US);
+            if (clean.contains("T")) {
+                int tIdx = clean.indexOf('T');
+                clean = clean.substring(tIdx + 1);
+                int tzPlus = clean.indexOf('+');
+                if (tzPlus > 0) clean = clean.substring(0, tzPlus);
+                int tzMinus = clean.indexOf('-');
+                if (tzMinus > 0) clean = clean.substring(0, tzMinus);
+                int zIdx = clean.indexOf('Z');
+                if (zIdx > 0) clean = clean.substring(0, zIdx);
+            }
+            boolean isAm = clean.contains("AM");
+            boolean isPm = clean.contains("PM");
+            clean = clean.replace("AM", "").replace("PM", "").trim();
+
+            String[] parts = clean.split(":");
+            if (parts.length < 2) return null;
+            int hour = Integer.parseInt(parts[0].replaceAll("[^0-9]", ""));
+            String minDigits = parts[1].replaceAll("[^0-9]", "");
+            if (minDigits.isEmpty()) return null;
+            int min = Integer.parseInt(minDigits.substring(0, Math.min(2, minDigits.length())));
+
+            if (isAm) {
+                if (hour == 12) hour = 0;
+            } else if (isPm) {
+                if (hour >= 1 && hour < 12) hour += 12;
+            }
+            if (hour == 24) hour = 0;
+            if (hour < 0 || hour > 23 || min < 0 || min > 59) return null;
+            return new int[]{hour, min};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public static String formatTimeClean(String rawTime) {
         if (rawTime == null || rawTime.trim().isEmpty()) {
             return "Scheduled";
         }
-        String clean = rawTime.trim();
-        try {
-            if (clean.contains("T")) {
-                int tIdx = clean.indexOf("T");
-                String timePart = clean.substring(tIdx + 1);
-                if (timePart.contains("+")) {
-                    timePart = timePart.substring(0, timePart.indexOf("+"));
-                } else if (timePart.contains("-")) {
-                    timePart = timePart.substring(0, timePart.indexOf("-"));
-                }
-                String[] parts = timePart.split(":");
-                int hour = Integer.parseInt(parts[0]);
-                int min = Integer.parseInt(parts[1]);
-                Calendar c = Calendar.getInstance();
-                c.set(Calendar.HOUR_OF_DAY, hour);
-                c.set(Calendar.MINUTE, min);
-                SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
-                return sdf.format(c.getTime());
-            } else if (clean.contains(":")) {
-                String[] parts = clean.split(":");
-                int hour = Integer.parseInt(parts[0]);
-                int min = Integer.parseInt(parts[1]);
-                Calendar c = Calendar.getInstance();
-                c.set(Calendar.HOUR_OF_DAY, hour);
-                c.set(Calendar.MINUTE, min);
-                SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
-                return sdf.format(c.getTime());
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "formatTimeClean fallback: " + rawTime);
+        int[] hm = parseHourMinute(rawTime);
+        if (hm != null) {
+            Calendar c = Calendar.getInstance();
+            c.set(Calendar.HOUR_OF_DAY, hm[0]);
+            c.set(Calendar.MINUTE, hm[1]);
+            SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+            return sdf.format(c.getTime());
         }
-        return clean;
+        Log.w(TAG, "formatTimeClean fallback: " + rawTime);
+        return rawTime.trim();
     }
 
     public void postTelemetryStatusNotification(
@@ -722,89 +799,65 @@ public class AdaptiveAlarmManager {
     }
 
     /**
-     * Parse static clock timetable time (e.g. "03:02" or ISO) into absolute epoch milliseconds
+     * Parse static clock timetable time (e.g. "03:02", "12:00 AM", or ISO) into absolute epoch milliseconds
      * without clamping to System.currentTimeMillis().
      */
     public static long parseClockTimeToMillis(String timeStr) {
-        if (timeStr == null || timeStr.trim().isEmpty() || timeStr.equalsIgnoreCase("null")) {
-            return 0L;
+        int[] hm = parseHourMinute(timeStr);
+        if (hm == null) return 0L;
+
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY, hm[0]);
+        cal.set(Calendar.MINUTE, hm[1]);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+
+        long millis = cal.getTimeInMillis();
+        long now = System.currentTimeMillis();
+
+        if (millis < (now - 12 * 60 * 60 * 1000L)) {
+            cal.add(Calendar.DAY_OF_YEAR, 1);
+            millis = cal.getTimeInMillis();
+        } else if (millis > (now + 12 * 60 * 60 * 1000L)) {
+            cal.add(Calendar.DAY_OF_YEAR, -1);
+            millis = cal.getTimeInMillis();
         }
-        try {
-            String clean = timeStr.trim();
-            if (clean.contains("T")) {
-                int idx = clean.indexOf("T");
-                clean = clean.substring(idx + 1, Math.min(clean.length(), idx + 6));
-            }
-            String[] parts = clean.split(":");
-            int hour = Integer.parseInt(parts[0]);
-            int min = Integer.parseInt(parts[1]);
-
-            Calendar cal = Calendar.getInstance();
-            cal.set(Calendar.HOUR_OF_DAY, hour);
-            cal.set(Calendar.MINUTE, min);
-            cal.set(Calendar.SECOND, 0);
-            cal.set(Calendar.MILLISECOND, 0);
-
-            long millis = cal.getTimeInMillis();
-            long now = System.currentTimeMillis();
-
-            if (millis < (now - 12 * 60 * 60 * 1000L)) {
-                cal.add(Calendar.DAY_OF_YEAR, 1);
-                millis = cal.getTimeInMillis();
-            } else if (millis > (now + 12 * 60 * 60 * 1000L)) {
-                cal.add(Calendar.DAY_OF_YEAR, -1);
-                millis = cal.getTimeInMillis();
-            }
-            return millis;
-        } catch (Exception e) {
-            return 0L;
-        }
+        return millis;
     }
 
     public static long calculateTriggerMillis(String timeStr, int triggerMinutes) {
-        if (timeStr == null || timeStr.trim().isEmpty() || timeStr.equalsIgnoreCase("null")) {
-            return 0L;
-        }
-
-        try {
-            String clean = timeStr.trim();
-            if (clean.contains("T")) {
-                int idx = clean.indexOf("T");
-                clean = clean.substring(idx + 1, Math.min(clean.length(), idx + 6));
+        int[] hm = parseHourMinute(timeStr);
+        if (hm == null) {
+            if (timeStr == null || timeStr.trim().isEmpty() || timeStr.equalsIgnoreCase("null")) {
+                return 0L;
             }
-
-            String[] parts = clean.split(":");
-            int hour = Integer.parseInt(parts[0]);
-            int min = Integer.parseInt(parts[1]);
-
-            Calendar cal = Calendar.getInstance();
-
-            cal.set(Calendar.HOUR_OF_DAY, hour);
-            cal.set(Calendar.MINUTE, min);
-            cal.set(Calendar.SECOND, 0);
-            cal.set(Calendar.MILLISECOND, 0);
-
-            long arrivalMillis = cal.getTimeInMillis();
-            long now = System.currentTimeMillis();
-
-            // If parsed arrival time was more than 30 mins ago today, it refers to tomorrow
-            if (arrivalMillis < (now - 30 * 60 * 1000L)) {
-                cal.add(Calendar.DAY_OF_YEAR, 1);
-                arrivalMillis = cal.getTimeInMillis();
-            }
-
-            // Target trigger time is (arrival - advance warning minutes)
-            long targetTrigger = arrivalMillis - (triggerMinutes * 60 * 1000L);
-
-            // If train is arriving sooner than the trigger window (or running early), trigger immediately (in 5s)
-            if (targetTrigger <= now && arrivalMillis > now) {
-                return now + 5000L;
-            }
-
-            return Math.max(now + 10000L, targetTrigger);
-        } catch (Exception e) {
-            Log.w(TAG, "Failed parsing arrival time '" + timeStr + "', fallback to default countdown", e);
+            Log.w(TAG, "Failed parsing arrival time '" + timeStr + "', fallback to default countdown");
             return System.currentTimeMillis() + (triggerMinutes * 60 * 1000L);
         }
+
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY, hm[0]);
+        cal.set(Calendar.MINUTE, hm[1]);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+
+        long arrivalMillis = cal.getTimeInMillis();
+        long now = System.currentTimeMillis();
+
+        // If parsed arrival time was more than 30 mins ago today, it refers to tomorrow
+        if (arrivalMillis < (now - 30 * 60 * 1000L)) {
+            cal.add(Calendar.DAY_OF_YEAR, 1);
+            arrivalMillis = cal.getTimeInMillis();
+        }
+
+        // Target trigger time is (arrival - advance warning minutes)
+        long targetTrigger = arrivalMillis - (triggerMinutes * 60 * 1000L);
+
+        // If train is arriving sooner than the trigger window (or running early), trigger immediately (in 5s)
+        if (targetTrigger <= now && arrivalMillis > now) {
+            return now + 5000L;
+        }
+
+        return Math.max(now + 10000L, targetTrigger);
     }
 }

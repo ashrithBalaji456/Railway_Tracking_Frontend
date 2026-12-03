@@ -46,7 +46,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
                 "railtrack:sync_receiver_wakelock"
             );
-            wakeLock.acquire(45000L); // 45 seconds safety timeout
+            wakeLock.acquire(65000L); // 65 seconds safety timeout for Render cold starts
 
             // Briefly activate screen for 3 seconds to ensure radio power-up across aggressive OEM Doze profiles
             try {
@@ -129,14 +129,14 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 URL url = new URL(urlBuilder.toString());
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("GET");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
+                conn.setConnectTimeout(45000);
+                conn.setReadTimeout(45000);
                 conn.setRequestProperty("Accept", "application/json");
 
                 int responseCode = conn.getResponseCode();
                 if (responseCode != 200) {
-                    Log.w(TAG, "Live status HTTP failed with code: " + responseCode + " for train " + trainNumber + ". Retrying in 10 mins.");
-                    AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 10 * 60 * 1000L);
+                    Log.w(TAG, "Live status HTTP failed with code: " + responseCode + " for train " + trainNumber + ". Retrying in 3 mins.");
+                    AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 3 * 60 * 1000L);
                     return;
                 }
 
@@ -407,31 +407,19 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                         }
                         Log.d(TAG, "Clock time passed for Landmark Alarm [" + finalAlarmId
                                 + "], but landmark alarms purely consider distance. Train is " + String.format(Locale.getDefault(), "%.1f", remainingKm) + " km away. Polling rapidly (30s) until 1km radius or arrival!");
-                        nextDelay = 30 * 1000L;
+                        nextDelay = AdaptiveAlarmManager.computeAdaptivePollIntervalMillis(0L, remainingKm, true);
                     } else {
                         // Dynamic / advance warning alarm (e.g. 15m, 30m, 45m warning)
                         Log.d(TAG, "Pre-flight check: target reached or train running early for [" + finalAlarmId + "]! Triggering alarm now.");
                         triggerAlarmNow(context, stationName, trainNumber, stationCode, livePlatform, triggerMinutes);
                         return;
                     }
-                } else if (remainingToTarget <= (3 * 60 * 1000L)) {
-                    // Final approach (within 3 mins): poll every 45 seconds so train arrival is caught instantly
-                    nextDelay = 45 * 1000L;
-                } else if (remainingToTarget <= (8 * 60 * 1000L)) {
-                    // Near station (within 8 mins): poll every 60 seconds (1 min)
-                    nextDelay = 60 * 1000L;
-                } else if (remainingToTarget <= (15 * 60 * 1000L)) {
-                    // Approaching target (within 15 mins): poll every 2 minutes
-                    nextDelay = 2 * 60 * 1000L;
-                } else if (remainingToTarget <= (30 * 60 * 1000L)) {
-                    // Within 30 mins: poll every 3 minutes
-                    nextDelay = 3 * 60 * 1000L;
-                } else if (remainingToTarget <= (60 * 60 * 1000L)) {
-                    // Within 1 hour: poll every 5 minutes
-                    nextDelay = 5 * 60 * 1000L;
                 } else {
-                    // Far destination (> 1 hour): check every 10 minutes
-                    nextDelay = 10 * 60 * 1000L;
+                    nextDelay = AdaptiveAlarmManager.computeAdaptivePollIntervalMillis(
+                            remainingToTarget,
+                            hasDepartedOrigin ? remainingKm : -1.0,
+                            false
+                    );
                 }
 
                 // SMART ORIGIN SLEEP BACK-OFF:
@@ -444,22 +432,6 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                     Log.d(TAG, "Train " + trainNumber + " unstarted. Origin departure in "
                             + (millisUntilOriginDeparture / 3600000) + "h " + ((millisUntilOriginDeparture % 3600000) / 60000)
                             + "m. Sleeping sync for " + (nextDelay / 60000) + "m until 30m before origin start.");
-                }
-
-                // High-precision approach cadence:
-                // Rapid checks based on actual physical distance so high-speed trains (80-100 km/h) never bypass milestones
-                if (hasDepartedOrigin && remainingKm > 0) {
-                    if (remainingKm <= 2.0) {
-                        nextDelay = Math.min(nextDelay, 30 * 1000L); // 30 seconds within 2 km
-                    } else if (remainingKm <= 5.0) {
-                        nextDelay = Math.min(nextDelay, 60 * 1000L); // 1 minute within 5 km
-                    } else if (remainingKm <= 12.0) {
-                        nextDelay = Math.min(nextDelay, 2 * 60 * 1000L); // 2 minutes within 12 km
-                    } else if (remainingKm <= 25.0) {
-                        nextDelay = Math.min(nextDelay, 3 * 60 * 1000L); // 3 minutes within 25 km
-                    } else if (remainingKm <= 40.0) {
-                        nextDelay = Math.min(nextDelay, 5 * 60 * 1000L); // 5 minutes within 40 km
-                    }
                 }
 
                 long nextSyncMillis = System.currentTimeMillis() + nextDelay;
@@ -494,8 +466,8 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, nextDelay);
 
             } catch (Exception e) {
-                Log.w(TAG, "Adaptive sync network check failed for train " + trainNumber + ": " + e.getMessage() + ". Retrying in 10 mins.");
-                AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 10 * 60 * 1000L);
+                Log.w(TAG, "Adaptive sync network check failed for train " + trainNumber + ": " + e.getMessage() + ". Retrying in 3 mins.");
+                AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 3 * 60 * 1000L);
             } finally {
                 releaseLocks(asyncWakeLock, asyncScreenLock);
                 pendingResult.finish();

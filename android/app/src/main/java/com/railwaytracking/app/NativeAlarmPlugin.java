@@ -7,8 +7,14 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
+import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Base64;
 import android.util.Log;
@@ -17,19 +23,35 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.File;
 import java.io.FileOutputStream;
 
 @SuppressWarnings("deprecation")
 @com.getcapacitor.NativePlugin(name = "NativeAlarm")
-@CapacitorPlugin(name = "NativeAlarm")
+@CapacitorPlugin(
+    name = "NativeAlarm",
+    permissions = {
+        @Permission(
+            alias = "location",
+            strings = {
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            }
+        )
+    }
+)
 public class NativeAlarmPlugin extends Plugin {
+
+    private volatile Location latestNativeLocation;
+    private LocationListener nativeLocationListener;
 
     public NativeAlarmPlugin() {
         super();
@@ -190,6 +212,7 @@ public class NativeAlarmPlugin extends Plugin {
                 platform,
                 backupEmail,
                 distanceKm != null ? distanceKm : -1.0,
+                currentDistanceKm != null ? currentDistanceKm : -1.0,
                 scheduledTime != null ? scheduledTime : ""
         );
 
@@ -582,10 +605,19 @@ public class NativeAlarmPlugin extends Plugin {
             }
         }
 
+        boolean batteryOptimizationIgnored = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                batteryOptimizationIgnored = pm.isIgnoringBatteryOptimizations(context.getPackageName());
+            }
+        }
+
         JSObject ret = new JSObject();
         ret.put("notifications", notificationsGranted);
         ret.put("overlay", overlayGranted);
         ret.put("exactAlarm", exactAlarmGranted);
+        ret.put("batteryOptimization", batteryOptimizationIgnored);
         call.resolve(ret);
     }
 
@@ -654,6 +686,218 @@ public class NativeAlarmPlugin extends Plugin {
         }
         JSObject ret = new JSObject();
         ret.put("alreadyGranted", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestBatteryOptimizationExemption(PluginCall call) {
+        Context context = getContext();
+        android.app.Activity activity = getActivity();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName())) {
+                JSObject ret = new JSObject();
+                ret.put("alreadyGranted", true);
+                call.resolve(ret);
+                return;
+            }
+            boolean opened = false;
+            try {
+                Intent intent = new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + context.getPackageName())
+                );
+                if (activity != null) {
+                    activity.startActivity(intent);
+                } else {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(intent);
+                }
+                opened = true;
+            } catch (Exception ex1) {
+                Log.w(TAG, "Direct battery optimization prompt failed: " + ex1.getMessage());
+            }
+            if (!opened) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                    if (activity != null) {
+                        activity.startActivity(intent);
+                    } else {
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        context.startActivity(intent);
+                    }
+                    opened = true;
+                } catch (Exception ex2) {
+                    Log.w(TAG, "Battery optimization settings list failed: " + ex2.getMessage());
+                }
+            }
+            if (!opened) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                    intent.setData(Uri.parse("package:" + context.getPackageName()));
+                    if (activity != null) {
+                        activity.startActivity(intent);
+                    } else {
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        context.startActivity(intent);
+                    }
+                    opened = true;
+                } catch (Exception ex3) {
+                    Log.e(TAG, "All battery optimization intent attempts failed", ex3);
+                }
+            }
+            JSObject ret = new JSObject();
+            ret.put("openedSettings", opened);
+            call.resolve(ret);
+            return;
+        }
+        JSObject ret = new JSObject();
+        ret.put("alreadyGranted", true);
+        call.resolve(ret);
+    }
+
+    private boolean hasLocationPermission(Context context) {
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @PluginMethod
+    public void ensureLocationPermission(PluginCall call) {
+        Context context = getContext();
+        if (hasLocationPermission(context)) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        requestPermissionForAlias("location", call, "locationPermsCallback");
+    }
+
+    @PermissionCallback
+    private void locationPermsCallback(PluginCall call) {
+        boolean granted = hasLocationPermission(getContext())
+                || getPermissionState("location") == PermissionState.GRANTED;
+        JSObject ret = new JSObject();
+        ret.put("granted", granted);
+        call.resolve(ret);
+    }
+
+    @SuppressWarnings("MissingPermission")
+    @PluginMethod
+    public void startNativeGpsWatch(PluginCall call) {
+        Context context = getContext();
+        if (!hasLocationPermission(context)) {
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("permissionDenied", true);
+            call.resolve(ret);
+            return;
+        }
+        try {
+            LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) {
+                JSObject ret = new JSObject();
+                ret.put("started", false);
+                call.resolve(ret);
+                return;
+            }
+            if (nativeLocationListener == null) {
+                nativeLocationListener = new LocationListener() {
+                    @Override
+                    public void onLocationChanged(Location location) {
+                        if (location != null) {
+                            latestNativeLocation = location;
+                        }
+                    }
+                    @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+                    @Override public void onProviderEnabled(String provider) {}
+                    @Override public void onProviderDisabled(String provider) {}
+                };
+            }
+            try {
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 2f, nativeLocationListener, Looper.getMainLooper());
+                    Location lastGps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                    if (lastGps != null) latestNativeLocation = lastGps;
+                }
+            } catch (Exception ignored) {}
+            try {
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 4000L, 5f, nativeLocationListener, Looper.getMainLooper());
+                    if (latestNativeLocation == null) {
+                        Location lastNet = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                        if (lastNet != null) latestNativeLocation = lastNet;
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            JSObject ret = new JSObject();
+            ret.put("started", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            Log.w(TAG, "startNativeGpsWatch error: " + e.getMessage());
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            call.resolve(ret);
+        }
+    }
+
+    @SuppressWarnings("MissingPermission")
+    @PluginMethod
+    public void getNativeGpsLocation(PluginCall call) {
+        Context context = getContext();
+        if (!hasLocationPermission(context)) {
+            JSObject ret = new JSObject();
+            ret.put("hasFix", false);
+            ret.put("permissionDenied", true);
+            call.resolve(ret);
+            return;
+        }
+        Location best = latestNativeLocation;
+        try {
+            LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null) {
+                Location gps = null;
+                Location net = null;
+                try { gps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER); } catch (Exception ignored) {}
+                try { net = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER); } catch (Exception ignored) {}
+                for (Location cand : new Location[]{gps, net}) {
+                    if (cand != null && (best == null || cand.getTime() > best.getTime())) {
+                        best = cand;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        JSObject ret = new JSObject();
+        if (best != null) {
+            latestNativeLocation = best;
+            ret.put("hasFix", true);
+            ret.put("latitude", best.getLatitude());
+            ret.put("longitude", best.getLongitude());
+            ret.put("speed", best.hasSpeed() ? best.getSpeed() : null);
+            ret.put("bearing", best.hasBearing() ? best.getBearing() : null);
+            ret.put("accuracy", best.hasAccuracy() ? best.getAccuracy() : null);
+            ret.put("provider", best.getProvider());
+            ret.put("timestamp", best.getTime());
+        } else {
+            ret.put("hasFix", false);
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopNativeGpsWatch(PluginCall call) {
+        try {
+            if (nativeLocationListener != null) {
+                LocationManager lm = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+                if (lm != null) {
+                    lm.removeUpdates(nativeLocationListener);
+                }
+            }
+        } catch (Exception ignored) {}
+        JSObject ret = new JSObject();
+        ret.put("stopped", true);
         call.resolve(ret);
     }
 

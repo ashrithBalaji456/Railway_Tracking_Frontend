@@ -4,6 +4,7 @@ export interface NativeAlarmPermissions {
   notifications: boolean;
   overlay: boolean;
   exactAlarm: boolean;
+  batteryOptimization?: boolean;
 }
 
 export interface NativeAlarmPluginInterface {
@@ -76,6 +77,21 @@ export interface NativeAlarmPluginInterface {
   }>;
   checkPermissions(): Promise<NativeAlarmPermissions>;
   requestOverlayPermission(): Promise<{ openedSettings?: boolean; alreadyGranted?: boolean }>;
+  requestBatteryOptimizationExemption(): Promise<{ openedSettings?: boolean; alreadyGranted?: boolean }>;
+  ensureLocationPermission(): Promise<{ granted: boolean }>;
+  startNativeGpsWatch(): Promise<{ started: boolean; permissionDenied?: boolean }>;
+  getNativeGpsLocation(): Promise<{
+    hasFix: boolean;
+    permissionDenied?: boolean;
+    latitude?: number;
+    longitude?: number;
+    speed?: number | null;
+    bearing?: number | null;
+    accuracy?: number | null;
+    provider?: string;
+    timestamp?: number;
+  }>;
+  stopNativeGpsWatch(): Promise<{ stopped: boolean }>;
   requestNotificationPermission(): Promise<{ requested: boolean }>;
   openNotificationSettings(): Promise<{ opened: boolean }>;
   sendTestNotification(options: { title?: string; body?: string; id?: number }): Promise<{ sent: boolean }>;
@@ -352,6 +368,65 @@ export const requestNativeOverlayPermission = async () => {
     }
   }
   return null;
+};
+
+export const requestNativeBatteryOptimizationExemption = async () => {
+  if (isNativeApp()) {
+    try {
+      return await callNative<{ openedSettings?: boolean; alreadyGranted?: boolean }>(
+        'requestBatteryOptimizationExemption'
+      );
+    } catch (e) {
+      console.warn('Error requesting battery optimization exemption:', e);
+    }
+  }
+  return null;
+};
+
+export const ensureNativeLocationPermission = async (): Promise<boolean> => {
+  if (!isNativeApp()) return true;
+  try {
+    const res = await callNative<{ granted: boolean }>('ensureLocationPermission');
+    return Boolean(res?.granted);
+  } catch (e) {
+    console.warn('Error requesting native location permission:', e);
+    return false;
+  }
+};
+
+export const startNativeGpsWatch = async () => {
+  if (!isNativeApp()) return null;
+  try {
+    return await callNative<{ started: boolean; permissionDenied?: boolean }>('startNativeGpsWatch');
+  } catch (e) {
+    console.warn('Error starting native GPS watch:', e);
+    return null;
+  }
+};
+
+export const getNativeGpsLocation = async () => {
+  if (!isNativeApp()) return null;
+  try {
+    return await callNative<{
+      hasFix: boolean;
+      permissionDenied?: boolean;
+      latitude?: number;
+      longitude?: number;
+      speed?: number | null;
+      bearing?: number | null;
+    }>('getNativeGpsLocation');
+  } catch {
+    return null;
+  }
+};
+
+export const stopNativeGpsWatch = async () => {
+  if (!isNativeApp()) return null;
+  try {
+    return await callNative<{ stopped: boolean }>('stopNativeGpsWatch');
+  } catch {
+    return null;
+  }
 };
 
 export const requestNativeNotificationPermission = async () => {

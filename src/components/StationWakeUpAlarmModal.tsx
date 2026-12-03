@@ -17,7 +17,12 @@ import {
 } from 'lucide-react';
 import { alarmAudioService, type AlarmToneType } from '../utils/alarmAudioService';
 import customAlarmSoundService, { type CustomAlarmSound } from '../utils/customAlarmSoundService';
-import { syncCustomAudioToNative } from '../utils/nativeAlarmBridge';
+import {
+  syncCustomAudioToNative,
+  isNativeApp,
+  checkNativeAlarmPermissions,
+  requestNativeBatteryOptimizationExemption
+} from '../utils/nativeAlarmBridge';
 
 export interface WakeUpAlarmConfig {
   id?: string;
@@ -97,6 +102,33 @@ export default function StationWakeUpAlarmModal({
   );
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [previewingCustom, setPreviewingCustom] = useState(false);
+  const [batteryRestricted, setBatteryRestricted] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !isNativeApp()) {
+      setBatteryRestricted(false);
+      return;
+    }
+    let mounted = true;
+    const checkBattery = () => {
+      checkNativeAlarmPermissions()
+        .then((perms) => {
+          if (mounted && perms) {
+            setBatteryRestricted(perms.batteryOptimization === false);
+          }
+        })
+        .catch(() => {});
+    };
+    checkBattery();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') checkBattery();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      mounted = false;
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [isOpen]);
 
   // Compute 1-station-before and 2-stations-before from complete station route
   const { priorStation1, priorStation2 } = useMemo(() => {
@@ -593,6 +625,25 @@ export default function StationWakeUpAlarmModal({
               Fires an urgent deboarding email snapshot to your phone simultaneously when alarm rings.
             </span>
           </div>
+
+          {/* Background Battery Warning for Dynamic Polling (Android only) */}
+          {batteryRestricted && (
+            <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/35 text-[11px] text-amber-200 flex items-center justify-between gap-2.5">
+              <div className="leading-relaxed">
+                <strong className="text-amber-300 block">Battery Saver Active</strong>
+                <span className="text-[10px] text-amber-100/80">
+                  Android may pause overnight background delay checks unless battery is set to Unrestricted.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => requestNativeBatteryOptimizationExemption()}
+                className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-[10px] font-extrabold hover:bg-amber-400 transition cursor-pointer"
+              >
+                Allow
+              </button>
+            </div>
+          )}
 
           {/* How it works info badge */}
           <div className="p-3 rounded-xl bg-indigo-950/40 border border-indigo-500/20 text-[11px] text-indigo-300 space-y-1">

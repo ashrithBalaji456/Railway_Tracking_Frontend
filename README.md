@@ -364,10 +364,12 @@ src/
 │   ├── Footer.tsx         # Responsive footer with links
 │   ├── MetroNetworkMap.tsx # Liquid-glass Leaflet metro map with glowing corridors, directional arrows & node labels
 │   ├── Navbar.tsx         # Header navigation, disruptions indicator & mobile drawer
+│   ├── PermissionPromptBanner.tsx # Android notifications, lock-screen overlay & unrestricted battery prompt
 │   ├── ProtectedRoute.tsx # Route authentication guard
 │   ├── RailAiWidget.tsx   # Floating interactive Gemini AI Assistant chatbot
 │   ├── RecentSearchesBar.tsx # Quick-tap search query chips
 │   ├── RecentSearchesDropdown.tsx # Full recent searches management overlay
+│   ├── StationWakeUpAlarmModal.tsx # Dynamic ETA & station landmark alarm configurator with battery check
 │   └── TrainRouteMiniMap.tsx # Liquid-glass train route mini-map (supports online + zero-internet GPS mode)
 ├── context/
 │   └── LanguageContext.tsx # Multi-language transliteration & localization provider
@@ -396,7 +398,7 @@ src/
 └── utils/
     ├── alarmAudioService.ts # Web Audio alarms, WakeLock & native sound bridge
     ├── metroRouter.ts     # GPS nearest metro finder & multi-route planner (Fewest Exchanges & Fastest / Alternate)
-    ├── nativeAlarmBridge.ts # Capacitor NativeAlarm JNI wrapper (incl. sendPhoneNotification)
+    ├── nativeAlarmBridge.ts # Capacitor NativeAlarm JNI wrapper (adaptive alarms, battery exemption & sendPhoneNotification)
     ├── offlineGpsTrainTracker.ts # Offline route coordinate resolver & GPS-to-track snapper (zero internet)
     ├── runningDaysUtils.ts # Running-days schedule parser & prev/next operating date calculator
     ├── stationSearchHelper.ts # Local catalog + 24h backend train sync hydration
@@ -455,6 +457,12 @@ npx cap open android      # opens Android Studio
 ```
 
 Config in use: app id `com.railwaytracking.app`, app name `Railway Tracking`, web assets from `dist`, `androidScheme: 'https'`.
+
+Native alarm & background sync subsystem (`android/app/src/main/java/com/railwaytracking/app/`):
+- `AdaptiveAlarmManager.java` & `AdaptiveSyncReceiver.java`: Doze-exempt `AlarmManager.setAlarmClock()` adaptive polling (`60m → 45m → 20m → 10m → 5m → 3m → 2m → 1m → 45s / 30s` via `computeAdaptivePollIntervalMillis`), remaining-distance approach cadence, Smart Origin Sleep Back-Off (`30–90m` until `30m` before origin start for unstarted trains), and midnight `12:00 AM` / AM-PM / ISO time parsing (`parseHourMinute`).
+- `AdaptiveTrackingService.java`: `dataSync` foreground Night Guardian service with `45s` timeouts for Render cold-start resilience and persistent telemetry notifications.
+- `NativeAlarmPlugin.java`: Capacitor bridge exposing adaptive arming, exact-alarm checks, notification/overlay permissions, `requestBatteryOptimizationExemption()`, and native runtime GPS (`ensureLocationPermission`, `startNativeGpsWatch`, `getNativeGpsLocation`, `stopNativeGpsWatch`) backed by `LocationManager.GPS_PROVIDER`.
+- `TrainDetails.tsx`: Split static `/details` + `/route` loading (`[trainNumber]` once) from date-specific `/live` fetches (skipped on non-running dates via `runningDaysUtils.ts`), enlarged `w-14 h-8` offline GPS inside-train slider drawer, and on-demand **Check Punctuality Stats** (`/delay`).
 
 > ⚠️ The `cap` commands above are the standard Capacitor CLI workflow. Verify them against the [Capacitor docs](https://capacitorjs.com/docs) for version 8.
 

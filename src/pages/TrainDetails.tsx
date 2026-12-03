@@ -20,7 +20,14 @@ import { alarmAudioService, type AlarmToneType } from '../utils/alarmAudioServic
 import customAlarmSoundService from '../utils/customAlarmSoundService';
 import whatsappShareService from '../utils/whatsappShareService';
 import webNotificationService from '../utils/webNotificationService';
-import { updateNativeTrainDistance } from '../utils/nativeAlarmBridge';
+import {
+  updateNativeTrainDistance,
+  isNativeApp,
+  ensureNativeLocationPermission,
+  startNativeGpsWatch,
+  getNativeGpsLocation,
+  stopNativeGpsWatch
+} from '../utils/nativeAlarmBridge';
 import {
   resolveRouteStationsWithCoords,
   saveOfflineTrainSnapshot,
@@ -356,6 +363,7 @@ export default function TrainDetails() {
 
   const [delayReport, setDelayReport] = useState<TrainDelayReport | null>(null);
   const [loadingDelay, setLoadingDelay] = useState(false);
+  const [delayError, setDelayError] = useState('');
   const [selectedFareFrom, setSelectedFareFrom] = useState<string>('');
   const [selectedFareTo, setSelectedFareTo] = useState<string>('');
   const [selectedClassCode, setSelectedClassCode] = useState<string | null>('SL');
@@ -511,27 +519,39 @@ export default function TrainDetails() {
   const requestSeqRef = useRef<number>(0);
   const activeTrainRowRef = useRef<HTMLDivElement | null>(null);
   const autoScrolledKeyRef = useRef<string>('');
+  const lastFetchedLiveKeyRef = useRef<string>('');
 
   const resolvedRouteStations = useMemo(
     () => resolveRouteStationsWithCoords(route?.stations || []),
     [route?.stations]
   );
 
-  const handleToggleInsideTrain = () => {
+  const handleToggleInsideTrain = async () => {
     if (onboardGpsActive) {
       // Turning OFF -> stop GPS watch and resume normal server API tracking
       setOnboardGpsActive(false);
       setGpsSnap(null);
       setGpsError('');
+      stopNativeGpsWatch().catch(() => {});
       if (serverLiveStatusRef.current) {
         setLiveStatus(serverLiveStatusRef.current);
       }
       fetchLiveStatus(false);
     } else {
-      // Turning ON -> stash current API live status (if any) and switch to offline GPS satellite mode
+      // Turning ON -> on Android native, request runtime FINE/COARSE location permission before starting
+      if (isNativeApp()) {
+        const granted = await ensureNativeLocationPermission();
+        if (!granted) {
+          setGpsError('Location permission denied. Allow GPS access in Android popup or App Settings to track offline.');
+          setOnboardGpsActive(false);
+          return;
+        }
+      }
+      // Stash current API live status (if any) and switch to offline GPS satellite mode
       if (liveStatus && liveStatus.sourceMode !== 'OFFLINE_GPS') {
         serverLiveStatusRef.current = liveStatus;
       }
+      setGpsError('');
       setOnboardGpsActive(true);
     }
   };
@@ -543,14 +563,9 @@ export default function TrainDetails() {
         navigator.geolocation.clearWatch(gpsWatchIdRef.current);
         gpsWatchIdRef.current = null;
       }
+      stopNativeGpsWatch().catch(() => {});
       setGpsSnap(null);
       setGpsError('');
-      return;
-    }
-
-    if (!navigator.geolocation) {
-      setGpsError('GPS location hardware is unavailable on this device.');
-      setOnboardGpsActive(false);
       return;
     }
 
@@ -559,17 +574,27 @@ export default function TrainDetails() {
       return;
     }
 
+    const useNativeGps = isNativeApp();
+    if (!useNativeGps && !navigator.geolocation) {
+      setGpsError('GPS location hardware is unavailable on this device.');
+      setOnboardGpsActive(false);
+      return;
+    }
+
     setShowLive(true);
     setShowMiniMap(true);
     setGpsError('');
 
-    const onFix = (pos: GeolocationPosition) => {
+    let cancelled = false;
+
+    const applyCoordsFix = (lat: number, lng: number, speed: number | null, heading: number | null) => {
+      if (cancelled) return;
       const snapped = snapGpsToTrainRoute(
         resolvedRouteStations,
-        pos.coords.latitude,
-        pos.coords.longitude,
-        pos.coords.speed,
-        pos.coords.heading
+        lat,
+        lng,
+        speed,
+        heading
       );
       if (!snapped) return;
       setGpsSnap(snapped);
@@ -581,30 +606,70 @@ export default function TrainDetails() {
       }
     };
 
+    const onFix = (pos: GeolocationPosition) => {
+      applyCoordsFix(
+        pos.coords.latitude,
+        pos.coords.longitude,
+        pos.coords.speed,
+        pos.coords.heading
+      );
+    };
+
     const onErr = (err: GeolocationPositionError) => {
+      if (cancelled) return;
       if (err.code === err.PERMISSION_DENIED) {
-        setGpsError('Location permission denied. Enable GPS access to track offline.');
-        setOnboardGpsActive(false);
+        // On Android APK, native LocationManager handles satellite GPS even if WebView origin geo denies
+        if (!useNativeGps) {
+          setGpsError('Location permission denied. Enable GPS access to track offline.');
+          setOnboardGpsActive(false);
+        }
       } else {
         setGpsError('Searching for GPS satellites (move near window if inside coach)...');
       }
     };
 
-    navigator.geolocation.getCurrentPosition(onFix, onErr, {
-      enableHighAccuracy: true,
-      timeout: 12000,
-    });
-    gpsWatchIdRef.current = navigator.geolocation.watchPosition(onFix, onErr, {
-      enableHighAccuracy: true,
-      maximumAge: 3000,
-      timeout: 15000,
-    });
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(onFix, onErr, {
+        enableHighAccuracy: true,
+        timeout: 12000,
+      });
+      gpsWatchIdRef.current = navigator.geolocation.watchPosition(onFix, onErr, {
+        enableHighAccuracy: true,
+        maximumAge: 3000,
+        timeout: 15000,
+      });
+    }
+
+    let nativeTimer: number | null = null;
+    if (useNativeGps) {
+      const pollNativeGps = async () => {
+        if (cancelled) return;
+        const fix = await getNativeGpsLocation();
+        if (cancelled) return;
+        if (fix?.permissionDenied) {
+          setGpsError('Location permission denied. Enable GPS access to track offline.');
+          setOnboardGpsActive(false);
+          return;
+        }
+        if (fix?.hasFix && fix.latitude != null && fix.longitude != null) {
+          applyCoordsFix(fix.latitude, fix.longitude, fix.speed ?? null, fix.bearing ?? null);
+        }
+      };
+
+      startNativeGpsWatch().then(() => pollNativeGps());
+      nativeTimer = window.setInterval(pollNativeGps, 2500);
+    }
 
     return () => {
+      cancelled = true;
       if (gpsWatchIdRef.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(gpsWatchIdRef.current);
         gpsWatchIdRef.current = null;
       }
+      if (nativeTimer !== null) {
+        window.clearInterval(nativeTimer);
+      }
+      stopNativeGpsWatch().catch(() => {});
     };
   }, [onboardGpsActive, resolvedRouteStations]);
 
@@ -1560,22 +1625,25 @@ export default function TrainDetails() {
     }
   };
 
-  // Load Static Details and Route
+  // Load static train profile & route ONCE per trainNumber (served from DB/cache across date switches)
   useEffect(() => {
     if (!trainNumber) return;
 
-    const fetchTrainData = async () => {
+    lastFetchedLiveKeyRef.current = '';
+
+    const fetchStaticTrainData = async () => {
       const currentSeq = ++requestSeqRef.current;
       setLoading(true);
       setError('');
       setRouteError('');
       setLiveStatus(null);
+      serverLiveStatusRef.current = null;
+      setShowLive(false);
       setLiveError('');
       setUsingOfflineCache(false);
       let loadedTrainObj: any = null;
       try {
-        const url = `/api/v1/trains/${trainNumber}` + (selectedJourneyDate ? `?journeyDate=${selectedJourneyDate}` : '');
-        const detailsResponse: any = await api.get(url);
+        const detailsResponse: any = await api.get(`/api/v1/trains/${trainNumber}`);
         if (currentSeq !== requestSeqRef.current) return;
         if (detailsResponse.success && detailsResponse.data) {
           loadedTrainObj = detailsResponse.data;
@@ -1608,6 +1676,8 @@ export default function TrainDetails() {
           if (currentSeq !== requestSeqRef.current) return;
           if (liveResponse.success && liveResponse.data) {
             const live = liveResponse.data;
+            serverLiveStatusRef.current = live;
+            lastFetchedLiveKeyRef.current = `${trainNumber}:${selectedJourneyDate || ''}`;
             setLiveStatus(live);
             setShowLive(true);
             setSyncState('POLLING');
@@ -1647,8 +1717,7 @@ export default function TrainDetails() {
       if (currentSeq !== requestSeqRef.current) return;
 
       try {
-        const routeUrl = `/api/v1/trains/${trainNumber}/route` + (selectedJourneyDate ? `?journeyDate=${selectedJourneyDate}` : '');
-        const routeResponse: any = await api.get(routeUrl);
+        const routeResponse: any = await api.get(`/api/v1/trains/${trainNumber}/route`);
         if (currentSeq !== requestSeqRef.current) return;
         if (routeResponse.success && routeResponse.data) {
           const enrichedStations = resolveRouteStationsWithCoords(routeResponse.data.stations || []);
@@ -1676,35 +1745,76 @@ export default function TrainDetails() {
           setLoading(false);
         }
       }
+    };
 
-      // Fetch initial live status once (cached on backend, zero aggressive auto-polling)
+    fetchStaticTrainData();
+  }, [trainNumber]);
+
+  // Fetch initial /live status ONCE per (trainNumber, selectedJourneyDate) ONLY when the train runs on that date
+  useEffect(() => {
+    if (!trainNumber || loading || !train || onboardGpsActive) return;
+
+    const liveKey = `${trainNumber}:${selectedJourneyDate || ''}`;
+    if (lastFetchedLiveKeyRef.current === liveKey) return;
+
+    const sched = evaluateTrainRunningSchedule(train.runningDays, selectedJourneyDate);
+    if (sched.hasScheduleInfo && !sched.runsOnSelectedDate) {
+      lastFetchedLiveKeyRef.current = liveKey;
+      serverLiveStatusRef.current = null;
+      setLiveStatus(null);
+      setShowLive(false);
+      return;
+    }
+
+    lastFetchedLiveKeyRef.current = liveKey;
+    let cancelled = false;
+
+    const fetchInitialLive = async () => {
       try {
         const liveUrl = `/api/v1/trains/${trainNumber}/live` + (selectedJourneyDate ? `?journeyDate=${selectedJourneyDate}` : '');
         const liveRes: any = await api.get(liveUrl);
-        if (currentSeq !== requestSeqRef.current) return;
+        if (cancelled) return;
         if (liveRes && liveRes.success && liveRes.data) {
           serverLiveStatusRef.current = liveRes.data;
           setLiveStatus(liveRes.data);
           setShowLive(true);
         }
-      } catch (liveErr) {
+      } catch {
         // Live status is non-blocking for basic route display
       }
     };
 
-    fetchTrainData();
-  }, [trainNumber, selectedJourneyDate]);
+    fetchInitialLive();
+    return () => {
+      cancelled = true;
+    };
+  }, [trainNumber, selectedJourneyDate, train, loading, onboardGpsActive]);
 
+  // Option B: Historical Punctuality (/delay) is fetched on demand only when user taps "Check Punctuality"
   useEffect(() => {
-    if (!trainNumber) return;
-    setLoadingDelay(true);
-    getTrainDelayReport(trainNumber)
-      .then((res: any) => {
-        if (res && res.data) setDelayReport(res.data);
-      })
-      .catch((e: any) => console.warn('Delay report not available:', e))
-      .finally(() => setLoadingDelay(false));
+    setDelayReport(null);
+    setDelayError('');
+    setLoadingDelay(false);
   }, [trainNumber]);
+
+  const handleLoadDelayReport = async () => {
+    if (!trainNumber || loadingDelay) return;
+    setLoadingDelay(true);
+    setDelayError('');
+    try {
+      const res: any = await getTrainDelayReport(trainNumber);
+      if (res && res.data) {
+        setDelayReport(res.data);
+      } else {
+        setDelayError('Punctuality metrics are currently unavailable.');
+      }
+    } catch (e: any) {
+      console.warn('Delay report not available:', e);
+      setDelayError('Punctuality report unavailable for this train.');
+    } finally {
+      setLoadingDelay(false);
+    }
+  };
 
   // Initialize default station pair for interactive fare estimation
   useEffect(() => {
@@ -2565,18 +2675,21 @@ export default function TrainDetails() {
               </div>
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">On-Time Performance</span>
-                <span className="font-bold text-slate-200">92%</span>
-              </div>
-              <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
-                <div className="h-2 rounded-full bg-emerald-500" style={{ width: '92%' }} />
-              </div>
-              <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60">
-                <span className="text-slate-400">Average Delay:</span>
-                <span className="font-semibold text-slate-200">On Time (5 min)</span>
-              </div>
+            <div className="py-2 space-y-2.5">
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                Punctuality metrics are loaded on demand to save API quota.
+              </p>
+              {delayError && (
+                <p className="text-[11px] text-amber-300 font-medium">{delayError}</p>
+              )}
+              <button
+                type="button"
+                onClick={handleLoadDelayReport}
+                className="w-full py-2 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Check Punctuality Stats</span>
+              </button>
             </div>
           )}
         </div>
@@ -4323,29 +4436,29 @@ export default function TrainDetails() {
               type="button"
               onClick={() => setInsideTrainDockOpen(true)}
               aria-label="Open onboard GPS train tracking toggle"
-              className={`liquid-glass-pill border-r-0 rounded-l-2xl rounded-r-none px-2 py-2.5 flex items-center gap-1 cursor-pointer transition-all shadow-2xl ${
+              className={`liquid-glass-pill border-r-0 rounded-l-2xl rounded-r-none px-3.5 py-4 flex items-center gap-1.5 cursor-pointer transition-all shadow-2xl ${
                 onboardGpsActive
-                  ? 'border-emerald-400/75 shadow-[0_0_20px_rgba(16,185,129,0.5)]'
+                  ? 'border-emerald-400/75 shadow-[0_0_22px_rgba(16,185,129,0.55)]'
                   : 'hover:border-white/40'
               }`}
               title="Open 'Are you inside the train?' GPS mode"
             >
               <ChevronLeft
-                className={`w-4 h-4 ${
+                className={`w-5 h-5 ${
                   onboardGpsActive ? 'text-emerald-300' : 'text-slate-200'
                 }`}
               />
               <Satellite
-                className={`w-3.5 h-3.5 ${
+                className={`w-4 h-4 ${
                   onboardGpsActive ? 'text-emerald-300 animate-pulse' : 'text-sky-300'
                 }`}
               />
             </button>
           ) : (
             <div
-              className={`liquid-glass-pill mr-2 sm:mr-4 rounded-2xl p-1 flex items-center gap-1 shadow-2xl transition-all ${
+              className={`liquid-glass-pill mr-2.5 sm:mr-5 rounded-2xl p-1.5 flex items-center gap-1.5 shadow-2xl transition-all ${
                 onboardGpsActive
-                  ? 'border-emerald-400/70 shadow-[0_0_22px_rgba(16,185,129,0.45)]'
+                  ? 'border-emerald-400/70 shadow-[0_0_24px_rgba(16,185,129,0.5)]'
                   : ''
               }`}
             >
@@ -4354,20 +4467,20 @@ export default function TrainDetails() {
                 onClick={handleToggleInsideTrain}
                 role="switch"
                 aria-checked={onboardGpsActive}
-                className="px-2.5 py-1.5 rounded-xl flex items-center gap-2.5 cursor-pointer"
+                className="px-3.5 py-2.5 rounded-xl flex items-center gap-3.5 cursor-pointer"
                 title="Toggle ON inside the train to track offline via GPS; turn OFF to use normal API updates"
               >
                 <Satellite
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`w-5 h-5 shrink-0 ${
                     onboardGpsActive ? 'text-emerald-300 animate-pulse' : 'text-slate-300'
                   }`}
                 />
                 <div className="text-left leading-tight">
-                  <div className="text-[11px] font-extrabold text-white whitespace-nowrap">
+                  <div className="text-xs sm:text-sm font-extrabold text-white whitespace-nowrap">
                     Are you inside the train?
                   </div>
                   <div
-                    className={`text-[9px] font-bold ${
+                    className={`text-[11px] font-bold mt-0.5 ${
                       onboardGpsActive ? 'text-emerald-300' : 'text-slate-400'
                     }`}
                   >
@@ -4375,23 +4488,23 @@ export default function TrainDetails() {
                   </div>
                 </div>
                 <span
-                  className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                  className={`w-14 h-8 rounded-full p-1 transition-colors flex items-center shrink-0 ${
                     onboardGpsActive
-                      ? 'bg-emerald-500 justify-end shadow-[0_0_10px_#10b981]'
+                      ? 'bg-emerald-500 justify-end shadow-[0_0_14px_#10b981]'
                       : 'bg-slate-700 justify-start'
                   }`}
                 >
-                  <span className="w-4 h-4 rounded-full bg-white shadow" />
+                  <span className="w-6 h-6 rounded-full bg-white shadow-md" />
                 </span>
               </button>
               <button
                 type="button"
                 onClick={() => setInsideTrainDockOpen(false)}
                 aria-label="Collapse onboard GPS toggle"
-                className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                className="p-2.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
                 title="Hide toggle back to edge arrow"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-5 h-5" />
               </button>
             </div>
           )}

@@ -4266,6 +4266,28 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
 - **Non-Running Day Advisory (`src/utils/runningDaysUtils.ts`, `TrainDetails.tsx`):**
   - `parseActiveWeekdaysMask()` & `evaluateTrainRunningSchedule()` handle weekday CSV strings (`"Mon,Wed,Fri"`), 7-bit flags, and numeric day lists. When the selected journey date is not an operating day, a top amber liquid-glass banner warns the user and shows clickable **`Previously ran on`** and **`Next runs on`** date buttons.
 
+### 26.8. Dynamic Station Wake-Up Alarm Reliability: Midnight Parsing, Doze-Exempt Sync & Battery Exemption
+- **Unified Midnight / AM-PM Time Parser (`AdaptiveAlarmManager.java`):**
+  - Extracted `parseHourMinute(String timeStr)` shared across `formatTimeClean()`, `parseClockTimeToMillis()`, and `calculateTriggerMillis()`, normalizing 24-hour (`"00:00"`, `"24:00"`), 12-hour AM/PM (`"12:00 AM"`, `"11:45 PM"`), and ISO timestamps (`"2026-12-04T00:00:00+05:30"`) cleanly without `NumberFormatException` fallbacks.
+- **Unthrottled `AlarmManager.setAlarmClock()` Sync & Far-Distance / Remaining-Distance Cadence (`AdaptiveAlarmManager.java`, `AdaptiveSyncReceiver.java`, `AdaptiveTrackingService.java`):**
+  - Consolidated all polling tiers into `AdaptiveAlarmManager.computeAdaptivePollIntervalMillis()`, scaling smoothly by whichever threshold is closer (time left or remaining km): `>8h → 60m`, `4–8h → 45m`, `2–4h (or ≤160km) → 20m`, `1–2h (or ≤80km) → 10m`, `≤60m (or ≤40km) → 5m`, `≤30m (or ≤25km) → 3m`, `≤15m (or ≤12km) → 2m`, `≤8m (or ≤5km) → 1m`, `≤3m → 45s`, `≤2km / landmark past clock → 30s`. On `>=10m` tiers, `AdaptiveTrackingService` aligns at `+20s` to reuse the backend's 2-minute Redis cache (`~35–40` RailRadar calls over a 12-hour trip instead of `~150–180`), while preserving Smart Origin Sleep Back-Off (`30–90m` for unstarted trains).
+  - Updated `scheduleNextSync()` so **all** background sync intervals schedule via `AlarmManager.setAlarmClock()` on Lollipop+ (with `setExactAndAllowWhileIdle()` as a `SecurityException` fallback), preventing Android Doze from deferring background checks overnight.
+  - Updated `armAlarm()` to accept `currentDistanceKm` and apply the fast initial approach ladder using **remaining distance** (`distanceKm - currentDistanceKm`) instead of total route distance from origin.
+- **Render Cold-Start Resilience & Live Telemetry Refresh (`AdaptiveSyncReceiver.java`, `AdaptiveTrackingService.java`):**
+  - Increased connect/read HTTP timeouts from `15s` to **`45s`** (with a `65s` wake lock in `AdaptiveSyncReceiver`), shortened transient HTTP/network retry backoff (`3m` in `AdaptiveSyncReceiver`, `2m` in `AdaptiveTrackingService`), reset `pollTask` cleanly on re-arm in `AdaptiveTrackingService.onStartCommand()`, and updated `AdaptiveTrackingService` to publish live `postTelemetryStatusNotification` and persistent Night Guardian notification updates on every successful check.
+- **Android Battery Optimization Exemption (`NativeAlarmPlugin.java`, `nativeAlarmBridge.ts`, `PermissionPromptBanner.tsx`, `StationWakeUpAlarmModal.tsx`):**
+  - Extended `checkPermissions()` to report `batteryOptimization` (`PowerManager.isIgnoringBatteryOptimizations`) and added `requestBatteryOptimizationExemption()` (`Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` with fallback to system battery settings).
+  - Surfaced **3. Unrestricted Battery** in `PermissionPromptBanner` and an inline **Battery Saver Active → Allow** banner inside `StationWakeUpAlarmModal`.
+
+### 26.9. Native Satellite GPS Fix, Larger Onboard Slider & Quota-Minimal Train Open (`AndroidManifest.xml`, `NativeAlarmPlugin.java`, `TrainDetails.tsx`)
+- **Native Runtime Location & Satellite GPS (`AndroidManifest.xml`, `NativeAlarmPlugin.java`, `nativeAlarmBridge.ts`):**
+  - Declared `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION` in `AndroidManifest.xml` (fixing Android WebView `PERMISSION_DENIED` instant snap-off when enabling offline GPS tracking).
+  - Added Capacitor `@Permission(alias = "location")` + `ensureLocationPermission()`, `startNativeGpsWatch()`, `getNativeGpsLocation()`, and `stopNativeGpsWatch()` in `NativeAlarmPlugin.java` using Android `LocationManager.GPS_PROVIDER` so `"Are you inside the train?"` works directly off GPS satellites without internet.
+- **Enlarged Onboard GPS Slider (`TrainDetails.tsx`):**
+  - Expanded the right-edge drawer handle (`px-3.5 py-4`), floating liquid-glass pill (`px-3.5 py-2.5`), and toggle switch (`w-14 h-8` track with `w-6 h-6` knob).
+- **Minimal-Quota Train Open & Date Switching (`TrainDetails.tsx`):**
+  - Separated static `/details` + `/route` loading (`useEffect([trainNumber])`) from date-specific `/live` loading (`useEffect([trainNumber, selectedJourneyDate, ...])`), guarded `/live` with `evaluateTrainRunningSchedule()` so non-running dates skip wasted `422` `/live` requests, and switched Historical Punctuality (`/delay`) to on-demand **Check Punctuality Stats** (**Option B**).
+
 
 
 
