@@ -10,8 +10,10 @@ import RecentSearchesDropdown from '../components/RecentSearchesDropdown';
 import { 
   searchStationsFast, 
   searchTrainsFast, 
-  TOTAL_STATIONS_COUNT, 
-  TOTAL_TRAINS_COUNT 
+  mergeDynamicTrains,
+  hydrateTrainCatalogFromBackend,
+  getTotalTrainsCount,
+  TOTAL_STATIONS_COUNT
 } from '../utils/stationSearchHelper';
 
 export default function Home() {
@@ -46,6 +48,23 @@ export default function Home() {
 
   const trainCacheRef = useRef<Record<string, any[]>>({});
   const stationCacheRef = useRef<Record<string, any[]>>({});
+  const latestTrainQueryRef = useRef<string>('');
+  const [liveTrainsCount, setLiveTrainsCount] = useState<number>(() => getTotalTrainsCount());
+  const [searchingTrainRemote, setSearchingTrainRemote] = useState(false);
+
+  // Sync compressed train catalog (including new specials) from backend once per 6h cache window
+  useEffect(() => {
+    let active = true;
+    hydrateTrainCatalogFromBackend((url) => api.get(url)).then((updatedCount) => {
+      if (active && updatedCount > 0) {
+        setLiveTrainsCount(updatedCount);
+        if (!trainQuery.trim()) {
+          setTrainsList(searchTrainsFast('', 100));
+        }
+      }
+    });
+    return () => { active = false; };
+  }, []);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -68,33 +87,64 @@ export default function Home() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Train Search across all 10,768 trains with instant local A-Z directory & relevance ranking
+  // Train Search across static + 24h-synced catalog with live backend fallback & stale-request protection
   useEffect(() => {
     const trimmed = trainQuery.trim();
-    // Instant local results across all 10,768 trains (A-Z if empty, relevance-ranked if query)
-    setTrainsList(searchTrainsFast(trimmed, 100));
+    latestTrainQueryRef.current = trimmed;
 
-    if (trimmed.length < 2) return;
+    // Instant local results across local directory (A-Z if empty, relevance-ranked if query)
+    const localInitial = searchTrainsFast(trimmed, 100);
+    setTrainsList(localInitial);
+
+    if (trimmed.length < 2) {
+      setSearchingTrainRemote(false);
+      return;
+    }
 
     const cacheKey = trimmed.toLowerCase();
     if (trainCacheRef.current[cacheKey]) {
       setTrainsList(trainCacheRef.current[cacheKey]);
+      setSearchingTrainRemote(false);
       return;
     }
 
+    const controller = new AbortController();
+    setSearchingTrainRemote(true);
+
     const delayDebounce = setTimeout(async () => {
       try {
-        const response: any = await api.get(`/api/v1/trains?query=${trimmed}`);
-        if (response.success && response.data && Array.isArray(response.data) && response.data.length > 0) {
-          trainCacheRef.current[cacheKey] = response.data;
-          setTrainsList(response.data);
-        }
-      } catch (err) {
-        console.error('Error fetching trains', err);
-      }
-    }, 300);
+        const response: any = await api.get(`/api/v1/trains?query=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal
+        });
+        // Discard stale responses if user has already typed further
+        if (latestTrainQueryRef.current !== trimmed) return;
 
-    return () => clearTimeout(delayDebounce);
+        if (response?.success && Array.isArray(response.data) && response.data.length > 0) {
+          const apiTrains = response.data;
+          const updatedTotal = mergeDynamicTrains(apiTrains);
+          setLiveTrainsCount(updatedTotal);
+
+          const seen = new Set(apiTrains.map((t: any) => String(t.trainNumber)));
+          const localExtra = searchTrainsFast(trimmed, 50).filter((t) => !seen.has(t.trainNumber));
+          const merged = [...apiTrains, ...localExtra];
+          trainCacheRef.current[cacheKey] = merged;
+          setTrainsList(merged);
+        }
+      } catch (err: any) {
+        if (err?.name !== 'CanceledError' && err?.name !== 'AbortError') {
+          console.error('Error fetching trains', err);
+        }
+      } finally {
+        if (latestTrainQueryRef.current === trimmed) {
+          setSearchingTrainRemote(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      clearTimeout(delayDebounce);
+      controller.abort();
+    };
   }, [trainQuery]);
 
   // Debounced Station Search with instant local A-Z directory & relevance ranking
@@ -252,14 +302,18 @@ export default function Home() {
   };
 
   const handleSearchTrainSubmit = () => {
-    if (!trainQuery.trim()) return;
-    const exactMatch = trainsList.find((t) => t.trainNumber === trainQuery.trim());
+    const trimmed = trainQuery.trim();
+    if (!trimmed) return;
+    const exactMatch = trainsList.find((t) => t.trainNumber === trimmed);
     if (exactMatch) {
       handleTrainSelect(exactMatch.trainNumber, exactMatch);
+    } else if (/^\d{5}$/.test(trimmed)) {
+      // Direct lookup for newly started 5-digit special trains not yet in dropdown
+      handleTrainSelect(trimmed);
     } else if (trainsList.length > 0) {
       handleTrainSelect(trainsList[0].trainNumber, trainsList[0]);
     } else {
-      handleTrainSelect(trainQuery.trim());
+      handleTrainSelect(trimmed);
     }
   };
 
@@ -564,6 +618,12 @@ export default function Home() {
                     setShowTrainDrop(true);
                     if (!trainQuery) setTrainsList(searchTrainsFast('', 100));
                   }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSearchTrainSubmit();
+                    }
+                  }}
                   className="bg-slate-950 border border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-lg w-full pl-9 sm:pl-10 pr-3 py-2.5 sm:py-3 text-slate-200 outline-none transition-all placeholder:text-slate-650 text-xs sm:text-sm"
                   placeholder="e.g. 12760 or Charminar"
                 />
@@ -577,14 +637,35 @@ export default function Home() {
             </div>
 
             {/* Dropdown for Live Search Results */}
-            {showTrainDrop && trainsList.length > 0 && (
+            {showTrainDrop && (trainsList.length > 0 || /^\d{5}$/.test(trainQuery.trim()) || searchingTrainRemote) && (
               <div className="absolute left-0 right-0 mt-2 bg-[#1c212e] border border-white/10 rounded-xl shadow-2xl max-h-64 overflow-y-auto z-20 backdrop-blur-xl divide-y divide-white/5 animate-fade-in">
                 <div className="px-4 py-2 text-[10px] font-bold text-slate-400 bg-slate-950/90 sticky top-0 flex items-center justify-between border-b border-white/5 uppercase tracking-wider backdrop-blur-md">
-                  <span>{trainQuery.trim() ? 'Matching Trains' : 'All 10,768 Trains (A - Z)'}</span>
+                  <span>
+                    {trainQuery.trim()
+                      ? (searchingTrainRemote ? 'Searching Live Registry...' : 'Matching Trains')
+                      : `All ${liveTrainsCount.toLocaleString()} Trains (A - Z)`}
+                  </span>
                   <span className="text-[9px] text-indigo-400 font-mono">
-                    {trainQuery.trim() ? `${trainsList.length} matching` : `${TOTAL_TRAINS_COUNT.toLocaleString()} trains`}
+                    {trainQuery.trim() ? `${trainsList.length} matching` : `${liveTrainsCount.toLocaleString()} trains`}
                   </span>
                 </div>
+                {/^\d{5}$/.test(trainQuery.trim()) && !trainsList.some((t) => t.trainNumber === trainQuery.trim()) && (
+                  <button
+                    type="button"
+                    onClick={() => handleTrainSelect(trainQuery.trim())}
+                    className="w-full text-left px-4 py-3 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-200 flex items-center justify-between text-xs transition-all cursor-pointer"
+                  >
+                    <div>
+                      <span className="font-bold text-indigo-300 mr-2">{trainQuery.trim()}</span>
+                      <span className="font-semibold">
+                        {searchingTrainRemote ? 'Checking live Indian Railways registry...' : 'Track / Fetch Live Details (New or Special Train)'}
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-600/30 border border-indigo-400/40 text-indigo-200 shrink-0 ml-2">
+                      Live Lookup &rarr;
+                    </span>
+                  </button>
+                )}
                 {trainsList.map((t) => (
                   <button
                     key={t.trainNumber}

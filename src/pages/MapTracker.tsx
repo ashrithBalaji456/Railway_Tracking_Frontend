@@ -89,25 +89,34 @@ export default function MapTracker() {
     };
   }, [routeData]);
 
-  // Debounced Search
+  // Debounced Search with stale-request protection
   useEffect(() => {
-    if (query.trim().length < 2) {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
       setSearchResults([]);
       return;
     }
 
+    const controller = new AbortController();
     const delayDebounce = setTimeout(async () => {
       try {
-        const response: any = await api.get(`/api/v1/trains?query=${query}`);
-        if (response.success && response.data) {
+        const response: any = await api.get(`/api/v1/trains?query=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal
+        });
+        if (response?.success && response?.data) {
           setSearchResults(response.data);
         }
-      } catch (err) {
-        console.error('Error searching trains', err);
+      } catch (err: any) {
+        if (err?.name !== 'CanceledError' && err?.name !== 'AbortError') {
+          console.error('Error searching trains', err);
+        }
       }
-    }, 300);
+    }, 250);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      clearTimeout(delayDebounce);
+      controller.abort();
+    };
   }, [query]);
 
   // Load selected train route and live status

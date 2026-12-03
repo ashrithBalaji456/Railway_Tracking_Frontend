@@ -59,18 +59,163 @@ export const ALL_STATIONS: StationSearchItem[] = Object.entries(stationMetaMap)
 
 export const TOTAL_STATIONS_COUNT = ALL_STATIONS.length;
 
-// All 10,768 trains indexed and sorted Alphabetically (A to Z)
-export const ALL_TRAINS: TrainSearchItem[] = trainsRawList
-  .map(([trainNumber, trainName, trainType, sourceStation, destinationStation]) => ({
-    trainNumber,
-    trainName: trainName || `Train ${trainNumber}`,
-    trainType: trainType || 'Express',
-    sourceStation: sourceStation || '',
-    destinationStation: destinationStation || '',
-  }))
-  .sort((a, b) => a.trainName.localeCompare(b.trainName));
+const STATIC_TRAINS_MAP = new Map<string, TrainSearchItem>();
+for (const row of trainsRawList) {
+  const num = (row[0] || '').trim();
+  if (!num) continue;
+  STATIC_TRAINS_MAP.set(num, {
+    trainNumber: num,
+    trainName: row[1] || `Train ${num}`,
+    trainType: row[2] || 'Express',
+    sourceStation: row[3] || '',
+    destinationStation: row[4] || '',
+  });
+}
 
-export const TOTAL_TRAINS_COUNT = ALL_TRAINS.length;
+const DYNAMIC_TRAINS_STORAGE_KEY = 'railtrack_dynamic_trains_v1';
+const DYNAMIC_TRAINS_SYNC_TS_KEY = 'railtrack_dynamic_trains_sync_ts_v1';
+const CATALOG_SYNC_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+// Mutable directory seeded with static bundle + persisted live additions (e.g. new 0xxxx specials)
+const TRAIN_INDEX = new Map<string, TrainSearchItem>(STATIC_TRAINS_MAP);
+
+function rebuildTrainDirectory(): TrainSearchItem[] {
+  return Array.from(TRAIN_INDEX.values()).sort((a, b) => a.trainName.localeCompare(b.trainName));
+}
+
+function loadCachedDynamicTrains() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const raw = window.localStorage.getItem(DYNAMIC_TRAINS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item?.trainNumber) {
+          TRAIN_INDEX.set(String(item.trainNumber).trim(), {
+            trainNumber: String(item.trainNumber).trim(),
+            trainName: item.trainName || `Train ${item.trainNumber}`,
+            trainType: item.trainType || 'Express',
+            sourceStation: item.sourceStation || '',
+            destinationStation: item.destinationStation || '',
+          });
+        }
+      }
+    }
+  } catch {
+    // Ignore localStorage parse errors
+  }
+}
+
+loadCachedDynamicTrains();
+
+// All trains indexed and sorted Alphabetically (A to Z)
+export let ALL_TRAINS: TrainSearchItem[] = rebuildTrainDirectory();
+
+export let TOTAL_TRAINS_COUNT = ALL_TRAINS.length;
+
+export function getTotalTrainsCount(): number {
+  return ALL_TRAINS.length;
+}
+
+export function parseCompactTrainCatalog(raw: string): TrainSearchItem[] {
+  if (!raw || typeof raw !== 'string') return [];
+  const items: TrainSearchItem[] = [];
+  const lines = raw.split(/\r?\n/);
+  for (const line of lines) {
+    if (!line || !line.trim()) continue;
+    const parts = line.split('|');
+    if (parts.length < 2) continue;
+    const num = parts[0].trim();
+    if (!num || num.toUpperCase() === 'NUMBER') continue;
+    items.push({
+      trainNumber: num,
+      trainName: (parts[1] || `Train ${num}`).trim(),
+      trainType: (parts[2] || 'Express').trim(),
+      sourceStation: (parts[3] || '').trim(),
+      destinationStation: (parts[4] || '').trim(),
+    });
+  }
+  return items;
+}
+
+function persistDynamicAdditions() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const extras: TrainSearchItem[] = [];
+    for (const [num, item] of TRAIN_INDEX.entries()) {
+      const base = STATIC_TRAINS_MAP.get(num);
+      if (
+        !base ||
+        base.trainName !== item.trainName ||
+        base.sourceStation !== item.sourceStation ||
+        base.destinationStation !== item.destinationStation
+      ) {
+        extras.push(item);
+      }
+    }
+    window.localStorage.setItem(DYNAMIC_TRAINS_STORAGE_KEY, JSON.stringify(extras));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function mergeDynamicTrains(items: TrainSearchItem[]): number {
+  if (!Array.isArray(items) || items.length === 0) return ALL_TRAINS.length;
+  let changed = false;
+  for (const raw of items) {
+    if (!raw?.trainNumber) continue;
+    const num = String(raw.trainNumber).trim();
+    if (!num) continue;
+    const nextItem: TrainSearchItem = {
+      trainNumber: num,
+      trainName: (raw.trainName || `Train ${num}`).trim(),
+      trainType: (raw.trainType || 'Express').trim(),
+      sourceStation: (raw.sourceStation || '').trim(),
+      destinationStation: (raw.destinationStation || '').trim(),
+    };
+    const prev = TRAIN_INDEX.get(num);
+    if (
+      !prev ||
+      prev.trainName !== nextItem.trainName ||
+      prev.sourceStation !== nextItem.sourceStation ||
+      prev.destinationStation !== nextItem.destinationStation
+    ) {
+      TRAIN_INDEX.set(num, nextItem);
+      changed = true;
+    }
+  }
+  if (changed) {
+    ALL_TRAINS = rebuildTrainDirectory();
+    TOTAL_TRAINS_COUNT = ALL_TRAINS.length;
+    persistDynamicAdditions();
+  }
+  return ALL_TRAINS.length;
+}
+
+export async function hydrateTrainCatalogFromBackend(
+  apiGet: (url: string) => Promise<any>
+): Promise<number> {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const lastTs = Number(window.localStorage.getItem(DYNAMIC_TRAINS_SYNC_TS_KEY) || '0');
+      if (lastTs > 0 && Date.now() - lastTs < CATALOG_SYNC_TTL_MS && ALL_TRAINS.length > STATIC_TRAINS_MAP.size) {
+        return ALL_TRAINS.length;
+      }
+    }
+    const res = await apiGet('/api/v1/trains/catalog');
+    const rawCatalog = typeof res?.data === 'string' ? res.data : '';
+    if (!rawCatalog) return ALL_TRAINS.length;
+    const parsed = parseCompactTrainCatalog(rawCatalog);
+    const total = mergeDynamicTrains(parsed);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(DYNAMIC_TRAINS_SYNC_TS_KEY, String(Date.now()));
+    }
+    return total;
+  } catch {
+    return ALL_TRAINS.length;
+  }
+}
 
 // Backward-compatible alias for existing imports
 export const ALPHABETICAL_MAJOR_STATIONS = ALL_STATIONS;
