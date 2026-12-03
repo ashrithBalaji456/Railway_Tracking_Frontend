@@ -382,7 +382,7 @@ src/
 │   ├── Register.tsx       # Account creation & registration
 │   ├── SearchHistoryPage.tsx # Synced user search records
 │   ├── StationExplorer.tsx# Station live boards (arrivals/departures)
-│   ├── TrainDetails.tsx   # Live timetable, cancellation badges, fares & delay report
+│   ├── TrainDetails.tsx   # Live timetable with auto-scroll to active train location, liquid-glass HUD, fares & alarms
 │   └── TrainsBetweenStations.tsx # Typing-triggered station search, Popular Corridors & direct/connecting results
 ├── services/
 │   ├── api.ts             # Axios client, interceptors, 10-min disruptions cache & getViewportRadar

@@ -4251,6 +4251,10 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Upgraded `MetroNetworkMap.tsx` base corridors (dual-layer neon tubes) and highlighted active routes (3-layer glowing beam with animated pulse filament + directional glowing chevrons along each leg, translucent neon station halos, and frosted node badges).
   - Upgraded `MapTracker.tsx` regional radar arrows into glowing frosted-glass badges, focal radar hubs with translucent outer rings, locked single-train routes into 3-layer glowing sky-cyan animated beams with sampled directional chevrons, and all radar HUD/popover/search controls to `.liquid-glass` / `.liquid-glass-pill`.
 
+### 26.6. Train Tracking Full-Focus Layout & Auto-Scroll to Live Position (`App.tsx`, `TrainDetails.tsx`)
+- **Unobstructed Train Tracking View (`App.tsx`):** `AppLayout` detects `isTrainTrackingPage = location.pathname.startsWith('/trains/')` and hides `<BottomNavDock />` plus its spacer so the floating **Current Position** card sits cleanly at the bottom of the screen without overlap.
+- **Auto-Scroll to Active Train Location (`TrainDetails.tsx`):** Attaches `activeTrainRowRef` to the active station row (`isTrainHere` on halts, `isTrainAtPassStation` on expanded non-stopping rows, or `!isExpanded && isTrainInBlock` on collapsed sections) and smoothly centers it via `scrollIntoView({ behavior: 'smooth', block: 'center' })` once live telemetry resolves, while making the `.liquid-glass` bottom **Current Position** banner tap-to-center.
+
 
 
 

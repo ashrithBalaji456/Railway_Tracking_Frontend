@@ -37,6 +37,7 @@ function AppLayout({
   setIsGuideOpen: (open: boolean) => void;
 }) {
   const location = useLocation();
+  const isTrainTrackingPage = location.pathname.startsWith('/trains/');
   const isFullPageCanvas =
     location.pathname.startsWith('/map') ||
     location.pathname.startsWith('/explore') ||
@@ -77,8 +78,8 @@ function AppLayout({
       </main>
 
       {!isFullPageCanvas && <Footer />}
-      <div className="h-20 sm:h-24 shrink-0" aria-hidden="true" />
-      <BottomNavDock />
+      {!isTrainTrackingPage && <div className="h-20 sm:h-24 shrink-0" aria-hidden="true" />}
+      {!isTrainTrackingPage && <BottomNavDock />}
       <RailAiWidget />
       <InAppNotificationToast />
       <PermissionPromptBanner />

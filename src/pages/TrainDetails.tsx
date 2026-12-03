@@ -478,6 +478,8 @@ export default function TrainDetails() {
   const sseRef = useRef<EventSource | null>(null);
   const intervalRef = useRef<number | null>(null);
   const requestSeqRef = useRef<number>(0);
+  const activeTrainRowRef = useRef<HTMLDivElement | null>(null);
+  const autoScrolledKeyRef = useRef<string>('');
 
   const bubbleStationCode = (() => {
     if (!liveStatus) return null;
@@ -558,6 +560,27 @@ export default function TrainDetails() {
 
     return liveStatus.nextStationCode && !isSkippedStation(liveStatus.nextStationCode) ? liveStatus.nextStationCode.toUpperCase() : null;
   })();
+
+  // Auto-scroll smoothly to where the train currently is when live position loads
+  useEffect(() => {
+    if (!showLive) {
+      autoScrolledKeyRef.current = '';
+      return;
+    }
+    if (!bubbleStationCode || !route?.stations?.length) return;
+
+    const scrollKey = `${trainNumber || ''}:${selectedJourneyDate}:${bubbleStationCode}`;
+    if (autoScrolledKeyRef.current === scrollKey) return;
+
+    const timer = window.setTimeout(() => {
+      if (activeTrainRowRef.current) {
+        activeTrainRowRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        autoScrolledKeyRef.current = scrollKey;
+      }
+    }, 260);
+
+    return () => window.clearTimeout(timer);
+  }, [trainNumber, selectedJourneyDate, showLive, bubbleStationCode, route?.stations?.length]);
 
   // Helper: Get safe distance threshold for the configured trigger minutes (Hybrid Rule)
   const getSafeDistanceThresholdKm = (triggerMins: number): number => {
@@ -3304,6 +3327,7 @@ export default function TrainDetails() {
                     return (
                       <div
                         key={s.sequenceNumber}
+                        ref={isTrainHere ? activeTrainRowRef : undefined}
                         className={`flex items-center py-2 sm:py-3.5 relative rounded-lg transition-colors group ${
                           isStationCancelled ? 'bg-rose-950/15 hover:bg-rose-950/25' : 'hover:bg-slate-850/40'
                         }`}
@@ -3577,7 +3601,10 @@ export default function TrainDetails() {
                     return (
                       <div key={item.id} className="relative">
                         {/* Collapse/Expand Toggle Row */}
-                        <div className="flex items-center py-1.5 relative hover:bg-slate-850/20 rounded-lg transition-colors">
+                        <div
+                          ref={!isExpanded && isTrainInBlock ? activeTrainRowRef : undefined}
+                          className="flex items-center py-1.5 relative hover:bg-slate-850/20 rounded-lg transition-colors"
+                        >
                           <div className="w-14 sm:w-20 text-right pr-1 sm:pr-2 shrink-0">
                             <span className="text-[9px] sm:text-[10px] text-slate-500 font-bold font-mono">
                               +{item.stations.length}
@@ -3660,7 +3687,10 @@ export default function TrainDetails() {
                                   : (liveStatus?.delayMinutes ?? 0));
 
                               return (
-                                <div key={passStation.sequenceNumber} className={`flex items-center py-1.5 relative rounded transition-colors ${
+                                <div
+                                  key={passStation.sequenceNumber}
+                                  ref={isTrainAtPassStation ? activeTrainRowRef : undefined}
+                                  className={`flex items-center py-1.5 relative rounded transition-colors ${
                                   isTrainAtPassStation ? 'bg-sky-500/15 border border-sky-500/40 shadow-sm my-0.5' :
                                   isPassCancelled ? 'bg-rose-950/20 hover:bg-rose-950/30' : 'hover:bg-slate-900/50'
                                 }`}>
@@ -4000,39 +4030,50 @@ export default function TrainDetails() {
       )}
       {/* Live Status Bottom Banner */}
       {showLive && liveStatus && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 max-w-md w-[90%] bg-slate-900/90 backdrop-blur-md border border-slate-800 p-4 rounded-2xl shadow-2xl z-40 flex items-center justify-between gap-4 animate-slide-up">
-          <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-sky-500 text-white rounded-xl shadow-lg shadow-sky-500/20 animate-pulse">
-              <Train className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-xs text-slate-400 font-semibold">{t('currentPos') || 'Current Position'}</p>
-              <p className="text-sm font-bold text-sky-400 mt-0.5">{translateName(liveStatus.lastLocationInfo, language)}</p>
-            </div>
-          </div>
-          <div className="text-right">
-            <span className="text-xs bg-slate-950 text-slate-400 px-2.5 py-1.5 rounded-lg border border-slate-800 font-bold">
-              {(liveStatus.speed != null ? liveStatus.speed : 0)} km/h
-            </span>
+        <>
+          <div className="h-24 shrink-0" aria-hidden="true" />
+          <div className="liquid-glass fixed bottom-[max(1rem,env(safe-area-inset-bottom,1rem))] left-1/2 -translate-x-1/2 max-w-md w-[92%] p-3.5 rounded-2xl shadow-2xl z-40 flex items-center justify-between gap-3 animate-slide-up">
             <button
               type="button"
-              onClick={() => {
-                whatsappShareService.shareLiveTrainStatus({
-                  trainNumber: trainNumber || train?.trainNumber || '',
-                  trainName: train?.trainName,
-                  currentLocation: liveStatus.lastLocationInfo,
-                  speed: liveStatus.speed,
-                  delayMinutes: liveStatus.delayMinutes,
-                  nextStation: liveStatus.nextStationName
-                });
-              }}
-              className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer shadow-sm"
-              title="Share live train GPS position to WhatsApp"
+              onClick={() => activeTrainRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+              className="flex items-center space-x-3 text-left min-w-0 flex-1 cursor-pointer group"
+              title="Tap to center timetable on train's live location"
             >
-              <MessageSquare className="w-4 h-4" />
+              <div className="p-2.5 bg-sky-500/85 border border-sky-300/50 text-white rounded-xl shadow-[0_0_14px_rgba(56,189,248,0.5)] animate-pulse shrink-0">
+                <Train className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] text-slate-300 font-semibold flex items-center gap-1.5">
+                  <span>{t('currentPos') || 'Current Position'}</span>
+                  <span className="text-[9px] text-sky-300 font-bold opacity-80 group-hover:opacity-100">• Tap to center</span>
+                </p>
+                <p className="text-sm font-bold text-sky-300 mt-0.5 truncate">{translateName(liveStatus.lastLocationInfo, language)}</p>
+              </div>
             </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs bg-slate-950/70 text-slate-200 px-2.5 py-1.5 rounded-lg border border-white/15 font-bold whitespace-nowrap">
+                {(liveStatus.speed != null ? liveStatus.speed : 0)} km/h
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  whatsappShareService.shareLiveTrainStatus({
+                    trainNumber: trainNumber || train?.trainNumber || '',
+                    trainName: train?.trainName,
+                    currentLocation: liveStatus.lastLocationInfo,
+                    speed: liveStatus.speed,
+                    delayMinutes: liveStatus.delayMinutes,
+                    nextStation: liveStatus.nextStationName
+                  });
+                }}
+                className="p-2 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 border border-emerald-400/40 text-white transition-colors cursor-pointer shadow-sm"
+                title="Share live train GPS position to WhatsApp"
+              >
+                <MessageSquare className="w-4 h-4" />
+              </button>
+            </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* Interactive Platform Delicacy & Halt Advisory Modal */}
