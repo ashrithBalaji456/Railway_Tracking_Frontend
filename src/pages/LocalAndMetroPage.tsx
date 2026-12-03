@@ -18,6 +18,11 @@ import {
   Crosshair,
   Compass,
   Navigation,
+  Bell,
+  VolumeX,
+  CheckCircle2,
+  Play,
+  Square,
   X,
 } from 'lucide-react';
 import {
@@ -31,10 +36,17 @@ import { METRO_SYSTEMS, type MetroCitySystem } from '../data/metroSystemsData';
 import {
   findMetroRoutes,
   findNearestMetroStations,
+  haversineKm,
   type MetroRouteOption,
   type NearestMetroStationHit,
 } from '../utils/metroRouter';
-import MetroNetworkMap from '../components/MetroNetworkMap';
+import MetroNetworkMap, { type LiveMetroRiderMarker } from '../components/MetroNetworkMap';
+import alarmAudioService from '../utils/alarmAudioService';
+import {
+  isNativeApp,
+  requestNativeNotificationPermission,
+  sendPhoneNotification,
+} from '../utils/nativeAlarmBridge';
 
 interface SuburbanCityItem {
   city: string;
@@ -96,6 +108,17 @@ function parseHhMmToMinutes(t?: string): number | null {
   return h * 60 + m;
 }
 
+function computeBearingDeg(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const phi1 = (lat1 * Math.PI) / 180;
+  const phi2 = (lat2 * Math.PI) / 180;
+  const dLambda = ((lng2 - lng1) * Math.PI) / 180;
+  const y = Math.sin(dLambda) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
 const LocalAndMetroPage: React.FC = () => {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'suburban' | 'metro'>('suburban');
@@ -150,6 +173,18 @@ const LocalAndMetroPage: React.FC = () => {
   const [selectedRouteIndex, setSelectedRouteIndex] = useState<number>(0);
   const metroFromRef = useRef<HTMLDivElement>(null);
   const metroToRef = useRef<HTMLDivElement>(null);
+
+  // Live Metro Ride Tracker State
+  const [rideActive, setRideActive] = useState<boolean>(false);
+  const [rideLegIndex, setRideLegIndex] = useState<number>(0);
+  const [rideStopIndex, setRideStopIndex] = useState<number>(0);
+  const [rideAlertBanner, setRideAlertBanner] = useState<{
+    kind: 'exchange_soon' | 'exchange_now' | 'dest_soon' | 'dest_now';
+    title: string;
+    body: string;
+  } | null>(null);
+  const rideWatchIdRef = useRef<number | null>(null);
+  const firedRideAlertsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -358,6 +393,7 @@ const LocalAndMetroPage: React.FC = () => {
   }, [activeTab, metroGps]);
 
   const handleMapStationClick = (stationName: string) => {
+    if (rideActive) return;
     if (!metroFromStation || metroFromStation.toLowerCase() === stationName.toLowerCase()) {
       setMetroFromStation(stationName);
       setMetroFromDropOpen(false);
@@ -366,6 +402,257 @@ const LocalAndMetroPage: React.FC = () => {
       setMetroToDropOpen(false);
     }
   };
+
+  // Lookup stop coordinates map for active metro city
+  const activeCityCoordsMap = useMemo(() => {
+    const map = new Map<string, { lat: number; lng: number }>();
+    activeMetroCity.lines.forEach((line) =>
+      line.stops.forEach((stop) => {
+        if (typeof stop.lat === 'number' && typeof stop.lng === 'number') {
+          map.set(stop.name.trim().toLowerCase(), { lat: stop.lat, lng: stop.lng });
+        }
+      })
+    );
+    return map;
+  }, [activeMetroCity]);
+
+  const dispatchRideNotification = (
+    title: string,
+    body: string,
+    urgentAlarm = false,
+    stationNameForAlarm?: string,
+    platformForAlarm?: string
+  ) => {
+    window.dispatchEvent(
+      new CustomEvent('rail-notification', {
+        detail: { title, body, url: '/local-metro', timestamp: Date.now() },
+      })
+    );
+    try {
+      if ('vibrate' in navigator) {
+        navigator.vibrate(urgentAlarm ? [250, 100, 250, 100, 350] : [180, 90, 180]);
+      }
+    } catch {
+      // ignore vibration restriction
+    }
+    try {
+      sendPhoneNotification(title, body, urgentAlarm ? 7801 : 7800);
+    } catch {
+      // ignore Notification fallback
+    }
+    if (urgentAlarm) {
+      alarmAudioService.startContinuousAlarm({
+        toneType: 'train_horn',
+        trainNumber: 'METRO',
+        trainName: `${activeMetroCity.city} Metro`,
+        stationName: stationNameForAlarm || 'Interchange / Destination',
+        platform: platformForAlarm,
+      });
+    }
+  };
+
+  const evaluateRideStepAlerts = (route: MetroRouteOption, legIdx: number, stopIdx: number) => {
+    const leg = route.legs[legIdx];
+    if (!leg) return;
+    const lastIdx = leg.stopNames.length - 1;
+    const ex = leg.interchangeNext;
+
+    if (ex) {
+      if (stopIdx === lastIdx - 1) {
+        const key = `ex_soon_${legIdx}`;
+        if (!firedRideAlertsRef.current.has(key)) {
+          firedRideAlertsRef.current.add(key);
+          const title = `Next Stop Interchange: ${ex.stationName}`;
+          const body = `Get ready to deboard ${leg.lineName} at ${ex.stationName} → Catch ${ex.toLine} on ${ex.toPlatform}.`;
+          setRideAlertBanner({ kind: 'exchange_soon', title, body });
+          dispatchRideNotification(title, body, false);
+        }
+      } else if (stopIdx >= lastIdx) {
+        const key = `ex_now_${legIdx}`;
+        if (!firedRideAlertsRef.current.has(key)) {
+          firedRideAlertsRef.current.add(key);
+          const title = `DEBOARD NOW at ${ex.stationName} (${leg.lineName})`;
+          const body = `Deboard at ${ex.stationName} → Walk ~${ex.walkMinutes} min to ${ex.toLine} ${ex.toPlatform} (Towards ${ex.toDirectionTerminal}).`;
+          setRideAlertBanner({ kind: 'exchange_now', title, body });
+          dispatchRideNotification(title, body, true, ex.stationName, ex.toPlatform);
+        }
+      }
+    } else {
+      if (stopIdx === lastIdx - 1) {
+        const key = `dest_soon_${legIdx}`;
+        if (!firedRideAlertsRef.current.has(key)) {
+          firedRideAlertsRef.current.add(key);
+          const title = `Approaching Destination: ${leg.alightAt}`;
+          const body = `Next stop is ${leg.alightAt}. Prepare to deboard safely.`;
+          setRideAlertBanner({ kind: 'dest_soon', title, body });
+          dispatchRideNotification(title, body, false);
+        }
+      } else if (stopIdx >= lastIdx) {
+        const key = `dest_now_${legIdx}`;
+        if (!firedRideAlertsRef.current.has(key)) {
+          firedRideAlertsRef.current.add(key);
+          const title = `Destination Reached: ${leg.alightAt}`;
+          const body = `You have arrived at ${leg.alightAt}. Deboard safely — you can end tracking and close the app.`;
+          setRideAlertBanner({ kind: 'dest_now', title, body });
+          dispatchRideNotification(title, body, true, leg.alightAt);
+        }
+      }
+    }
+  };
+
+  const stopLiveRideTracking = () => {
+    if (rideWatchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(rideWatchIdRef.current);
+      rideWatchIdRef.current = null;
+    }
+    alarmAudioService.stopAlarm();
+    setRideActive(false);
+    setRideAlertBanner(null);
+  };
+
+  const startLiveRideTracking = async () => {
+    if (!activeMetroRoute) return;
+    firedRideAlertsRef.current.clear();
+    setRideLegIndex(0);
+    setRideStopIndex(0);
+    setRideAlertBanner(null);
+    setRideActive(true);
+    alarmAudioService.acquireWakeLock();
+
+    try {
+      if (isNativeApp()) {
+        await requestNativeNotificationPermission();
+      } else if ('Notification' in window && Notification.permission === 'default') {
+        await Notification.requestPermission();
+      }
+    } catch {
+      // ignore permission prompt errors
+    }
+
+    const firstLeg = activeMetroRoute.legs[0];
+    if (firstLeg) {
+      dispatchRideNotification(
+        `Ride Tracking Started (${firstLeg.lineName})`,
+        `Board at ${firstLeg.boardAt} on ${firstLeg.boardPlatform}. We will alert you before every interchange & arrival.`,
+        false
+      );
+    }
+
+    if (navigator.geolocation) {
+      if (rideWatchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(rideWatchIdRef.current);
+      }
+      rideWatchIdRef.current = navigator.geolocation.watchPosition(
+        (pos) => {
+          const { latitude, longitude } = pos.coords;
+          setMetroGps({ lat: latitude, lng: longitude });
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+      );
+    }
+  };
+
+  // Snap live GPS updates onto forward stops along current leg
+  useEffect(() => {
+    if (!rideActive || !activeMetroRoute || !metroGps) return;
+    const leg = activeMetroRoute.legs[rideLegIndex];
+    if (!leg) return;
+
+    let bestForwardIdx = rideStopIndex;
+    let bestDist = Infinity;
+    for (let i = rideStopIndex; i < leg.stopNames.length; i++) {
+      const c = activeCityCoordsMap.get(leg.stopNames[i].toLowerCase());
+      if (!c) continue;
+      const d = haversineKm(metroGps.lat, metroGps.lng, c.lat, c.lng);
+      if (d <= 0.45 && d < bestDist) {
+        bestDist = d;
+        bestForwardIdx = i;
+      }
+    }
+    if (bestForwardIdx > rideStopIndex) {
+      setRideStopIndex(bestForwardIdx);
+    }
+  }, [rideActive, activeMetroRoute, metroGps, rideLegIndex, rideStopIndex, activeCityCoordsMap]);
+
+  // Evaluate interchange / destination alerts whenever ride stop changes
+  useEffect(() => {
+    if (!rideActive || !activeMetroRoute) return;
+    evaluateRideStepAlerts(activeMetroRoute, rideLegIndex, rideStopIndex);
+  }, [rideActive, activeMetroRoute, rideLegIndex, rideStopIndex]);
+
+  // Corridor timer fallback (helps underground sections where GPS pauses)
+  useEffect(() => {
+    if (!rideActive || !activeMetroRoute) return;
+    const leg = activeMetroRoute.legs[rideLegIndex];
+    if (!leg || rideStopIndex >= leg.stopNames.length - 1) return;
+
+    const timer = window.setInterval(() => {
+      setRideStopIndex((prev) => (prev < leg.stopNames.length - 1 ? prev + 1 : prev));
+    }, 125000); // ~2m 5s per metro station
+    return () => window.clearInterval(timer);
+  }, [rideActive, activeMetroRoute, rideLegIndex, rideStopIndex]);
+
+  // Clean up GPS watch on unmount
+  useEffect(() => {
+    return () => {
+      if (rideWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(rideWatchIdRef.current);
+      }
+      alarmAudioService.stopAlarm();
+    };
+  }, []);
+
+  const advanceRideNextStop = () => {
+    if (!activeMetroRoute) return;
+    const leg = activeMetroRoute.legs[rideLegIndex];
+    if (!leg) return;
+    alarmAudioService.stopAlarm();
+
+    if (rideStopIndex < leg.stopNames.length - 1) {
+      setRideStopIndex((prev) => prev + 1);
+    } else if (rideLegIndex < activeMetroRoute.legs.length - 1) {
+      setRideLegIndex((prev) => prev + 1);
+      setRideStopIndex(0);
+      setRideAlertBanner(null);
+    } else {
+      stopLiveRideTracking();
+    }
+  };
+
+  // Compute live moving arrow position & corridor bearing along track
+  const liveRiderMarker: LiveMetroRiderMarker | null = useMemo(() => {
+    if (!rideActive || !activeMetroRoute) return null;
+    const leg = activeMetroRoute.legs[rideLegIndex];
+    if (!leg) return null;
+
+    const currName = leg.stopNames[rideStopIndex] || leg.boardAt;
+    const nextName = leg.stopNames[Math.min(rideStopIndex + 1, leg.stopNames.length - 1)];
+    const prevName = leg.stopNames[Math.max(rideStopIndex - 1, 0)];
+
+    const currCoord = activeCityCoordsMap.get(currName.toLowerCase());
+    const nextCoord = activeCityCoordsMap.get(nextName.toLowerCase());
+    const prevCoord = activeCityCoordsMap.get(prevName.toLowerCase());
+
+    const lat = currCoord?.lat ?? metroGps?.lat;
+    const lng = currCoord?.lng ?? metroGps?.lng;
+    if (typeof lat !== 'number' || typeof lng !== 'number') return null;
+
+    let bearingDeg = 0;
+    if (currCoord && nextCoord && nextName !== currName) {
+      bearingDeg = computeBearingDeg(currCoord.lat, currCoord.lng, nextCoord.lat, nextCoord.lng);
+    } else if (prevCoord && currCoord && currName !== prevName) {
+      bearingDeg = computeBearingDeg(prevCoord.lat, prevCoord.lng, currCoord.lat, currCoord.lng);
+    }
+
+    return {
+      lat,
+      lng,
+      bearingDeg,
+      label: `${currName} • ${leg.lineName} → ${leg.directionTerminal}`,
+      colorHex: leg.colorHex,
+    };
+  }, [rideActive, activeMetroRoute, rideLegIndex, rideStopIndex, activeCityCoordsMap, metroGps]);
 
   const crossCityStationMatches = useMemo(() => {
     const q = metroSearch.trim().toLowerCase();
@@ -943,8 +1230,123 @@ const LocalAndMetroPage: React.FC = () => {
             selectedSource={metroFromStation}
             selectedDest={metroToStation}
             activeRoute={activeMetroRoute}
+            liveRider={liveRiderMarker}
             onSelectStation={handleMapStationClick}
           />
+
+          {/* Live Ride Tracking Active HUD + Interchange/Destination Alert Banner */}
+          {rideActive && activeMetroRoute && (
+            <div className="bg-gradient-to-br from-slate-900 via-slate-950 to-indigo-950/60 border border-amber-400/50 rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xl">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="relative flex h-3 w-3">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
+                  </span>
+                  <span className="text-xs sm:text-sm font-extrabold text-white">
+                    Live Metro Ride Active • Leg {rideLegIndex + 1}/{activeMetroRoute.legs.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={stopLiveRideTracking}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  Deboarded • End Ride
+                </button>
+              </div>
+
+              {rideAlertBanner && (
+                <div
+                  className={`p-3.5 rounded-xl border text-xs space-y-2 ${
+                    rideAlertBanner.kind === 'exchange_now' || rideAlertBanner.kind === 'dest_now'
+                      ? 'bg-rose-950/75 border-rose-400 text-rose-100'
+                      : 'bg-amber-950/60 border-amber-400 text-amber-100'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="font-extrabold text-sm flex items-center gap-1.5 text-white">
+                      <Bell className="w-4 h-4 text-amber-300 animate-bounce" />
+                      {rideAlertBanner.title}
+                    </div>
+                    {alarmAudioService.isPlaying() && (
+                      <button
+                        type="button"
+                        onClick={() => alarmAudioService.stopAlarm()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-amber-300 font-bold text-[11px] cursor-pointer"
+                      >
+                        <VolumeX className="w-3.5 h-3.5" /> Mute Alert
+                      </button>
+                    )}
+                  </div>
+                  <p className="leading-relaxed">{rideAlertBanner.body}</p>
+                </div>
+              )}
+
+              {(() => {
+                const leg = activeMetroRoute.legs[rideLegIndex];
+                if (!leg) return null;
+                const currStop = leg.stopNames[rideStopIndex] || leg.boardAt;
+                const stopsLeft = Math.max(0, leg.stopNames.length - 1 - rideStopIndex);
+                const atEndOfLeg = stopsLeft === 0;
+
+                return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-900/90 border border-slate-800 rounded-xl p-3">
+                      <div>
+                        <div className="text-slate-400 text-[11px]">
+                          Current Corridor: <strong className="text-white">{leg.lineName}</strong> ({leg.boardPlatform})
+                        </div>
+                        <div className="text-sm sm:text-base font-extrabold text-emerald-300 mt-0.5">
+                          Now near: {currStop}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[11px] text-slate-400">
+                          {leg.interchangeNext ? `To Interchange (${leg.interchangeNext.stationName})` : `To Destination (${leg.alightAt})`}
+                        </div>
+                        <div className="text-sm font-extrabold text-amber-300">
+                          {atEndOfLeg ? 'Arrived!' : `${stopsLeft} stop${stopsLeft > 1 ? 's' : ''} left (~${Math.max(2, Math.round(stopsLeft * 2.2))} min)`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!atEndOfLeg ? (
+                        <button
+                          type="button"
+                          onClick={advanceRideNextStop}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <ArrowRight className="w-3.5 h-3.5" />
+                          Passed Station → Advance Next Stop
+                        </button>
+                      ) : leg.interchangeNext ? (
+                        <button
+                          type="button"
+                          onClick={advanceRideNextStop}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          Deboarded • Boarded {leg.interchangeNext.toLine} →
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={stopLiveRideTracking}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          Done • Finish Ride &amp; Safe to Close
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
 
           {/* Metro Route & Interchange Planner (From -> To) */}
           <div className="bg-slate-900/95 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
@@ -1119,11 +1521,31 @@ const LocalAndMetroPage: React.FC = () => {
                 {/* Selected Route Step-by-Step Platform & Interchange Directions */}
                 {activeMetroRoute && (
                   <div className="space-y-3 bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
-                    <div className="text-xs font-bold text-slate-200 flex items-center justify-between">
+                    <div className="text-xs font-bold text-slate-200 flex flex-wrap items-center justify-between gap-2">
                       <span>
                         Turn-by-Turn Journey ({activeMetroRoute.badge} • ~{activeMetroRoute.totalMinutes} min)
                       </span>
-                      <span className="text-emerald-400">Est. Fare ₹{activeMetroRoute.estimatedFareInr}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-emerald-400">Est. Fare ₹{activeMetroRoute.estimatedFareInr}</span>
+                        {!rideActive ? (
+                          <button
+                            type="button"
+                            onClick={startLiveRideTracking}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer shadow-md"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                            Board &amp; Track Live
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={stopLiveRideTracking}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs cursor-pointer"
+                          >
+                            <Square className="w-3 h-3" /> Stop Tracking
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {activeMetroRoute.legs.map((leg, legIdx) => (

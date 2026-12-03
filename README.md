@@ -362,6 +362,7 @@ src/
 │   ├── AnimatedRailIcons.tsx # Animated SVGs for BottomNavDock & Explorer Hub cards
 │   ├── BottomNavDock.tsx  # 5-slot floating bottom navigation dock with Alerts badge
 │   ├── Footer.tsx         # Responsive footer with links
+│   ├── MetroNetworkMap.tsx # Interactive Leaflet metro map with GPS nearest pins & moving ride arrow
 │   ├── Navbar.tsx         # Header navigation, disruptions indicator & mobile drawer
 │   ├── ProtectedRoute.tsx # Route authentication guard
 │   ├── RailAiWidget.tsx   # Floating interactive Gemini AI Assistant chatbot
@@ -392,6 +393,9 @@ src/
 ├── data/
 │   └── metroSystemsData.ts # Offline 18+ Metro city & Namo Bharat RRTS corridor guide
 └── utils/
+    ├── alarmAudioService.ts # Web Audio alarms, WakeLock & native sound bridge
+    ├── metroRouter.ts     # GPS nearest metro finder & multi-route platform interchange solver
+    ├── nativeAlarmBridge.ts # Capacitor NativeAlarm JNI wrapper (incl. sendPhoneNotification)
     ├── stationSearchHelper.ts # Local catalog + 24h backend train sync hydration
     └── transliteration.ts# Multi-script Indian language transliteration engine
 ```

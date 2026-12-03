@@ -78,7 +78,7 @@ export interface NativeAlarmPluginInterface {
   requestOverlayPermission(): Promise<{ openedSettings?: boolean; alreadyGranted?: boolean }>;
   requestNotificationPermission(): Promise<{ requested: boolean }>;
   openNotificationSettings(): Promise<{ opened: boolean }>;
-  sendTestNotification(options: { title?: string; body?: string }): Promise<{ sent: boolean }>;
+  sendTestNotification(options: { title?: string; body?: string; id?: number }): Promise<{ sent: boolean }>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -376,17 +376,45 @@ export const openNativeNotificationSettings = async () => {
   return null;
 };
 
-export const triggerTestNotification = async (title?: string, body?: string): Promise<boolean> => {
+export const triggerTestNotification = async (title?: string, body?: string, id?: number): Promise<boolean> => {
   if (isNativeApp()) {
     try {
       await callNative<{ sent: boolean }>('sendTestNotification', {
         title: title || '🔔 RailTrack Notification Test',
-        body: body || 'Real-time train delay alerts and departure alarms are operational on your device!'
+        body: body || 'Real-time train delay alerts and departure alarms are operational on your device!',
+        ...(id !== undefined ? { id } : {})
       });
       return true;
     } catch (e) {
       console.warn('Native test notification error:', e);
       throw e;
+    }
+  }
+  return false;
+};
+
+/**
+ * Sends an expandable head-up status-bar notification on Android Capacitor (with Notification API fallback on Web).
+ */
+export const sendPhoneNotification = async (
+  title: string,
+  body: string,
+  id = 7702
+): Promise<boolean> => {
+  if (isNativeApp()) {
+    try {
+      await callNative<{ sent: boolean }>('sendTestNotification', { title, body, id });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      new Notification(title, { body });
+      return true;
+    } catch {
+      return false;
     }
   }
   return false;

@@ -763,6 +763,7 @@ public class NativeAlarmPlugin extends Plugin {
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
@@ -784,8 +785,9 @@ public class NativeAlarmPlugin extends Plugin {
             }
         }
 
-        nm.notify(7701, builder.build());
-        Log.d(TAG, "Test notification dispatched successfully (ID 7701)");
+        int notificationId = call.getInt("id", 7701);
+        nm.notify(notificationId, builder.build());
+        Log.d(TAG, "Notification dispatched successfully (ID " + notificationId + ")");
 
         JSObject ret = new JSObject();
         ret.put("sent", true);

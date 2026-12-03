@@ -4206,7 +4206,7 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Unwraps `payload?.data ?? payload` from the Axios interceptor's `ApiResponse` wrapper and uses `/api/v1/...` prefixes for locked single-train telemetry.
   - Uses `fixed inset-x-0 top-16 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] md:bottom-[5.25rem]` so the floating search bar stays cleanly above `BottomNavDock` with zero page scrolling; `RailAiWidget.tsx` suppresses its floating FAB on `/map` to keep map search controls unobstructed.
   - Clickable station hub circles (clicking any hub triggers `?hub=CODE` focus scan).
-  - Bearing-rotated directional train arrows color-coded by train tier and delay severity.
+  - **Top Category Color Legend & Distinct Arrow Colors:** Color-codes arrows uniquely by train type (**Cyan:** Vande Bharat/Tejas, **Violet:** Rajdhani/Shatabdi/Duronto, **Gold:** Superfast, **Orange:** Express, **Emerald Green:** Local/MEMU/MMTS, **Pink:** Special `0xxxx`) with a clickable filter legend strip under the radar HUD, plus proper `AbortError` handling.
   - Bottom floating search pill (`searchTrainsFast`, 0 API calls), **Locate Me** GPS button (`navigator.geolocation` + `flyTo` zoom 9x), **Category/Delay Filter Popover**, and **Lock & Track Full Live Route** mode with SSE + 10s fallback polling.
 
 ---
@@ -4221,6 +4221,16 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
 ### 26.2. `TrainsBetweenStations.tsx` UX Improvements
 - Added explicit `showSourceDrop` and `showDestDrop` toggles so origin/destination autocomplete only opens after typing (`>= 1` char) and never stacks overlapping lists on initial load.
 - Upgraded input sizing, pulsing origin/destination indicators, animated swap button, and a **Popular Express Corridors** quick-fill section (`SC → VSKP`, `MCI → SC`, `HYB → BZA`, `NDLS → CNB`, `CSMT → PUNE`, `SBC → MAS`) visible prior to running a search.
+
+### 26.3. Local Timetable Time Auto-Scroll, Interactive Metro Map, Multi-Route Planner & Android Phone Notifications
+- **Timed Local Auto-Scroll:** In `LocalAndMetroPage.tsx` Station Timetable mode, calculates current IST minutes (`getNowIstMinutes`), highlights the immediate upcoming local/MEMU service (`NEXT`), dims past departures (`Departed`), and auto-scrolls smoothly directly to the current upcoming departure.
+- **Interactive Metro Map & Nearest GPS Detection (`MetroNetworkMap.tsx`, `metroRouter.ts`):**
+  - Uses real station coordinates across Hyderabad (all Red/Blue/Green stations with verified Ameerpet/Parade Ground/MGBS platform numbers `P1–P4`) and major hubs across India's 18+ Metro systems & RRTS.
+  - Detects nearby metro stations via GPS (`findNearestMetroStations`) — e.g. highlighting `Secunderabad East` and `Secunderabad West` — and populates the selected Source on tap.
+  - `findMetroRoutes()` computes **Fewest Exchanges**, **Fastest Route**, and **Alternate Route** options with estimated travel time, fare, terminal heading, and step-by-step platform interchange directions.
+- **Live Metro Ride Companion & Capacitor Phone Notifications (`nativeAlarmBridge.ts` & `NativeAlarmPlugin.java`):**
+  - **Board & Track Live** renders a moving directional arrow (`LiveMetroRiderMarker`) rotated along the active track corridor via continuous GPS `watchPosition` + underground station pace fallback.
+  - Fires **1-stop warnings**, **DEBOARD NOW** interchange instructions, and **Destination Reached** alerts both in-app (`rail-notification` toast + `alarmAudioService`) and directly to the Android phone status shade via `sendPhoneNotification(...)` backed by `NativeAlarmPlugin.sendTestNotification` (`NotificationCompat.BigTextStyle` + distinct IDs) and synced via `npx cap sync android`.
 
 
 
