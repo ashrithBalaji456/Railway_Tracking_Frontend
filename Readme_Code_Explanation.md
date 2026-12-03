@@ -78,6 +78,10 @@ This documentation is engineered for frontend developers, mobile engineers, UI/U
 20. [Step-by-Step Notification & Email Services Handbook](#20-step-by-step-notification--email-services-handbook)
 21. [Deep-Dive: Station Wake-Up Alarm Engine, Indian Railways Operational Rules & Technical Q&A](#21-deep-dive-station-wake-up-alarm-engine-indian-railways-operational-rules--technical-qa)
     - 21.13. [High-Precision At-Station Landmark Alarms & Adaptive Approach Polling Ladder](#2113-high-precision-at-station-landmark-alarms--adaptive-approach-polling-ladder)
+22. [4K Himalayan & Heritage Blog Visual Pipeline](#22-4k-himalayan--heritage-blog-visual-pipeline)
+23. [Multi-Station Clusters & Offline Nearby Discovery](#23-multi-station-clusters--offline-nearby-discovery)
+24. [24-Hour Dynamic Train Catalog Hydration & Race-Safe Search (`stationSearchHelper.ts`)](#24-24-hour-dynamic-train-catalog-hydration--race-safe-search-stationsearchhelperts)
+25. [Animated Bottom Navigation Dock, Full-Page Explorer Hub (`/explore`) & Zoom-Aware Live Radar (`/map`)](#25-animated-bottom-navigation-dock-full-page-explorer-hub-explore--zoom-aware-live-radar-map)
 
 ## 1. High-Level Architecture & User Interface Flow
 
@@ -4167,6 +4171,41 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
 #### 3. How to Allow More Stations in Future Searches:
 - **Backend Limit:** In `JourneyServiceImpl.java`, change `int maxLimit = isDestination ? 4 : 3;` to higher thresholds (e.g., `isDestination ? 5 : 4`) if you wish to query 3 or 4 nearby origin hubs simultaneously.
 - **Frontend Fallback Radius:** In `stationClusters.ts`, `MAX_RADIUS_KM` can be adjusted from `30` to `45` km if wider geographical clustering is desired for offline mode.
+
+---
+
+## 24. 24-Hour Dynamic Train Catalog Hydration & Race-Safe Search (`stationSearchHelper.ts`)
+
+1. **Silent Catalog Hydration:** `hydrateTrainCatalogFromBackend()` fetches `/api/v1/trains/catalog` (populated every 24h by `TrainCatalogSyncService`), parses the compact `trainNo~name~type~src~dst` records, and merges missing/updated trains via `mergeDynamicTrains()` so newly launched `0xxxx` special trains appear in instant autocomplete across `Home.tsx` and `MapTracker.tsx`.
+2. **Stale Response Guard (`AbortController` / request sequencing):** Rapid typing cancels or ignores outdated remote `/api/v1/trains?query=...` responses so fast keystrokes never revert the dropdown to stale results.
+3. **5-Digit Direct Lookup:** Typing any valid 5-digit train number lets the user jump straight to `/trains/{trainNumber}` even if offline static JSON predates that special train.
+
+---
+
+## 25. Animated Bottom Navigation Dock, Full-Page Explorer Hub (`/explore`) & Zoom-Aware Live Radar (`/map`)
+
+### 25.1. Dual Navigation Architecture (`BottomNavDock.tsx`, `AnimatedRailIcons.tsx`, `ExploreHub.tsx`)
+- Preserves the top `Navbar.tsx` intact while adding a floating 5-slot `BottomNavDock.tsx` with custom SVG animations in `AnimatedRailIcons.tsx`:
+  - **Home (`/`):** Streamlined dashboard (removed redundant **Quick Actions** cards below the search boxes per user feedback).
+  - **Live Radar (`/map`):** Edge-to-edge dark interactive radar map.
+  - **Center Explorer Hub Pill (`/explore`):** Navigates to [ExploreHub.tsx](src/pages/ExploreHub.tsx) — a dedicated full-page categorized view (rather than a floating card modal) housing Charts, PNR, Station Boards, Disruptions, Find Trains, Stories (`4K`), and History/Favorites.
+  - **Alerts (`/disruptions`):** Displays live disruption count badge (`disruptionBadge || 'LIVE'`).
+  - **Saved / Sign In (`/favorites` or `/login`):** Auth-aware tab; `Login.tsx` uses borderless full-page flow on mobile viewports.
+- **Full-Bleed App Layout (`App.tsx`):** `AppLayout` detects `/map` and `/explore` via `useLocation()` to remove boxed `<main>` margins and suppress `<Footer />` on full-canvas routes.
+
+### 25.2. Zoom-Aware Regional Live Radar (`MapTracker.tsx` & `services/api.ts`)
+- **API Integration:** `getViewportRadar(bounds, signal)` in `src/services/api.ts` calls `GET /api/v1/stations/radar` with `AbortSignal`.
+- **Multi-Layer Quota Protection on Client:**
+  1. `900ms` `moveend` debounce (`RADAR_DEBOUNCE_MS = 900`).
+  2. Minimum pan/zoom threshold (`0.12°` when `zoom >= 8`, `0.45°` when `zoom < 8`, or zoom delta `< 2`).
+  3. 3-minute spatial-grid in-memory cache (`CLIENT_CACHE_TTL_MS = 3 * 60 * 1000`).
+  4. `AbortController` cancels prior in-flight radar requests when panning quickly.
+- **Map Features:**
+  - CartoDB DarkMatter base layer (`rounded-none sm:rounded-2xl` edge-to-edge container).
+  - Clickable station hub circles (clicking any hub triggers `?hub=CODE` focus scan).
+  - Bearing-rotated directional train arrows color-coded by train tier and delay severity.
+  - Bottom floating search pill (`searchTrainsFast`, 0 API calls), **Locate Me** GPS button (`navigator.geolocation` + `flyTo` zoom 9x), **Category/Delay Filter Popover**, and **Lock & Track Full Live Route** mode with SSE + 10s fallback polling.
+
 
 
 

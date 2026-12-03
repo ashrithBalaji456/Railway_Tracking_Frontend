@@ -65,6 +65,20 @@ export const getTrainsBetween = async (from: string, to: string, date?: string):
   return api.get(`/api/v1/trains/between?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${dateQuery}`);
 };
 
+export const getViewportRadar = async (
+  bounds: { minLat: number; maxLat: number; minLng: number; maxLng: number; hub?: string },
+  signal?: AbortSignal
+): Promise<any> => {
+  const params = new URLSearchParams({
+    minLat: bounds.minLat.toFixed(4),
+    maxLat: bounds.maxLat.toFixed(4),
+    minLng: bounds.minLng.toFixed(4),
+    maxLng: bounds.maxLng.toFixed(4),
+  });
+  if (bounds.hub) params.set('hub', bounds.hub);
+  return api.get(`/api/v1/stations/radar?${params.toString()}`, { signal });
+};
+
 export const getJourneyOverlay = async (requestBody: any): Promise<any> => {
   return api.post('/api/v1/journey/overlay', requestBody);
 };
