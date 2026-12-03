@@ -36,6 +36,7 @@ public class AlarmForegroundService extends Service {
     private static final String TAG = "AlarmForegroundService";
 
     private PowerManager.WakeLock wakeLock;
+    private PowerManager.WakeLock screenWakeLock;
     private android.media.session.MediaSession mediaSession;
 
     @Override
@@ -125,6 +126,26 @@ public class AlarmForegroundService extends Service {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.notify(NOTIFICATION_ID, notification);
+        }
+
+        // Wake screen bright out of Doze on EVERY alarm trigger path (AlarmReceiver, AdaptiveSyncReceiver, or TrackingService)
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                if (screenWakeLock == null) {
+                    screenWakeLock = pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP |
+                        PowerManager.ON_AFTER_RELEASE,
+                        "railtrack:alarm_ring_screen_wake"
+                    );
+                }
+                if (!screenWakeLock.isHeld()) {
+                    screenWakeLock.acquire(15000L);
+                }
+            }
+        } catch (Exception ex) {
+            Log.w(TAG, "Screen wake lock warning in AlarmForegroundService: " + ex.getMessage());
         }
 
         // Start loud audio + vibration loops
@@ -271,6 +292,11 @@ public class AlarmForegroundService extends Service {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.cancel(NOTIFICATION_ID);
+        }
+        if (screenWakeLock != null && screenWakeLock.isHeld()) {
+            try {
+                screenWakeLock.release();
+            } catch (Exception ignored) {}
         }
         if (wakeLock != null && wakeLock.isHeld()) {
             try {

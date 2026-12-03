@@ -329,8 +329,10 @@ public class AdaptiveTrackingService extends Service {
                     long newTargetMillis = 0L;
                     long expectedArrivalMillis = 0L;
                     if (stationFound && liveArrival != null && !liveArrival.trim().isEmpty() && !liveArrival.equalsIgnoreCase("null")) {
-                        expectedArrivalMillis = AdaptiveAlarmManager.calculateTriggerMillis(liveArrival, 0);
-                        newTargetMillis = expectedArrivalMillis - (triggerMinutes * 60 * 1000L);
+                        expectedArrivalMillis = AdaptiveAlarmManager.parseClockTimeToMillis(liveArrival);
+                        if (expectedArrivalMillis > 0) {
+                            newTargetMillis = expectedArrivalMillis - (triggerMinutes * 60 * 1000L);
+                        }
                     } else if (!scheduledTime.isEmpty() && !scheduledTime.equalsIgnoreCase("null")) {
                         long schedBase = AdaptiveAlarmManager.parseClockTimeToMillis(scheduledTime);
                         if (schedBase > 0) {
@@ -359,19 +361,22 @@ public class AdaptiveTrackingService extends Service {
                     long serviceAlignedInterval = alarmIntervalMs >= (10 * 60 * 1000L) ? (alarmIntervalMs + 20_000L) : alarmIntervalMs;
                     minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, serviceAlignedInterval);
 
+                    boolean isLandmarkPastClockEta = (triggerMinutes == 0 && newTargetMillis > 0 && newTargetMillis <= System.currentTimeMillis()
+                            && (remainingKmForCadence < 0 || remainingKmForCadence > 1.0));
+
                     if (newTargetMillis > 0) {
                         long shiftDelta = Math.abs(newTargetMillis - currentTargetMillis);
                         long remainingToNewTarget = newTargetMillis - System.currentTimeMillis();
 
                         // 2. Train running early: Target time reached or passed! Fire alarm now!
-                        if (remainingToNewTarget <= 0) {
+                        if (!isLandmarkPastClockEta && remainingToNewTarget <= 0) {
                             if (!isOriginStation && !hasDepartedOrigin) {
                                 Log.d(TAG, "Train " + trainNumber + " has not yet departed origin station! Delaying downline alarm.");
                                 continue;
                             }
 
                             // Landmark Alarms purely consider distance:
-                            // If alarm shifted to a time in the past, trigger ONLY IF physical distance condition is met!
+                            // Trigger ONLY IF physical distance condition is met!
                             if (triggerMinutes == 0) {
                                 double remainingDist = (targetDistanceKm > 0 && currentDist > 0) ? Math.max(0.0, targetDistanceKm - currentDist) : -1.0;
                                 if (isAtStation || isMilestoneDistanceReached || isSequenceReached || (remainingDist >= 0.0 && remainingDist <= 1.0)) {
@@ -379,8 +384,9 @@ public class AdaptiveTrackingService extends Service {
                                     triggerAlarmNow(stationName, trainNumber, stationCode, livePlatform, triggerMinutes);
                                     return;
                                 }
-                                Log.d(TAG, "Target time passed (" + remainingToNewTarget + "ms), but Landmark alarms purely consider distance. Polling rapidly (30s) until 1km radius or arrival!");
-                                minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, 30 * 1000L);
+                                long distPollMs = AdaptiveAlarmManager.computeAdaptivePollIntervalMillis(0L, remainingDist, true);
+                                Log.d(TAG, "Target time passed for landmark alarm, train is " + remainingDist + "km away. Using distance cadence " + (distPollMs / 1000) + "s.");
+                                minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, distPollMs);
                             } else {
                                 Log.d(TAG, "Train running early or target reached! Firing alarm now!");
                                 triggerAlarmNow(stationName, trainNumber, stationCode, livePlatform, triggerMinutes);
@@ -388,8 +394,28 @@ public class AdaptiveTrackingService extends Service {
                             }
                         }
 
-                        // 3. Significant shift detected (>= 3 minutes): Reschedule system AlarmClock!
-                        if (shiftDelta >= (3 * 60 * 1000L)) {
+                        // 3. Significant shift detected (>= 3 minutes): Reschedule system AlarmClock only if target is in the future!
+                        if (isLandmarkPastClockEta) {
+                            long backupTarget = System.currentTimeMillis() + Math.max(5 * 60 * 1000L, AdaptiveAlarmManager.estimateDynamicEtaMillis(remainingKmForCadence));
+                            if (Math.abs(backupTarget - currentTargetMillis) >= (3 * 60 * 1000L)) {
+                                alarm.put("targetTriggerMillis", backupTarget);
+                                alarm.put("platform", livePlatform);
+                                alarm.put("lastSyncMillis", System.currentTimeMillis());
+                                alarmsMap.put(alarmId, alarm);
+                                prefs.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, alarmsMap.toString()).apply();
+
+                                AdaptiveAlarmManager.getInstance().scheduleAlarmClock(
+                                        this,
+                                        backupTarget,
+                                        trainNumber,
+                                        trainName,
+                                        stationCode,
+                                        stationName,
+                                        livePlatform,
+                                        triggerMinutes
+                                );
+                            }
+                        } else if (shiftDelta >= (3 * 60 * 1000L)) {
                             Log.d(TAG, "Schedule shift detected for [" + alarmId + "] (" + (shiftDelta / 60000) + "m). Updating AlarmClock from "
                                     + currentTargetMillis + " to " + newTargetMillis);
 
@@ -425,7 +451,9 @@ public class AdaptiveTrackingService extends Service {
                             );
                         }
 
-                        long displayTargetMillis = shiftDelta >= (3 * 60 * 1000L) ? newTargetMillis : currentTargetMillis;
+                        long displayTargetMillis = isLandmarkPastClockEta
+                                ? (System.currentTimeMillis() + AdaptiveAlarmManager.estimateDynamicEtaMillis(remainingKmForCadence))
+                                : (shiftDelta >= (3 * 60 * 1000L) ? newTargetMillis : currentTargetMillis);
                         double remainingDistInfo = (targetDistanceKm > 0 && currentDist > 0) ? Math.max(0.0, targetDistanceKm - currentDist) : -1.0;
                         AdaptiveAlarmManager.getInstance().postTelemetryStatusNotification(
                                 this,
@@ -440,7 +468,7 @@ public class AdaptiveTrackingService extends Service {
                                 triggerMinutes
                         );
                         if (displayTargetMillis > 0) {
-                            updateNotification(trainNumber, stationName, triggerMinutes, displayTargetMillis);
+                            updateNotification(trainNumber, stationName, triggerMinutes, displayTargetMillis, remainingDistInfo);
                         }
                     }
                     currentPollIntervalMs = minIntervalAcrossAlarms;
@@ -526,13 +554,15 @@ public class AdaptiveTrackingService extends Service {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
                 .setOngoing(true)
                 .setContentIntent(pi)
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disarm", stopPi)
                 .build();
     }
 
-    private void updateNotification(String trainNumber, String stationName, int triggerMinutes, long targetMillis) {
+    private void updateNotification(String trainNumber, String stationName, int triggerMinutes, long targetMillis, double remainingKm) {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
@@ -540,7 +570,9 @@ public class AdaptiveTrackingService extends Service {
         String formatted = sdf.format(new Date(targetMillis));
 
         String title = "🚆 Train " + trainNumber + " Night Guardian Active";
-        String body = "Live delay adjusted: Alarm rings at " + formatted + " for " + stationName + ".";
+        String body = (triggerMinutes == 0 && remainingKm > 0)
+                ? String.format(Locale.getDefault(), "Landmark tracking %.1f km to %s (Est: ~%s).", remainingKm, stationName, formatted)
+                : ("Live delay adjusted: Alarm rings at " + formatted + " for " + stationName + ".");
 
         Intent mainIntent = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 1003, mainIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -550,6 +582,8 @@ public class AdaptiveTrackingService extends Service {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
                 .setOngoing(true)
                 .setContentIntent(pi)
                 .build();

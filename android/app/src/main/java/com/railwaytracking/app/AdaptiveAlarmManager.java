@@ -34,6 +34,7 @@ public class AdaptiveAlarmManager {
     public static final String PREFS_NAME = "rail_adaptive_alarm_prefs";
     public static final String PREF_ALARMS_MAP = "alarms_map_json";
     public static final String SYNC_CHANNEL_ID = "railtrack_adaptive_sync";
+    public static final String TELEMETRY_CHANNEL_ID = "railtrack_live_telemetry";
 
     private static AdaptiveAlarmManager instance;
 
@@ -286,24 +287,26 @@ public class AdaptiveAlarmManager {
             }
             Log.d(TAG, "Scheduled system AlarmClock for ID [" + alarmId + "] at: " + new Date(effectiveAlarmClockMillis));
 
-            // Schedule 5-second CPU Pre-Wakeup so CPU and audio hardware are 100% warm before alarm rings
-            long preWakeMillis = targetTriggerMillis - 5000L;
-            if (preWakeMillis > System.currentTimeMillis()) {
-                Intent preWakeIntent = new Intent(context, AlarmReceiver.class);
-                preWakeIntent.setAction(AlarmReceiver.ACTION_PREWAKE);
-                preWakeIntent.putExtra("alarmId", alarmId);
-                PendingIntent piPreWake = PendingIntent.getBroadcast(
-                    context,
-                    reqCode + 500,
-                    preWakeIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                );
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    alarmManager.setAlarmClock(new AlarmManager.AlarmClockInfo(preWakeMillis, showPendingIntent), piPreWake);
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, preWakeMillis, piPreWake);
+            // Schedule 5-second CPU Pre-Wakeup for timed alarms so CPU/audio hardware are warm without lighting screen early
+            if (triggerMinutes > 0) {
+                long preWakeMillis = targetTriggerMillis - 5000L;
+                if (preWakeMillis > System.currentTimeMillis()) {
+                    Intent preWakeIntent = new Intent(context, AlarmReceiver.class);
+                    preWakeIntent.setAction(AlarmReceiver.ACTION_PREWAKE);
+                    preWakeIntent.putExtra("alarmId", alarmId);
+                    PendingIntent piPreWake = PendingIntent.getBroadcast(
+                        context,
+                        reqCode + 500,
+                        preWakeIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    );
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        alarmManager.setAlarmClock(new AlarmManager.AlarmClockInfo(preWakeMillis, showPendingIntent), piPreWake);
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, preWakeMillis, piPreWake);
+                    }
+                    Log.d(TAG, "Scheduled 5-second CPU Pre-Wakeup for ID [" + alarmId + "] at: " + new Date(preWakeMillis));
                 }
-                Log.d(TAG, "Scheduled 5-second CPU Pre-Wakeup for ID [" + alarmId + "] at: " + new Date(preWakeMillis));
             }
         } catch (SecurityException se) {
             Log.e(TAG, "SecurityException scheduling alarm clock: " + se.getMessage());
@@ -467,6 +470,10 @@ public class AdaptiveAlarmManager {
                     PendingIntent piA = PendingIntent.getBroadcast(context, alarmReq, ai, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                     alarmManager.cancel(piA);
 
+                    Intent pwi = new Intent(context, AlarmReceiver.class);
+                    PendingIntent piPw = PendingIntent.getBroadcast(context, alarmReq + 500, pwi, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    alarmManager.cancel(piPw);
+
                     int syncReq = getSyncReqCode(tn, sc);
                     Intent si = new Intent(context, AdaptiveSyncReceiver.class);
                     PendingIntent piS = PendingIntent.getBroadcast(context, syncReq, si, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -616,12 +623,13 @@ public class AdaptiveAlarmManager {
 
     /**
      * Unified far-distance + approach polling cadence (whichever is closer between time and remaining distance wins).
-     * Conserves API quota on 4-12+ hour journeys (60m -> 45m -> 20m -> 10m) while escalating smoothly to 30s near arrival.
+     * When a landmark alarm's clock ETA has already passed while the train is still away, cadence is driven cleanly
+     * by physical remainingKm (e.g. 2m at 10km, 60s at <=5km, 30s at <=2km) instead of spinning at 30s far out.
      */
     public static long computeAdaptivePollIntervalMillis(long remainingToTargetMillis, double remainingKm, boolean isLandmarkPastTarget) {
         long interval;
         if (isLandmarkPastTarget && remainingToTargetMillis <= 0) {
-            interval = 30 * 1000L;
+            interval = remainingKm > 0 ? (60 * 60 * 1000L) : (45 * 1000L);
         } else if (remainingToTargetMillis <= (3 * 60 * 1000L)) {
             interval = 45 * 1000L;
         } else if (remainingToTargetMillis <= (8 * 60 * 1000L)) {
@@ -660,6 +668,27 @@ public class AdaptiveAlarmManager {
             }
         }
         return interval;
+    }
+
+    /**
+     * Conservative distance-based approach ETA when a train is delayed past its earlier expected arrival clock time.
+     */
+    public static long estimateDynamicEtaMillis(double remainingKm) {
+        if (remainingKm <= 0) {
+            return 2 * 60 * 1000L;
+        }
+        long mins = Math.max(2L, Math.round((remainingKm / 45.0) * 60.0));
+        return mins * 60 * 1000L;
+    }
+
+    /**
+     * Returns true if rawTime parses to a recent clock time already in the past (> 60s ago, within 12h).
+     */
+    public static boolean isClockTimeInRecentPast(String rawTime) {
+        long parsed = parseClockTimeToMillis(rawTime);
+        if (parsed <= 0) return false;
+        long now = System.currentTimeMillis();
+        return parsed < (now - 60_000L) && (now - parsed) < (12 * 60 * 60 * 1000L);
     }
 
     /**
@@ -737,7 +766,7 @@ public class AdaptiveAlarmManager {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
-        createSyncChannel(nm);
+        createTelemetryChannel(nm);
 
         SimpleDateFormat timeFmt = new SimpleDateFormat("hh:mm a", Locale.getDefault());
         String alarmTimeStr = timeFmt.format(new Date(targetTriggerMillis));
@@ -748,27 +777,36 @@ public class AdaptiveAlarmManager {
         String delayText = formatDelayHoursAndMinutes(delayMinutes);
         String title = "🚆 Train " + trainNumber + " • " + stationCode + " (" + delayText + ")";
         String summary;
+        String detailNote = "";
         if (triggerMinutes == 0) {
             String distPart = remainingKm >= 0.0 ? String.format(Locale.getDefault(), "%.1f km away", remainingKm) : "At station";
-            summary = distPart + " • Expected: " + cleanArrival;
+            if (remainingKm > 1.0 && isClockTimeInRecentPast(expectedArrival)) {
+                String dynamicEta = timeFmt.format(new Date(System.currentTimeMillis() + estimateDynamicEtaMillis(remainingKm)));
+                summary = distPart + " • Est: ~" + dynamicEta + " (was " + cleanArrival + ")";
+                detailNote = " (schedule ETA " + cleanArrival + " passed)";
+            } else {
+                summary = distPart + " • Expected: " + cleanArrival;
+            }
         } else {
             summary = "Arrival: " + cleanArrival + " • Alarm: " + alarmTimeStr;
         }
 
         String fullBody = summary + "\n"
-                + "Status: " + delayText + " • Checked: " + checkedNowStr + " • Next live check: " + nextSyncStr;
+                + "Status: " + delayText + detailNote + " • Checked: " + checkedNowStr + " • Next check: " + nextSyncStr;
 
         Intent showIntent = new Intent(context, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(context, 9091, showIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, SYNC_CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, TELEMETRY_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_popup_sync)
                 .setContentTitle(title)
                 .setContentText(summary)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(fullBody))
                 .setContentIntent(pi)
                 .setOngoing(true)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT);
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW);
 
         nm.notify(getNotificationId(trainNumber, stationCode), builder.build());
     }
@@ -793,7 +831,21 @@ public class AdaptiveAlarmManager {
                     "RailTrack Schedule Updates",
                     NotificationManager.IMPORTANCE_DEFAULT
             );
-            channel.setDescription("Silent notices when train delays adjust your wake-up alarm time");
+            channel.setDescription("Notices when major train delays shift your wake-up alarm time");
+            nm.createNotificationChannel(channel);
+        }
+    }
+
+    private void createTelemetryChannel(NotificationManager nm) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                    TELEMETRY_CHANNEL_ID,
+                    "RailTrack Live Distance Updates",
+                    NotificationManager.IMPORTANCE_LOW
+            );
+            channel.setDescription("Silent background live distance & ETA card that never wakes the phone screen");
+            channel.setSound(null, null);
+            channel.enableVibration(false);
             nm.createNotificationChannel(channel);
         }
     }

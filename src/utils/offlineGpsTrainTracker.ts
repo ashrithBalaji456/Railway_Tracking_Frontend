@@ -291,13 +291,13 @@ export function snapGpsToTrainRoute(
   const distToA = haversineKm(userLat, userLng, segA.latitude as number, segA.longitude as number);
   const distToB = haversineKm(userLat, userLng, segB.latitude as number, segB.longitude as number);
 
-  const nearB = bestT >= 0.85 || distToB < 1.2;
-  const nearA = bestT <= 0.15 || distToA < 1.2;
+  const nearB = bestT >= 0.85 || (distToB < 1.5 && distToB <= distToA);
+  const nearA = bestT <= 0.15 || distToA < 1.5;
   const currentStation = nearB ? segB : segA;
   const currentIndex = nearB ? Math.min(stations.length - 1, bestSegIdx + 1) : bestSegIdx;
   const nextStation = stations[Math.min(stations.length - 1, currentIndex + 1)];
   const isAtStation =
-    (nearA || nearB) && (speedKmph <= 8 || Math.min(distToA, distToB) <= 0.8);
+    (nearA || nearB) && (speedKmph <= 8 || Math.min(distToA, distToB) <= 1.0);
 
   const dA = typeof segA.distance === 'number' ? segA.distance : 0;
   const dB = typeof segB.distance === 'number' ? segB.distance : dA + haversineKm(segA.latitude as number, segA.longitude as number, segB.latitude as number, segB.longitude as number);

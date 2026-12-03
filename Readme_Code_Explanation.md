@@ -4288,6 +4288,17 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
 - **Minimal-Quota Train Open & Date Switching (`TrainDetails.tsx`):**
   - Separated static `/details` + `/route` loading (`useEffect([trainNumber])`) from date-specific `/live` loading (`useEffect([trainNumber, selectedJourneyDate, ...])`), guarded `/live` with `evaluateTrainRunningSchedule()` so non-running dates skip wasted `422` `/live` requests, and switched Historical Punctuality (`/delay`) to on-demand **Check Punctuality Stats** (**Option B**).
 
+### 26.10. Timeline Day Dividers, Draggable Journey Sheet, Landmark Screen-Wake Fix & UI Layering
+- **Day 1 / Day 2 / Day 3 Timeline Dividers (`TrainDetails.tsx`):**
+  - Added `stationDayMap` (normalizing origin `arrivalDay=0, departureDay=1` to `Day 1` with midnight clock fallback) and `formatDayTransitionLabel()` mapped from `liveStatus.startDate` / `selectedJourneyDate`, rendering an `Arrival | Day 1 - Date | Departure` header and dotted Day transition dividers across `HALT` and `PASS_BLOCK` rows.
+- **Draggable / Expandable Live Bottom Sheet (`TrainDetails.tsx`):**
+  - Replaced the static live bar with a swipeable/tappable drawer (`bottomSheetTelemetry`): collapsed strip displays `km` to next stopping station, delay badge in hours/minutes (`formatDelayVerbose`), live speed (`km/h`), circular **Refresh** button, and relative sync timestamp (`few seconds ago`); dragging up reveals Origin/Destination names & times, a glowing gradient progress track with moving `<Train />` pin showing `km covered`, `km left`, `%`, speed, and the **Next Stop** arrival card.
+- **UI Layering, Realistic Motion & MCI Station Yard Snapping (`TrainRouteMiniMap.tsx`, `RailAiWidget.tsx`, `TrainDetails.tsx`, `offlineGpsTrainTracker.ts`):**
+  - Added `isolate relative z-10` to `TrainRouteMiniMap` so Leaflet `z-[400]` panes never paint over modals, navbar, or the bottom sheet; raised mobile `RailAiWidget` clearance above the right-edge GPS dock (`bottom-[calc(11.5rem+...)]`).
+  - Smoothly shifts the timeline `<Train />` bubble down-track (`top-[82%]`) when `isDeparted` (`transition-all duration-700`) and expanded `snapGpsToTrainRoute` yard matching (`< 1.5 km`) so clicking **"Are you inside the train?"** at a station (e.g. `MCI`) snaps immediately to that station icon with `"Acquiring GPS lock..."` → `"GPS Lock: MCI • X km/h"`.
+- **Landmark 10s Screen-Wake Fix, Stale Past-ETA Update & Guaranteed Ring Wakeup (`AdaptiveAlarmManager.java`, `AlarmReceiver.java`, `AdaptiveSyncReceiver.java`, `AdaptiveTrackingService.java`, `AlarmForegroundService.java`, `AdaptiveAlarmLogicTest.java`):**
+  - Moved `AlarmReceiver`'s physical distance guard (`triggerMinutes == 0`) ahead of `SCREEN_BRIGHT_WAKE_LOCK`, replaced 60s/55s premature alarm retry loops with realistic backup clocks (`>= 5 mins` / `estimateDynamicEtaMillis`), kept the `3s` dim screen wake in `AdaptiveSyncReceiver` strictly on true scheduled distance checks (`2m` at ~10 km, `60s` ≤5 km, `30s` ≤2 km), switched telemetry notifications to silent `IMPORTANCE_LOW` (`TELEMETRY_CHANNEL_ID`), dynamically estimates arrival when a past ETA (`02:09 AM`) is exceeded (`isClockTimeInRecentPast`), and acquires `SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP` (`15s`) inside `AlarmForegroundService.onStartCommand()` across all ring trigger paths (`AlarmReceiver`, `AdaptiveSyncReceiver`, `AdaptiveTrackingService`).
+
 
 
 

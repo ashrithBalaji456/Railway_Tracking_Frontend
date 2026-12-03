@@ -261,6 +261,9 @@ export default function TrainDetails() {
   const [liveError, setLiveError] = useState('');
   const [isRefreshingLive, setIsRefreshingLive] = useState(false);
   const [refreshCooldown, setRefreshCooldown] = useState(0);
+  const [bottomSheetExpanded, setBottomSheetExpanded] = useState(false);
+  const bottomSheetDragYRef = useRef<number | null>(null);
+  const [bottomTick, setBottomTick] = useState(0);
   
   const [isFavorite, setIsFavorite] = useState(false);
   const [favoriteId, setFavoriteId] = useState<number | null>(null);
@@ -1642,8 +1645,12 @@ export default function TrainDetails() {
       setLiveError('');
       setUsingOfflineCache(false);
       let loadedTrainObj: any = null;
+      const detailsPromise = api.get(`/api/v1/trains/${trainNumber}`);
+      // Start route request in parallel so total profile load waits for max(details, route), not sum
+      const routePromise = api.get(`/api/v1/trains/${trainNumber}/route`);
+
       try {
-        const detailsResponse: any = await api.get(`/api/v1/trains/${trainNumber}`);
+        const detailsResponse: any = await detailsPromise;
         if (currentSeq !== requestSeqRef.current) return;
         if (detailsResponse.success && detailsResponse.data) {
           loadedTrainObj = detailsResponse.data;
@@ -1663,6 +1670,7 @@ export default function TrainDetails() {
         if (currentSeq !== requestSeqRef.current) return;
         const offlineSnap = loadOfflineTrainSnapshot(trainNumber);
         if (offlineSnap) {
+          routePromise.catch(() => null);
           setTrain(offlineSnap.train);
           setRoute(offlineSnap.route);
           setUsingOfflineCache(true);
@@ -1702,12 +1710,14 @@ export default function TrainDetails() {
             });
             setRouteError('Static train details are unavailable, but RailRadar live telemetry is connected.');
           } else {
+            routePromise.catch(() => null);
             setError(err.message || 'Failed to load train details');
             setLoading(false);
             return;
           }
         } catch (liveErr: any) {
           if (currentSeq !== requestSeqRef.current) return;
+          routePromise.catch(() => null);
           setError(liveErr.message || err.message || 'Failed to load train details');
           setLoading(false);
           return;
@@ -1717,7 +1727,7 @@ export default function TrainDetails() {
       if (currentSeq !== requestSeqRef.current) return;
 
       try {
-        const routeResponse: any = await api.get(`/api/v1/trains/${trainNumber}/route`);
+        const routeResponse: any = await routePromise;
         if (currentSeq !== requestSeqRef.current) return;
         if (routeResponse.success && routeResponse.data) {
           const enrichedStations = resolveRouteStationsWithCoords(routeResponse.data.stations || []);
@@ -2028,6 +2038,227 @@ export default function TrainDetails() {
     }
     return map;
   }, [route?.stations, liveStatus?.stations, liveStatus?.delayMinutes]);
+
+  useEffect(() => {
+    if (!showLive || !liveStatus) return;
+    const timer = window.setInterval(() => setBottomTick((v) => v + 1), 15000);
+    return () => window.clearInterval(timer);
+  }, [showLive, liveStatus]);
+
+  // Normalized 1-based journey day (Day 1, Day 2, Day 3...) per station sequence
+  const stationDayMap = useMemo(() => {
+    const map = new Map<number, number>();
+    const stations = route?.stations;
+    if (!Array.isArray(stations) || stations.length === 0) return map;
+
+    const toMins = (t?: string | null): number | null => {
+      if (!t) return null;
+      let clean = String(t).trim();
+      if (clean.includes('T')) clean = clean.slice(clean.indexOf('T') + 1, clean.indexOf('T') + 6);
+      const parts = clean.split(':');
+      if (parts.length < 2) return null;
+      const h = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10);
+      if (isNaN(h) || isNaN(m)) return null;
+      return h * 60 + m;
+    };
+
+    let currentDay = 1;
+    let prevMins: number | null = null;
+
+    for (let i = 0; i < stations.length; i++) {
+      const s = stations[i];
+      const seq = s.sequenceNumber ?? i + 1;
+      const explicitArrDay = Number(s.arrivalDay) || 0;
+      const explicitDepDay = Number(s.departureDay) || 0;
+      const rawDay = explicitArrDay > 0 ? explicitArrDay : explicitDepDay;
+
+      const curMins = toMins(s.arrivalTime || s.departureTime);
+      if (rawDay > 0) {
+        currentDay = Math.max(currentDay, rawDay);
+      } else if (curMins !== null && prevMins !== null && curMins < prevMins - 60) {
+        currentDay += 1;
+      }
+      if (curMins !== null) prevMins = curMins;
+      map.set(seq, currentDay);
+    }
+    return map;
+  }, [route?.stations]);
+
+  const formatDayTransitionLabel = (dayNumber: number) => {
+    const baseStr = (liveStatus?.startDate && /^\d{4}-\d{2}-\d{2}/.test(String(liveStatus.startDate)))
+      ? String(liveStatus.startDate).slice(0, 10)
+      : selectedJourneyDate;
+    try {
+      const [y, m, d] = baseStr.split('-').map(Number);
+      if (!y || !m || !d) return `Day ${dayNumber}`;
+      const dt = new Date(Date.UTC(y, m - 1, d + Math.max(0, dayNumber - 1)));
+      const monthDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: '2-digit', timeZone: 'UTC' }).format(dt);
+      const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' }).format(dt);
+      return `Day ${dayNumber} - ${monthDay}, ${weekday}`;
+    } catch {
+      return `Day ${dayNumber}`;
+    }
+  };
+
+  const formatDelayVerbose = (mins?: number | null) => {
+    if (mins == null || mins <= 0) return 'On Time';
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    if (hrs <= 0) return `Delayed by ${rem} min${rem === 1 ? '' : 's'}`;
+    if (rem === 0) return `Delayed by ${hrs} hr${hrs > 1 ? 's' : ''}`;
+    return `Delayed by ${hrs} hr${hrs > 1 ? 's' : ''} ${rem} min${rem === 1 ? '' : 's'}`;
+  };
+
+  const formatRelativeUpdated = (dateStr?: string) => {
+    void bottomTick;
+    if (!dateStr) return 'recently';
+    try {
+      const parsed = new Date(dateStr);
+      if (isNaN(parsed.getTime())) return formatLastUpdated(dateStr);
+      const diffSec = Math.max(0, Math.floor((Date.now() - parsed.getTime()) / 1000));
+      if (diffSec < 60) return 'few seconds ago';
+      const mins = Math.floor(diffSec / 60);
+      if (mins < 60) return `${mins} min${mins === 1 ? '' : 's'} ago`;
+      return formatLastUpdated(dateStr);
+    } catch {
+      return 'recently';
+    }
+  };
+
+  const bottomSheetTelemetry = useMemo(() => {
+    if (!showLive || !liveStatus) return null;
+
+    const stations: any[] = route?.stations || [];
+    const firstStation = stations[0];
+    const lastStation = stations.length > 0 ? stations[stations.length - 1] : null;
+    const liveList: any[] = liveStatus.stations || [];
+
+    const firstLive = firstStation
+      ? liveList.find((ls: any) => ls.stationCode?.toUpperCase() === firstStation.stationCode?.toUpperCase())
+      : liveList[0];
+    const lastLive = lastStation
+      ? liveList.find((ls: any) => ls.stationCode?.toUpperCase() === lastStation.stationCode?.toUpperCase())
+      : liveList[liveList.length - 1];
+
+    const overallDelay = Number(liveStatus.delayMinutes ?? 0);
+    const originName = translateName(firstStation?.stationName || train?.sourceStation || 'Origin', language);
+    const destName = translateName(lastStation?.stationName || train?.destinationStation || 'Destination', language);
+
+    const originRawTime = firstLive?.actualDeparture || firstLive?.expectedDeparture || firstStation?.departureTime || firstStation?.arrivalTime;
+    const originTimeStr = originRawTime ? format12Hour(originRawTime) : '--';
+
+    const destRawTime = lastLive?.expectedArrival || lastLive?.actualArrival || lastStation?.arrivalTime || lastStation?.departureTime;
+    const destTimeStr = destRawTime
+      ? (lastLive?.expectedArrival || lastLive?.actualArrival
+          ? format12Hour(destRawTime)
+          : overallDelay > 0 ? formatDelayedTime(destRawTime, overallDelay) : format12Hour(destRawTime))
+      : '--';
+
+    const totalKm = Number(lastStation?.distance ?? train?.distance ?? liveStatus.totalDistanceKm ?? 0) || 0;
+
+    let coveredKm: number | null = null;
+    if (onboardGpsActive && gpsSnap?.interpolatedDistanceKm != null) {
+      coveredKm = gpsSnap.interpolatedDistanceKm;
+    } else if (liveStatus.currentDistanceKm != null && Number(liveStatus.currentDistanceKm) >= 0) {
+      coveredKm = Number(liveStatus.currentDistanceKm);
+    } else if (bubbleStationCode && stations.length > 0) {
+      const curSt = stations.find((s: any) => s.stationCode?.toUpperCase() === bubbleStationCode);
+      if (curSt?.distance != null) coveredKm = Number(curSt.distance);
+    }
+    if (coveredKm == null && totalKm > 0 && liveStatus.routeProgress != null) {
+      coveredKm = Number(liveStatus.routeProgress) * totalKm;
+    }
+    const safeCoveredKm = coveredKm != null
+      ? Math.max(0, totalKm > 0 ? Math.min(totalKm, Math.round(coveredKm)) : Math.round(coveredKm))
+      : 0;
+    const leftKm = totalKm > 0 ? Math.max(0, Math.round(totalKm - safeCoveredKm)) : null;
+    const progressPct = totalKm > 0
+      ? Math.min(100, Math.max(0, (safeCoveredKm / totalKm) * 100))
+      : (liveStatus.routeProgress != null ? Math.min(100, Math.max(0, Number(liveStatus.routeProgress) * 100)) : 0);
+
+    const isStationCancelled = (code?: string, statusStr?: string) => {
+      if (!code) return false;
+      const skipped = liveStatus.skippedStations?.some((sc: string) => sc?.toUpperCase() === code.toUpperCase());
+      const cancelledStatus = statusStr ? (statusStr.toLowerCase().includes('cancel') || statusStr.toLowerCase().includes('skip')) : false;
+      return Boolean(skipped || cancelledStatus);
+    };
+
+    let currentSeq = 0;
+    if (bubbleStationCode && stations.length > 0) {
+      const matched = stations.find((s: any) => s.stationCode?.toUpperCase() === bubbleStationCode);
+      if (matched?.sequenceNumber != null) currentSeq = matched.sequenceNumber;
+    }
+
+    const nextStopCandidate = (onboardGpsActive && gpsSnap?.nextStation)
+      ? (stations.find((s: any) => s.stationCode?.toUpperCase() === gpsSnap.nextStation.stationCode?.toUpperCase() && s.isHalt)
+        || stations.find((s: any) => (s.sequenceNumber ?? 0) > (gpsSnap.currentStation?.sequenceNumber ?? 0) && s.isHalt)
+        || gpsSnap.nextStation)
+      : (stations.find((s: any) => {
+          const seq = s.sequenceNumber ?? 0;
+          const ls = liveList.find((x: any) => x.stationCode?.toUpperCase() === s.stationCode?.toUpperCase());
+          const stStr = (ls?.status || '').toLowerCase();
+          const departed = stStr.includes('depart') || stStr === 'passed' || stStr === 'completed';
+          return (s.isHalt || s.halt) && seq > currentSeq && !isStationCancelled(s.stationCode, stStr) && !departed;
+        }) || stations.find((s: any) => (s.isHalt || s.halt) && (s.sequenceNumber ?? 0) > currentSeq && !isStationCancelled(s.stationCode)));
+
+    const nextLiveStop = nextStopCandidate
+      ? liveList.find((ls: any) => ls.stationCode?.toUpperCase() === nextStopCandidate.stationCode?.toUpperCase())
+      : null;
+
+    const nextStopName = nextStopCandidate
+      ? translateName(nextStopCandidate.stationName, language)
+      : (liveStatus.nextStationName ? translateName(liveStatus.nextStationName, language) : destName);
+
+    const kmToNextStop = (nextStopCandidate?.distance != null)
+      ? Math.max(0, Math.round(Number(nextStopCandidate.distance) - safeCoveredKm))
+      : null;
+
+    const nextStopRawTime = nextLiveStop?.expectedArrival
+      || nextLiveStop?.expectedDeparture
+      || nextStopCandidate?.arrivalTime
+      || nextStopCandidate?.departureTime;
+    const nextStopTimeStr = nextStopRawTime
+      ? ((nextLiveStop?.expectedArrival || nextLiveStop?.expectedDeparture)
+          ? format12Hour(nextStopRawTime)
+          : overallDelay > 0 ? formatDelayedTime(nextStopRawTime, overallDelay) : format12Hour(nextStopRawTime))
+      : '--';
+
+    const runStatusLower = (liveStatus.runStatus || liveStatus.status || '').toLowerCase();
+    const isReached = runStatusLower === 'reached' || runStatusLower === 'reached-destination' || runStatusLower === 'completed' || (totalKm > 0 && safeCoveredKm >= totalKm);
+    const speedKmph = onboardGpsActive && gpsSnap
+      ? Math.round(gpsSnap.speedKmph)
+      : (liveStatus.speed != null ? Math.round(Number(liveStatus.speed)) : 0);
+
+    const collapsedHeadline = isReached
+      ? `Reached ${destName}`
+      : (kmToNextStop != null && nextStopName)
+        ? `${kmToNextStop} km to ${nextStopName}`
+        : translateName(liveStatus.lastLocationInfo, language) || 'Live Tracking Active';
+
+    const expandedHeadline = translateName(liveStatus.lastLocationInfo, language) || collapsedHeadline;
+
+    return {
+      originName,
+      destName,
+      originTimeStr,
+      destTimeStr,
+      totalKm,
+      coveredKm: safeCoveredKm,
+      leftKm,
+      progressPct,
+      nextStopName,
+      kmToNextStop,
+      nextStopTimeStr,
+      delayMinutes: overallDelay,
+      delayBadgeText: formatDelayVerbose(overallDelay),
+      speedKmph,
+      collapsedHeadline,
+      expandedHeadline,
+      updatedAgoText: formatRelativeUpdated(liveStatus.lastUpdatedAt),
+      isReached,
+    };
+  }, [showLive, liveStatus, route?.stations, train, onboardGpsActive, gpsSnap, bubbleStationCode, language, bottomTick]);
 
   const getTimelineItems = (): TimelineItem[] => {
     if (!route || !route.stations) return [];
@@ -3692,9 +3923,48 @@ export default function TrainDetails() {
                   liveStatus?.isCancelled &&
                   (!liveStatus?.skippedStations || liveStatus.skippedStations.length === 0 || (route?.stations && liveStatus.skippedStations.length >= route.stations.length))
                 );
-                return timelineItems.map((item, itemIdx) => {
+                const firstStationDay = route?.stations?.[0]
+                  ? (stationDayMap.get(route.stations[0].sequenceNumber) || 1)
+                  : 1;
+                let lastRenderedDay = firstStationDay;
+
+                const renderDayDivider = (dayNum: number, keyStr: string) => (
+                  <div key={keyStr} className="flex items-center py-2 my-1 select-none">
+                    <div className="w-16 sm:w-24 pr-1 sm:pr-2 flex items-center shrink-0">
+                      <div className="w-full border-t border-dotted border-slate-700/80" />
+                    </div>
+                    <div className="w-7 sm:w-10 relative flex items-center justify-center shrink-0 self-stretch">
+                      <div className="h-full w-1 bg-slate-800/80 rounded-full" />
+                    </div>
+                    <div className="flex-1 min-w-0 px-1.5 sm:px-2 flex items-center gap-2.5">
+                      <span className="text-[11px] sm:text-xs font-extrabold tracking-wide text-sky-200 bg-slate-950/90 border border-slate-700/70 px-2.5 py-0.5 rounded-full whitespace-nowrap shadow-sm">
+                        {formatDayTransitionLabel(dayNum)}
+                      </span>
+                      <div className="flex-1 border-t border-dotted border-slate-700/80" />
+                    </div>
+                  </div>
+                );
+
+                return (
+                  <>
+                    {/* Sticky-style Day 1 Header Row (Arrival | Day 1 - Date | Departure) */}
+                    <div className="flex items-center pb-2 mb-1 border-b border-slate-800/90 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-400">
+                      <div className="w-16 sm:w-24 text-right pr-1 sm:pr-2 shrink-0">Arrival</div>
+                      <div className="w-7 sm:w-10 shrink-0" />
+                      <div className="flex-1 min-w-0 px-1 sm:px-2 text-sky-300 font-extrabold normal-case tracking-normal text-xs sm:text-sm">
+                        {formatDayTransitionLabel(firstStationDay)}
+                      </div>
+                      <div className="w-16 sm:w-24 text-right pl-1 sm:pl-2 shrink-0">Departure</div>
+                    </div>
+
+                    {timelineItems.map((item, itemIdx) => {
                   if (item.type === 'HALT') {
                     const s = item.station;
+                    const haltDay = stationDayMap.get(s.sequenceNumber) || lastRenderedDay;
+                    const showHaltDayDivider = haltDay > lastRenderedDay;
+                    if (showHaltDayDivider) {
+                      lastRenderedDay = haltDay;
+                    }
                     const liveStop = liveStatus?.stations?.find(
                       (ls: any) => ls.stationCode?.toUpperCase() === s.stationCode?.toUpperCase()
                     );
@@ -3719,13 +3989,14 @@ export default function TrainDetails() {
                     );
 
                     return (
-                      <div
-                        key={s.sequenceNumber}
-                        ref={isTrainHere ? activeTrainRowRef : undefined}
-                        className={`flex items-center py-2 sm:py-3.5 relative rounded-lg transition-colors group ${
-                          isStationCancelled ? 'bg-rose-950/15 hover:bg-rose-950/25' : 'hover:bg-slate-850/40'
-                        }`}
-                      >
+                      <div key={s.sequenceNumber}>
+                        {showHaltDayDivider && renderDayDivider(haltDay, `day-halt-${haltDay}-${s.sequenceNumber}`)}
+                        <div
+                          ref={isTrainHere ? activeTrainRowRef : undefined}
+                          className={`flex items-center py-2 sm:py-3.5 relative rounded-lg transition-colors group ${
+                            isStationCancelled ? 'bg-rose-950/15 hover:bg-rose-950/25' : 'hover:bg-slate-850/40'
+                          }`}
+                        >
                         {/* 1. Arrival Timing (Left) */}
                         <div className="w-16 sm:w-24 text-right pr-1 sm:pr-2 shrink-0">
                           <div className={`text-[10px] sm:text-[11px] font-semibold leading-tight ${
@@ -3796,11 +4067,17 @@ export default function TrainDetails() {
                             )}
                           </div>
 
-                          {/* Train Icon bubble directly centered on the active station dot */}
+                          {/* Train Icon bubble smoothly shifts down track when departed vs centered when at station */}
                           {isTrainHere && (
-                            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 bg-gradient-to-br from-sky-400 to-sky-600 text-white w-8 h-8 sm:w-9 sm:h-9 rounded-full shadow-lg shadow-sky-500/40 border-2 border-slate-900 animate-pulse flex items-center justify-center pointer-events-none">
+                            <div
+                              className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 bg-gradient-to-br from-sky-400 to-sky-600 text-white w-8 h-8 sm:w-9 sm:h-9 rounded-full shadow-[0_0_16px_rgba(56,189,248,0.65)] border-2 border-slate-900 flex items-center justify-center pointer-events-none transition-all duration-700 ease-out ${
+                                isDeparted ? 'top-[82%]' : 'top-1/2 animate-pulse'
+                              }`}
+                            >
                               <Train className="h-4 w-4 sm:h-5 sm:w-5" />
-                              <span className="absolute -bottom-1.5 bg-sky-950 text-[6px] sm:text-[7px] font-black px-1 rounded uppercase tracking-wider border border-sky-400 select-none">Live</span>
+                              <span className="absolute -bottom-1.5 bg-sky-950 text-[6px] sm:text-[7px] font-black px-1 rounded uppercase tracking-wider border border-sky-400 select-none">
+                                {onboardGpsActive ? 'GPS' : 'Live'}
+                              </span>
                             </div>
                           )}
                         </div>
@@ -3984,6 +4261,7 @@ export default function TrainDetails() {
                             </div>
                           ) : null}
                         </div>
+                        </div>
                       </div>
                     );
                   } else {
@@ -3991,9 +4269,23 @@ export default function TrainDetails() {
                       (ps: any) => ps.stationCode?.toUpperCase() === bubbleStationCode
                     );
                     const isExpanded = expandedBlocks[item.id] !== undefined ? expandedBlocks[item.id] : isTrainInBlock;
+                    const blockStartDay = item.stations?.[0]
+                      ? (stationDayMap.get(item.stations[0].sequenceNumber) || lastRenderedDay)
+                      : lastRenderedDay;
+                    const blockEndDay = item.stations?.[item.stations.length - 1]
+                      ? (stationDayMap.get(item.stations[item.stations.length - 1].sequenceNumber) || blockStartDay)
+                      : blockStartDay;
+                    const showCollapsedBlockDayDivider = !isExpanded && blockStartDay > lastRenderedDay;
+                    let passCursorDay = lastRenderedDay;
+                    if (isExpanded) {
+                      lastRenderedDay = Math.max(lastRenderedDay, blockEndDay);
+                    } else if (showCollapsedBlockDayDivider) {
+                      lastRenderedDay = blockStartDay;
+                    }
 
                     return (
                       <div key={item.id} className="relative">
+                        {showCollapsedBlockDayDivider && renderDayDivider(blockStartDay, `day-block-${blockStartDay}-${item.id}`)}
                         {/* Collapse/Expand Toggle Row */}
                         <div
                           ref={!isExpanded && isTrainInBlock ? activeTrainRowRef : undefined}
@@ -4038,6 +4330,11 @@ export default function TrainDetails() {
                         {isExpanded && (
                           <div className="bg-slate-950/50 border border-slate-800/80 rounded-lg p-1.5 my-1 space-y-0.5">
                             {item.stations.map((passStation: any) => {
+                              const passDay = stationDayMap.get(passStation.sequenceNumber) || passCursorDay;
+                              const showPassDayDivider = passDay > passCursorDay;
+                              if (showPassDayDivider) {
+                                passCursorDay = passDay;
+                              }
                               const isTrainAtPassStation = showLive && bubbleStationCode === passStation.stationCode?.toUpperCase();
                               const passLiveStop = liveStatus?.stations?.find(
                                 (ls: any) => ls.stationCode?.toUpperCase() === passStation.stationCode?.toUpperCase()
@@ -4081,13 +4378,14 @@ export default function TrainDetails() {
                                   : (liveStatus?.delayMinutes ?? 0));
 
                               return (
-                                <div
-                                  key={passStation.sequenceNumber}
-                                  ref={isTrainAtPassStation ? activeTrainRowRef : undefined}
-                                  className={`flex items-center py-1.5 relative rounded transition-colors ${
-                                  isTrainAtPassStation ? 'bg-sky-500/15 border border-sky-500/40 shadow-sm my-0.5' :
-                                  isPassCancelled ? 'bg-rose-950/20 hover:bg-rose-950/30' : 'hover:bg-slate-900/50'
-                                }`}>
+                                <div key={passStation.sequenceNumber}>
+                                  {showPassDayDivider && renderDayDivider(passDay, `day-pass-${passDay}-${passStation.sequenceNumber}`)}
+                                  <div
+                                    ref={isTrainAtPassStation ? activeTrainRowRef : undefined}
+                                    className={`flex items-center py-1.5 relative rounded transition-colors ${
+                                    isTrainAtPassStation ? 'bg-sky-500/15 border border-sky-500/40 shadow-sm my-0.5' :
+                                    isPassCancelled ? 'bg-rose-950/20 hover:bg-rose-950/30' : 'hover:bg-slate-900/50'
+                                  }`}>
                                   {/* Arrival timing */}
                                   <div className="w-14 sm:w-20 text-right pr-1 sm:pr-2 shrink-0">
                                     <div className={`text-[10px] sm:text-xs font-mono leading-tight ${
@@ -4284,6 +4582,7 @@ export default function TrainDetails() {
                                       </div>
                                     ) : null}
                                   </div>
+                                  </div>
                                 </div>
                               );
                             })}
@@ -4292,7 +4591,9 @@ export default function TrainDetails() {
                       </div>
                     );
                   }
-                });
+                })}
+                  </>
+                );
               })()}
             </div>
           </div>
@@ -4427,9 +4728,11 @@ export default function TrainDetails() {
         <div
           className={`fixed ${
             showLive && liveStatus
-              ? 'bottom-[calc(5.85rem+env(safe-area-inset-bottom,0px))] sm:bottom-6'
+              ? 'bottom-[calc(7.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-6'
               : 'bottom-[max(1rem,env(safe-area-inset-bottom,1rem))]'
-          } right-0 z-40 flex items-center`}
+          } right-0 z-40 flex items-center transition-opacity duration-200 ${
+            bottomSheetExpanded ? 'opacity-0 pointer-events-none sm:opacity-100 sm:pointer-events-auto' : 'opacity-100'
+          }`}
         >
           {!insideTrainDockOpen ? (
             <button
@@ -4484,7 +4787,9 @@ export default function TrainDetails() {
                       onboardGpsActive ? 'text-emerald-300' : 'text-slate-400'
                     }`}
                   >
-                    {onboardGpsActive ? 'ON • GPS (No Internet)' : 'OFF • Normal API'}
+                    {onboardGpsActive
+                      ? (gpsSnap ? `GPS Lock: ${gpsSnap.currentStation.stationCode} • ${gpsSnap.speedKmph} km/h` : 'Acquiring GPS lock...')
+                      : 'OFF • Normal API'}
                   </div>
                 </div>
                 <span
@@ -4511,50 +4816,217 @@ export default function TrainDetails() {
         </div>
       )}
 
-      {/* Live Status Bottom Banner */}
-      {showLive && liveStatus && (
+      {/* Draggable / Expandable Live Status Bottom Sheet */}
+      {showLive && liveStatus && bottomSheetTelemetry && (
         <>
-          <div className="h-36 sm:h-24 shrink-0" aria-hidden="true" />
-          <div className="liquid-glass fixed bottom-[max(1rem,env(safe-area-inset-bottom,1rem))] left-1/2 -translate-x-1/2 max-w-md w-[92%] p-3.5 rounded-2xl shadow-2xl z-40 flex items-center justify-between gap-3 animate-slide-up">
+          <div className={bottomSheetExpanded ? 'h-80 sm:h-72 shrink-0' : 'h-36 sm:h-28 shrink-0'} aria-hidden="true" />
+          <div
+            onTouchStart={(e) => {
+              bottomSheetDragYRef.current = e.touches[0]?.clientY ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startY = bottomSheetDragYRef.current;
+              const endY = e.changedTouches[0]?.clientY;
+              bottomSheetDragYRef.current = null;
+              if (startY != null && endY != null) {
+                const delta = endY - startY;
+                if (delta < -24) setBottomSheetExpanded(true);
+                else if (delta > 24) setBottomSheetExpanded(false);
+              }
+            }}
+            onMouseDown={(e) => {
+              bottomSheetDragYRef.current = e.clientY;
+            }}
+            onMouseUp={(e) => {
+              const startY = bottomSheetDragYRef.current;
+              bottomSheetDragYRef.current = null;
+              if (startY != null) {
+                const delta = e.clientY - startY;
+                if (delta < -24) setBottomSheetExpanded(true);
+                else if (delta > 24) setBottomSheetExpanded(false);
+              }
+            }}
+            className="liquid-glass fixed bottom-[max(0.65rem,env(safe-area-inset-bottom,0.65rem))] left-1/2 -translate-x-1/2 max-w-lg w-[95%] rounded-2xl shadow-2xl border border-white/15 z-[45] overflow-hidden transition-all duration-300 animate-slide-up select-none"
+          >
+            {/* Drag Handle Pill */}
             <button
               type="button"
-              onClick={() => activeTrainRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-              className="flex items-center space-x-3 text-left min-w-0 flex-1 cursor-pointer group"
-              title="Tap to center timetable on train's live location"
+              onClick={() => setBottomSheetExpanded((v) => !v)}
+              aria-label={bottomSheetExpanded ? 'Collapse live journey drawer' : 'Expand live journey drawer'}
+              className="w-full pt-2 pb-1 flex flex-col items-center justify-center cursor-pointer hover:bg-white/5 transition"
+              title="Drag up or tap to expand journey progress"
             >
-              <div className="p-2.5 bg-sky-500/85 border border-sky-300/50 text-white rounded-xl shadow-[0_0_14px_rgba(56,189,248,0.5)] animate-pulse shrink-0">
-                <Train className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-[11px] text-slate-300 font-semibold flex items-center gap-1.5">
-                  <span>{t('currentPos') || 'Current Position'}</span>
-                  <span className="text-[9px] text-sky-300 font-bold opacity-80 group-hover:opacity-100">• Tap to center</span>
-                </p>
-                <p className="text-sm font-bold text-sky-300 mt-0.5 truncate">{translateName(liveStatus.lastLocationInfo, language)}</p>
-              </div>
+              <span className="w-10 h-1 rounded-full bg-slate-400/70" />
             </button>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs bg-slate-950/70 text-slate-200 px-2.5 py-1.5 rounded-lg border border-white/15 font-bold whitespace-nowrap">
-                {(liveStatus.speed != null ? liveStatus.speed : 0)} km/h
-              </span>
+
+            {/* Always-Visible Compact Summary Strip (with Refresh + Relative Sync Time) */}
+            <div className="px-3.5 pb-3 pt-0.5 flex items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={() => {
-                  whatsappShareService.shareLiveTrainStatus({
-                    trainNumber: trainNumber || train?.trainNumber || '',
-                    trainName: train?.trainName,
-                    currentLocation: liveStatus.lastLocationInfo,
-                    speed: liveStatus.speed,
-                    delayMinutes: liveStatus.delayMinutes,
-                    nextStation: liveStatus.nextStationName
-                  });
-                }}
-                className="p-2 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 border border-emerald-400/40 text-white transition-colors cursor-pointer shadow-sm"
-                title="Share live train GPS position to WhatsApp"
+                onClick={() => setBottomSheetExpanded((v) => !v)}
+                className="min-w-0 flex-1 text-left cursor-pointer"
               >
-                <MessageSquare className="w-4 h-4" />
+                <p
+                  className={`text-base sm:text-lg font-extrabold truncate leading-snug ${
+                    bottomSheetTelemetry.delayMinutes > 0
+                      ? 'text-rose-400'
+                      : 'text-emerald-300'
+                  }`}
+                >
+                  {bottomSheetExpanded
+                    ? bottomSheetTelemetry.expandedHeadline
+                    : bottomSheetTelemetry.collapsedHeadline}
+                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold text-white shadow-sm ${
+                      bottomSheetTelemetry.delayMinutes > 0
+                        ? 'bg-red-600'
+                        : 'bg-emerald-600'
+                    }`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                    <span>{bottomSheetTelemetry.delayBadgeText}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-900/90 border border-slate-700/80 text-sky-300">
+                    <Gauge className="w-3 h-3 text-sky-400" />
+                    <span>{bottomSheetTelemetry.speedKmph} km/h</span>
+                  </span>
+                </div>
               </button>
+
+              {/* Circular Refresh + Relative Last-Updated beside it */}
+              <div className="flex flex-col items-center shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onboardGpsActive) {
+                      setOnboardGpsActive(false);
+                    }
+                    fetchLiveStatus(true);
+                  }}
+                  disabled={isRefreshingLive || refreshCooldown > 0}
+                  aria-label="Refresh live train status"
+                  className={`w-10 h-10 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer ${
+                    refreshCooldown > 0 || isRefreshingLive
+                      ? 'bg-sky-900/60 border border-sky-700/50 text-sky-300/70 cursor-not-allowed'
+                      : 'bg-sky-200 hover:bg-white text-slate-950 active:scale-95'
+                  }`}
+                  title={refreshCooldown > 0 ? `Cooldown ${refreshCooldown}s` : 'Refresh live telemetry'}
+                >
+                  <RotateCw className={`w-5 h-5 ${isRefreshingLive ? 'animate-spin' : ''}`} />
+                </button>
+                <span className="text-[10px] text-slate-300/90 font-medium mt-1 whitespace-nowrap">
+                  {refreshCooldown > 0 ? `${refreshCooldown}s` : bottomSheetTelemetry.updatedAgoText}
+                </span>
+              </div>
             </div>
+
+            {/* Revealed Expanded Journey Progress Card (on drag up / tap) */}
+            {bottomSheetExpanded && (
+              <div className="px-3.5 pb-3.5 pt-1 space-y-2.5 border-t border-white/10 animate-fadeIn">
+                <div className="bg-slate-950/80 border border-slate-800/90 rounded-2xl p-3 space-y-2.5">
+                  {/* Origin & Destination Names */}
+                  <div className="flex items-center justify-between gap-2 text-xs sm:text-sm font-bold text-slate-100">
+                    <span className="truncate">{bottomSheetTelemetry.originName}</span>
+                    <span className="truncate text-right">{bottomSheetTelemetry.destName}</span>
+                  </div>
+
+                  {/* Glowing Progress Track + Train Marker */}
+                  <div className="relative h-5 flex items-center">
+                    <div className="w-full h-2 rounded-full bg-rose-950/70 border border-white/10 overflow-visible relative">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-rose-500 via-amber-400 to-sky-400 shadow-[0_0_14px_rgba(56,189,248,0.8)] transition-all duration-500"
+                        style={{ width: `${bottomSheetTelemetry.progressPct}%` }}
+                      />
+                      {/* Origin & Destination endpoint dots */}
+                      <span className="w-2.5 h-2.5 rounded-full bg-white border border-slate-900 absolute left-0 top-1/2 -translate-y-1/2" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-white border border-slate-900 absolute right-0 top-1/2 -translate-y-1/2" />
+                    </div>
+                    {/* Moving Glowing Train Badge */}
+                    <div
+                      className="w-6 h-6 rounded-full bg-sky-500 border-2 border-white shadow-[0_0_14px_rgba(56,189,248,0.9)] flex items-center justify-center absolute top-1/2 -translate-y-1/2 -translate-x-1/2 transition-all duration-500 z-10"
+                      style={{ left: `${Math.min(96, Math.max(4, bottomSheetTelemetry.progressPct))}%` }}
+                    >
+                      <Train className="w-3.5 h-3.5 text-white" />
+                    </div>
+                  </div>
+
+                  {/* Origin Time, Distance Covered / Left, Speed, & Destination Time */}
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                    <div className="text-left">
+                      <div className="text-slate-100 font-extrabold">{bottomSheetTelemetry.originTimeStr}</div>
+                      <div className="text-[10px] text-sky-300 font-semibold">
+                        {bottomSheetTelemetry.coveredKm} km covered
+                      </div>
+                    </div>
+
+                    <div className="px-2.5 py-1 rounded-full bg-slate-900 border border-sky-500/40 text-sky-300 text-[11px] font-extrabold shadow-[0_0_10px_rgba(56,189,248,0.2)] flex items-center gap-1 whitespace-nowrap">
+                      <Zap className="w-3 h-3 text-amber-400" />
+                      <span>{bottomSheetTelemetry.speedKmph} km/h</span>
+                      <span className="text-slate-500">•</span>
+                      <span>{Math.round(bottomSheetTelemetry.progressPct)}%</span>
+                    </div>
+
+                    <div className="text-right">
+                      <div className="text-slate-100 font-extrabold">
+                        {bottomSheetTelemetry.totalKm > 0 ? `${bottomSheetTelemetry.totalKm} km ` : ''}
+                        {bottomSheetTelemetry.destTimeStr}
+                      </div>
+                      <div className="text-[10px] text-amber-300 font-semibold">
+                        {bottomSheetTelemetry.leftKm != null ? `${bottomSheetTelemetry.leftKm} km left` : '--'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Next Stop Card */}
+                  <div className="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Next Stop
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-slate-100 truncate mt-0.5">
+                        {bottomSheetTelemetry.nextStopName}
+                        {bottomSheetTelemetry.kmToNextStop != null ? ` - ${bottomSheetTelemetry.kmToNextStop} km` : ''}
+                      </div>
+                    </div>
+                    <div className="text-xs sm:text-sm font-extrabold text-amber-300 shrink-0">
+                      {bottomSheetTelemetry.nextStopTimeStr}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick Utility Actions */}
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => activeTrainRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                    className="flex-1 py-1.5 px-3 rounded-xl bg-sky-950/70 hover:bg-sky-900/70 border border-sky-500/30 text-sky-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Train className="w-3.5 h-3.5" />
+                    <span>Center on Train</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      whatsappShareService.shareLiveTrainStatus({
+                        trainNumber: trainNumber || train?.trainNumber || '',
+                        trainName: train?.trainName,
+                        currentLocation: liveStatus.lastLocationInfo,
+                        speed: bottomSheetTelemetry.speedKmph,
+                        delayMinutes: liveStatus.delayMinutes,
+                        nextStation: bottomSheetTelemetry.nextStopName
+                      });
+                    }}
+                    className="py-1.5 px-3.5 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 border border-emerald-400/40 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
+                    title="Share live train GPS position to WhatsApp"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Share</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </>
       )}

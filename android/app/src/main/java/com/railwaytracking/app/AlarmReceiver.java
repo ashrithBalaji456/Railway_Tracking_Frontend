@@ -17,23 +17,15 @@ public class AlarmReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent != null && ACTION_PREWAKE.equals(intent.getAction())) {
-            Log.d(TAG, "5-Second CPU Pre-Wakeup triggered! Waking CPU and screen to prepare audio hardware.");
+            Log.d(TAG, "5-Second CPU Pre-Wakeup triggered! Warming CPU silently before alarm.");
             try {
                 android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
                 if (pm != null) {
                     android.os.PowerManager.WakeLock cpuLock = pm.newWakeLock(
-                        android.os.PowerManager.PARTIAL_WAKE_LOCK | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        android.os.PowerManager.PARTIAL_WAKE_LOCK,
                         "railtrack:prewake_cpu"
                     );
-                    cpuLock.acquire(15000L); // Keep CPU awake through the 5s transition into the alarm
-
-                    android.os.PowerManager.WakeLock screenLock = pm.newWakeLock(
-                        android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
-                        android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP |
-                        android.os.PowerManager.ON_AFTER_RELEASE,
-                        "railtrack:prewake_screen"
-                    );
-                    screenLock.acquire(10000L);
+                    cpuLock.acquire(12000L);
                 }
             } catch (Exception ex) {
                 Log.w(TAG, "Pre-wakeup lock error: " + ex.getMessage());
@@ -41,29 +33,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             return;
         }
 
-        Log.d(TAG, "AlarmReceiver fired! Starting AlarmForegroundService.");
-
-        // Wake screen and CPU immediately on alarm trigger so device is 100% active
-        try {
-            android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                android.os.PowerManager.WakeLock cpuLock = pm.newWakeLock(
-                    android.os.PowerManager.PARTIAL_WAKE_LOCK | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                    "railtrack:alarm_receiver_cpu"
-                );
-                cpuLock.acquire(20000L); // 20s transition CPU guarantee
-
-                android.os.PowerManager.WakeLock screenLock = pm.newWakeLock(
-                    android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
-                    android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP |
-                    android.os.PowerManager.ON_AFTER_RELEASE,
-                    "railtrack:alarm_receiver_screen_wakeup"
-                );
-                screenLock.acquire(10000L); // Keep screen lit for 10s
-            }
-        } catch (Exception ex) {
-            Log.w(TAG, "Screen wakeup lock warning: " + ex.getMessage());
-        }
+        Log.d(TAG, "AlarmReceiver fired! Verifying trigger rules before waking screen...");
 
         String title = intent != null ? intent.getStringExtra("title") : null;
         if (title == null || title.isBlank()) {
@@ -79,9 +49,8 @@ public class AlarmReceiver extends BroadcastReceiver {
         String trainNumber = intent != null ? intent.getStringExtra("trainNumber") : null;
         String stationCode = intent != null ? intent.getStringExtra("stationCode") : null;
 
-        // Physical Distance Guard for At-Station Landmark Alarms (triggerMinutes == 0):
-        // Landmark alarms purely consider distance! The alarm MUST only ring when the train
-        // physically reaches within 1.0 km radius, arrives at the station, or has departed it.
+        // Physical Distance Guard BEFORE turning screen on:
+        // Landmark alarms purely consider distance! Never light up screen or ring while train is still away.
         if (triggerMinutes == 0 && stationCode != null) {
             android.content.SharedPreferences prefs = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
             org.json.JSONObject alarmsMap = AdaptiveAlarmManager.getAlarmsMap(prefs);
@@ -92,14 +61,44 @@ public class AlarmReceiver extends BroadcastReceiver {
 
             boolean isPhysicalArrivalConfirmed = (targetDist > 0 && lastKnownDist > 0 && lastKnownDist >= (targetDist - 1.0));
             if (!isPhysicalArrivalConfirmed) {
-                Log.d(TAG, "Landmark Alarm Clock fired on time, but physical train is at " + lastKnownDist
-                        + " km (target " + targetDist + " km). Landmark alarms purely consider distance! Suppressing premature ring and polling live tracking!");
+                double remainingDist = (targetDist > 0 && lastKnownDist > 0 && targetDist >= lastKnownDist)
+                        ? (targetDist - lastKnownDist) : -1.0;
+                Log.d(TAG, "Landmark Alarm clock reached, but train is at " + lastKnownDist
+                        + " km (target " + targetDist + " km, remaining " + remainingDist + " km). Keeping screen OFF and delegating to distance-based sync.");
                 String tn = targetAlarm != null ? targetAlarm.optString("trainName") : ("Train " + trainNumber);
                 String sn = targetAlarm != null ? targetAlarm.optString("stationName") : stationCode;
-                AdaptiveAlarmManager.getInstance().scheduleAlarmClock(context, System.currentTimeMillis() + 60000L, trainNumber, tn, stationCode, sn, 0);
-                AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 0);
+                // Schedule safety backup clock at realistic distance ETA (>= 5 mins) instead of a 60s screen-waking loop
+                long backupDelayMs = Math.max(5 * 60 * 1000L, AdaptiveAlarmManager.estimateDynamicEtaMillis(remainingDist));
+                AdaptiveAlarmManager.getInstance().scheduleAlarmClock(context, System.currentTimeMillis() + backupDelayMs, trainNumber, tn, stationCode, sn, 0);
+                // Only nudge telemetry sync if not already polled within the last 30s
+                long lastSyncMs = targetAlarm != null ? targetAlarm.optLong("lastSyncMillis", 0L) : 0L;
+                if (System.currentTimeMillis() - lastSyncMs > 30_000L) {
+                    AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 0);
+                }
                 return;
             }
+        }
+
+        // Physical arrival / timed trigger confirmed -> NOW wake screen and CPU so device rings cleanly
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                android.os.PowerManager.WakeLock cpuLock = pm.newWakeLock(
+                    android.os.PowerManager.PARTIAL_WAKE_LOCK | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "railtrack:alarm_receiver_cpu"
+                );
+                cpuLock.acquire(20000L);
+
+                android.os.PowerManager.WakeLock screenLock = pm.newWakeLock(
+                    android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
+                    android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP |
+                    android.os.PowerManager.ON_AFTER_RELEASE,
+                    "railtrack:alarm_receiver_screen_wakeup"
+                );
+                screenLock.acquire(10000L);
+            }
+        } catch (Exception ex) {
+            Log.w(TAG, "Screen wakeup lock warning: " + ex.getMessage());
         }
 
         // Dismiss the stale telemetry progress notification so user never sees old distance (e.g. 5.9km away) when alarm rings!

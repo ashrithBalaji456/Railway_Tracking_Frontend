@@ -374,9 +374,9 @@ export default function RailAiWidget() {
 
   return (
     <div
-      className={`fixed right-3 sm:right-6 z-50 flex flex-col items-end ${
+      className={`fixed right-3 sm:right-6 ${isOpen ? 'z-50' : 'z-40'} flex flex-col items-end ${
         isTrainPage
-          ? 'bottom-[calc(9.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
+          ? 'bottom-[calc(11.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
           : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
       }`}
     >

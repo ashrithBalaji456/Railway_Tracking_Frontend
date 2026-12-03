@@ -521,7 +521,7 @@ const TrainRouteMiniMap: React.FC<TrainRouteMiniMapProps> = ({
 
   return (
     <div
-      className={`liquid-glass relative w-full rounded-2xl overflow-hidden transition-all duration-300 ${
+      className={`liquid-glass isolate relative z-10 w-full rounded-2xl overflow-hidden transition-all duration-300 ${
         expanded ? 'h-[56vh] min-h-[340px]' : 'h-60 sm:h-72'
       }`}
     >

@@ -35,7 +35,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        Log.d(TAG, "AdaptiveSyncReceiver triggered via AlarmClock! Waking hardware to check live telemetry...");
+        Log.d(TAG, "AdaptiveSyncReceiver triggered via AlarmClock! Briefly waking screen/radio to check live telemetry...");
 
         PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
         PowerManager.WakeLock wakeLock = null;
@@ -46,9 +46,9 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
                 "railtrack:sync_receiver_wakelock"
             );
-            wakeLock.acquire(65000L); // 65 seconds safety timeout for Render cold starts
+            wakeLock.acquire(65000L); // 65 seconds CPU lock for Render cold starts
 
-            // Briefly activate screen for 3 seconds to ensure radio power-up across aggressive OEM Doze profiles
+            // Briefly wake screen dim for 3 seconds so OEM Doze powers up Wi-Fi/cellular radio before API call
             try {
                 screenLock = pm.newWakeLock(
                     PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
@@ -327,8 +327,10 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 long expectedArrivalMillis = 0L;
 
                 if (!fixedSnoozeActive && stationFound && liveArrival != null && !liveArrival.trim().isEmpty() && !liveArrival.equalsIgnoreCase("null")) {
-                    expectedArrivalMillis = AdaptiveAlarmManager.calculateTriggerMillis(liveArrival, 0);
-                    newTargetMillis = expectedArrivalMillis - (triggerMinutes * 60 * 1000L);
+                    expectedArrivalMillis = AdaptiveAlarmManager.parseClockTimeToMillis(liveArrival);
+                    if (expectedArrivalMillis > 0) {
+                        newTargetMillis = expectedArrivalMillis - (triggerMinutes * 60 * 1000L);
+                    }
                 } else if (!fixedSnoozeActive && !effectiveScheduledTime.isEmpty() && !effectiveScheduledTime.equalsIgnoreCase("null")) {
                     long schedBase = AdaptiveAlarmManager.parseClockTimeToMillis(effectiveScheduledTime);
                     if (schedBase > 0) {
@@ -337,17 +339,53 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                     }
                 }
 
-                if (newTargetMillis > 0) {
+                // Always stamp lastSyncMillis so AlarmReceiver/TrackingService never double-poll within seconds
+                try {
+                    SharedPreferences freshPrefsSync = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
+                    JSONObject freshMapSync = AdaptiveAlarmManager.getAlarmsMap(freshPrefsSync);
+                    JSONObject syncObj = freshMapSync.optJSONObject(finalAlarmId);
+                    if (syncObj != null) {
+                        syncObj.put("lastSyncMillis", System.currentTimeMillis());
+                        freshMapSync.put(finalAlarmId, syncObj);
+                        freshPrefsSync.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, freshMapSync.toString()).apply();
+                    }
+                } catch (Exception ignored) {}
+
+                boolean isLandmarkPastClockEta = (triggerMinutes == 0 && newTargetMillis > 0 && newTargetMillis <= System.currentTimeMillis() && (remainingKm < 0 || remainingKm > 1.0));
+                if (isLandmarkPastClockEta) {
+                    long backupTarget = System.currentTimeMillis() + Math.max(5 * 60 * 1000L, AdaptiveAlarmManager.estimateDynamicEtaMillis(remainingKm));
+                    effectiveTargetMillis = backupTarget;
+                    if (Math.abs(backupTarget - currentTargetMillis) >= (3 * 60 * 1000L)) {
+                        SharedPreferences freshPrefs = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
+                        JSONObject freshMap = AdaptiveAlarmManager.getAlarmsMap(freshPrefs);
+                        JSONObject objToUpdate = freshMap.optJSONObject(finalAlarmId);
+                        if (objToUpdate != null) {
+                            objToUpdate.put("targetTriggerMillis", backupTarget);
+                            objToUpdate.put("platform", livePlatform);
+                            freshMap.put(finalAlarmId, objToUpdate);
+                            freshPrefs.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, freshMap.toString()).apply();
+                        }
+                        AdaptiveAlarmManager.getInstance().scheduleAlarmClock(
+                                context,
+                                backupTarget,
+                                trainNumber,
+                                trainName,
+                                stationCode,
+                                stationName,
+                                livePlatform,
+                                triggerMinutes
+                        );
+                    }
+                } else if (newTargetMillis > 0) {
                     long shiftDifference = Math.abs(newTargetMillis - currentTargetMillis);
 
-                    // If schedule shift is >= 2 minutes, update AlarmClock!
+                    // If schedule shift is >= 2 minutes to a future time, update AlarmClock and notify
                     if (shiftDifference >= (2 * 60 * 1000L)) {
                         Log.d(TAG, "Schedule shift detected for [" + finalAlarmId + "] (" + (shiftDifference / 60000) + "m). Updating AlarmClock from "
                                 + currentTargetMillis + " to " + newTargetMillis);
 
                         effectiveTargetMillis = newTargetMillis;
 
-                        // Update in JSON map
                         SharedPreferences freshPrefs = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
                         JSONObject freshMap = AdaptiveAlarmManager.getAlarmsMap(freshPrefs);
                         JSONObject objToUpdate = freshMap.optJSONObject(finalAlarmId);
@@ -390,7 +428,11 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 // Calculate next sync interval with pre-flight check
                 long remainingToTarget = effectiveTargetMillis - System.currentTimeMillis();
                 long nextDelay;
-                if (remainingToTarget <= 0) {
+                if (isLandmarkPastClockEta) {
+                    Log.d(TAG, "Clock time passed for Landmark Alarm [" + finalAlarmId
+                            + "], using distance cadence at " + String.format(Locale.getDefault(), "%.1f", remainingKm) + " km away.");
+                    nextDelay = AdaptiveAlarmManager.computeAdaptivePollIntervalMillis(0L, remainingKm, true);
+                } else if (remainingToTarget <= 0) {
                     if (!isOriginStation && !hasDepartedOrigin) {
                         Log.d(TAG, "Train " + trainNumber + " has not yet departed origin station! Delaying downline alarm.");
                         AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 3 * 60 * 1000L);
@@ -398,7 +440,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                     }
 
                     // Landmark Alarms purely consider distance:
-                    // If alarm shifted to a time in the past or clock time passed, trigger ONLY IF physical distance condition is met!
+                    // Trigger ONLY IF physical distance condition is met!
                     if (triggerMinutes == 0) {
                         if (isDistanceTriggered || isAtStation || isMilestonePassed || isSequenceReached || (remainingKm >= 0.0 && remainingKm <= 1.0)) {
                             Log.d(TAG, "Shifted time passed and train physically arrived/within 1.0km of " + stationCode + "! Firing landmark alarm now.");
@@ -406,7 +448,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                             return;
                         }
                         Log.d(TAG, "Clock time passed for Landmark Alarm [" + finalAlarmId
-                                + "], but landmark alarms purely consider distance. Train is " + String.format(Locale.getDefault(), "%.1f", remainingKm) + " km away. Polling rapidly (30s) until 1km radius or arrival!");
+                                + "], train is " + String.format(Locale.getDefault(), "%.1f", remainingKm) + " km away. Following distance cadence.");
                         nextDelay = AdaptiveAlarmManager.computeAdaptivePollIntervalMillis(0L, remainingKm, true);
                     } else {
                         // Dynamic / advance warning alarm (e.g. 15m, 30m, 45m warning)
