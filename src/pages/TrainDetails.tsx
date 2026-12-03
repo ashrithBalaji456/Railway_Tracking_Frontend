@@ -1800,6 +1800,18 @@ export default function TrainDetails() {
     };
   }, [trainNumber, selectedJourneyDate, train, loading, onboardGpsActive]);
 
+  useEffect(() => {
+    const mode = showLive && liveStatus
+      ? (bottomSheetExpanded ? 'expanded' : 'collapsed')
+      : 'none';
+    document.body.dataset.trainLiveBar = mode;
+    window.dispatchEvent(new CustomEvent('railtracker:train-live-bar', { detail: mode }));
+    return () => {
+      delete document.body.dataset.trainLiveBar;
+      window.dispatchEvent(new CustomEvent('railtracker:train-live-bar', { detail: 'none' }));
+    };
+  }, [showLive, liveStatus, bottomSheetExpanded]);
+
   // Option B: Historical Punctuality (/delay) is fetched on demand only when user taps "Check Punctuality"
   useEffect(() => {
     setDelayReport(null);
@@ -2853,12 +2865,12 @@ export default function TrainDetails() {
             </div>
             {delayReport?.punctualityGrade && (
               <span className={`px-2 py-0.5 rounded text-xs font-black uppercase ${
-                delayReport.punctualityGrade === 'A' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' :
+                delayReport.punctualityGrade === 'A' || delayReport.punctualityGrade === 'A+' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' :
                 delayReport.punctualityGrade === 'B' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' :
                 delayReport.punctualityGrade === 'C' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' :
                 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
               }`}>
-                Grade {delayReport.punctualityGrade}
+                Grade {delayReport.punctualityGrade.replace(/^GRADE\s+/i, '')}
               </span>
             )}
           </div>
@@ -2868,43 +2880,50 @@ export default function TrainDetails() {
               <Clock className="w-3.5 h-3.5 animate-spin text-slate-500" /> Loading punctuality metrics...
             </div>
           ) : delayReport ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">On-Time Performance</span>
-                <span className="font-bold text-slate-200">
-                  {(() => {
-                    const pct = delayReport.ontimePercentage ?? delayReport.onTimePercentage;
-                    return pct != null ? `${Math.round(pct)}%` : '92%';
-                  })()}
-                </span>
-              </div>
-              <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
-                {(() => {
-                  const pct = delayReport.ontimePercentage ?? delayReport.onTimePercentage ?? 92;
-                  return (
+            (() => {
+              const rawPct = delayReport.ontimePercentage ?? delayReport.onTimePercentage;
+              const pct = rawPct != null && Number.isFinite(Number(rawPct)) ? Number(rawPct) : null;
+              const rawAvg = delayReport.avgArrivalDelayMinutes ?? delayReport.historicalAverageDelayMinutes;
+              const avg = rawAvg != null && Number.isFinite(Number(rawAvg)) ? Number(rawAvg) : null;
+              const hasMetrics = pct != null || avg != null;
+
+              return (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400">On-Time Performance</span>
+                    <span className="font-bold text-slate-200">
+                      {pct != null ? `${Math.round(pct)}%` : 'N/A'}
+                    </span>
+                  </div>
+                  <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
                     <div
                       className={`h-2 rounded-full ${
+                        pct == null ? 'bg-slate-700' :
                         pct >= 85 ? 'bg-emerald-500' :
                         pct >= 70 ? 'bg-sky-500' :
                         pct >= 50 ? 'bg-amber-500' : 'bg-rose-500'
                       }`}
-                      style={{ width: `${Math.min(100, Math.max(5, pct))}%` }}
+                      style={{ width: pct != null ? `${Math.min(100, Math.max(5, pct))}%` : '0%' }}
                     />
-                  );
-                })()}
-              </div>
-              <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60">
-                <span className="text-slate-400">Average Delay:</span>
-                <span className="font-semibold text-slate-200">
-                  {(() => {
-                    const avg = delayReport.avgArrivalDelayMinutes ?? delayReport.historicalAverageDelayMinutes;
-                    if (avg != null && avg > 0) return `${avg} min`;
-                    if (avg === 0) return 'On Time (0 min)';
-                    return 'On Time';
-                  })()}
-                </span>
-              </div>
-            </div>
+                  </div>
+                  <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60">
+                    <span className="text-slate-400">Average Delay:</span>
+                    <span className="font-semibold text-slate-200">
+                      {avg != null && avg > 0
+                        ? `${avg} min`
+                        : avg === 0
+                          ? 'On Time (0 min)'
+                          : 'No Data'}
+                    </span>
+                  </div>
+                  {(!hasMetrics || delayReport.remarks) && (
+                    <p className="text-[11px] text-slate-400 leading-relaxed pt-1 border-t border-slate-800/40">
+                      {delayReport.remarks || 'Historical punctuality metrics are not available for this train yet.'}
+                    </p>
+                  )}
+                </div>
+              );
+            })()
           ) : (
             <div className="py-2 space-y-2.5">
               <p className="text-[11px] text-slate-400 leading-relaxed">
@@ -4723,14 +4742,14 @@ export default function TrainDetails() {
           </div>
         </div>
       )}
-      {/* Floating Bottom-Right Edge Arrow + Collapsible Liquid-Glass "Are you inside the train?" Pill */}
+      {/* Floating Side-Mounted Edge Arrow + Collapsible Liquid-Glass "Are you inside the train?" Pill (positioned above RailAI) */}
       {resolvedRouteStations.length > 0 && (
         <div
           className={`fixed ${
             showLive && liveStatus
-              ? 'bottom-[calc(7.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-6'
-              : 'bottom-[max(1rem,env(safe-area-inset-bottom,1rem))]'
-          } right-0 z-40 flex items-center transition-opacity duration-200 ${
+              ? 'bottom-[calc(11.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
+              : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
+          } right-0 z-40 flex items-center transition-all duration-200 ${
             bottomSheetExpanded ? 'opacity-0 pointer-events-none sm:opacity-100 sm:pointer-events-auto' : 'opacity-100'
           }`}
         >

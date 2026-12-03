@@ -113,6 +113,10 @@ export default function RailAiWidget() {
   const [error, setError] = useState('');
   const [storyContext, setStoryContext] = useState<any>(null);
   const [customTrainNumber, setCustomTrainNumber] = useState<string>('');
+  const [trainLiveBarMode, setTrainLiveBarMode] = useState<'none' | 'collapsed' | 'expanded'>(() => {
+    const mode = typeof document !== 'undefined' ? document.body.dataset.trainLiveBar : undefined;
+    return mode === 'collapsed' || mode === 'expanded' ? mode : 'none';
+  });
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -168,6 +172,16 @@ export default function RailAiWidget() {
     window.addEventListener('rail-ai:open' as any, handleOpenWithPrompt);
     return () => window.removeEventListener('rail-ai:open' as any, handleOpenWithPrompt);
   }, []);
+
+  useEffect(() => {
+    const syncBarMode = (e?: any) => {
+      const mode = e?.detail ?? document.body.dataset.trainLiveBar;
+      setTrainLiveBarMode(mode === 'collapsed' || mode === 'expanded' ? mode : 'none');
+    };
+    syncBarMode();
+    window.addEventListener('railtracker:train-live-bar', syncBarMode);
+    return () => window.removeEventListener('railtracker:train-live-bar', syncBarMode);
+  }, [location.pathname]);
 
   const resolveLocalFallback = (query: string, ctxOverride?: any): string | null => {
     const q = query.toLowerCase();
@@ -371,12 +385,19 @@ export default function RailAiWidget() {
   }
 
   const isTrainPage = location.pathname.startsWith('/trains/');
+  const trainBottomPositionClass = isOpen
+    ? 'bottom-[max(1rem,env(safe-area-inset-bottom,1rem))] sm:bottom-6'
+    : trainLiveBarMode === 'collapsed'
+      ? 'bottom-[calc(7.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-6'
+      : trainLiveBarMode === 'expanded'
+        ? 'bottom-[max(1rem,env(safe-area-inset-bottom,1rem))] sm:bottom-6 opacity-0 pointer-events-none sm:opacity-100 sm:pointer-events-auto'
+        : 'bottom-[max(1rem,env(safe-area-inset-bottom,1rem))] sm:bottom-6';
 
   return (
     <div
-      className={`fixed right-3 sm:right-6 ${isOpen ? 'z-50' : 'z-40'} flex flex-col items-end ${
+      className={`fixed right-3 sm:right-6 ${isOpen ? 'z-50' : 'z-40'} flex flex-col items-end transition-all duration-200 ${
         isTrainPage
-          ? 'bottom-[calc(11.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
+          ? trainBottomPositionClass
           : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
       }`}
     >
