@@ -88,3 +88,64 @@
     transform: translateX(120%);
   }
 }
+
+@keyframes railFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes radarSweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ticketScan {
+  0% {
+    transform: translateY(-6px);
+    opacity: 0.2;
+  }
+  50% {
+    transform: translateY(6px);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-6px);
+    opacity: 0.2;
+  }
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-rail-float {
+  animation: railFloat 2.8s ease-in-out infinite;
+}
+
+.animate-radar-sweep {
+  transform-origin: center;
+  animation: radarSweep 4s linear infinite;
+}
+
+.animate-ticket-scan {
+  animation: ticketScan 2.4s ease-in-out infinite;
+}
+
+.animate-sheet-up {
+  animation: sheetSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
