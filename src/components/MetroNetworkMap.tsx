@@ -4,6 +4,14 @@ import 'leaflet/dist/leaflet.css';
 import type { MetroCitySystem } from '../data/metroSystemsData';
 import type { MetroRouteOption, NearestMetroStationHit } from '../utils/metroRouter';
 
+export interface LiveMetroRiderMarker {
+  lat: number;
+  lng: number;
+  bearingDeg: number;
+  label: string;
+  colorHex: string;
+}
+
 interface MetroNetworkMapProps {
   city: MetroCitySystem;
   userGps?: { lat: number; lng: number } | null;
@@ -11,6 +19,7 @@ interface MetroNetworkMapProps {
   selectedSource: string;
   selectedDest: string;
   activeRoute?: MetroRouteOption | null;
+  liveRider?: LiveMetroRiderMarker | null;
   onSelectStation: (stationName: string) => void;
 }
 
@@ -30,11 +39,13 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
   selectedSource,
   selectedDest,
   activeRoute,
+  liveRider,
   onSelectStation,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const riderLayerRef = useRef<L.LayerGroup | null>(null);
   const lastCityIdRef = useRef<string>('');
 
   // Initialize Leaflet map once
@@ -55,13 +66,16 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
     }).addTo(map);
 
     const layer = L.layerGroup().addTo(map);
+    const riderLayer = L.layerGroup().addTo(map);
     mapRef.current = map;
     layerRef.current = layer;
+    riderLayerRef.current = riderLayer;
 
     return () => {
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      riderLayerRef.current = null;
     };
   }, []);
 
@@ -109,13 +123,11 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
           if (c) legPts.push(c);
         });
         if (legPts.length > 1) {
-          // Outer bright glow
           L.polyline(legPts, {
             color: '#f8fafc',
             weight: 8,
             opacity: 0.45,
           }).addTo(layer);
-          // Crisp colored line
           L.polyline(legPts, {
             color: leg.colorHex,
             weight: 5,
@@ -201,8 +213,8 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
       });
     });
 
-    // 4. Plot User GPS Location dot if detected
-    if (userGps) {
+    // 4. Plot User GPS Location dot if detected and not overridden by moving arrow
+    if (userGps && !liveRider) {
       L.circleMarker([userGps.lat, userGps.lng], {
         radius: 8,
         color: '#ffffff',
@@ -214,7 +226,6 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
         .addTo(layer);
     }
 
-    // Fit bounds cleanly when switching cities or route changes
     if (lastCityIdRef.current !== city.id) {
       lastCityIdRef.current = city.id;
       if (allCoords.length > 1) {
@@ -222,7 +233,7 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
       } else if (city.centerLat && city.centerLng) {
         map.setView([city.centerLat, city.centerLng], 12);
       }
-    } else if (activeRoute) {
+    } else if (activeRoute && !liveRider) {
       const routePts: [number, number][] = [];
       activeRoute.legs.forEach((leg) =>
         leg.stopNames.forEach((s) => {
@@ -234,7 +245,52 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
         map.fitBounds(L.latLngBounds(routePts), { padding: [35, 35], maxZoom: 14 });
       }
     }
-  }, [city, userGps, nearestStations, selectedSource, selectedDest, activeRoute, onSelectStation]);
+  }, [city, userGps, nearestStations, selectedSource, selectedDest, activeRoute, liveRider, onSelectStation]);
+
+  // Separate lightweight layer for moving Metro Ride Directional Arrow
+  useEffect(() => {
+    const map = mapRef.current;
+    const riderLayer = riderLayerRef.current;
+    if (!map || !riderLayer) return;
+
+    riderLayer.clearLayers();
+    if (!liveRider) return;
+
+    const arrowIcon = L.divIcon({
+      className: 'live-metro-rider-arrow',
+      iconSize: [38, 38],
+      iconAnchor: [19, 19],
+      html: `
+        <div style="
+          width:38px;height:38px;border-radius:9999px;
+          background:rgba(15,23,42,0.88);
+          border:2.5px solid #fde047;
+          display:flex;align-items:center;justify-content:center;
+          box-shadow:0 0 18px ${liveRider.colorHex};
+        ">
+          <div style="
+            transform: rotate(${Math.round(liveRider.bearingDeg)}deg);
+            transition: transform 0.35s ease;
+            display:flex;align-items:center;justify-content:center;
+          ">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="${liveRider.colorHex}" stroke="#ffffff" stroke-width="1.5">
+              <polygon points="12,2 21,21 12,16.5 3,21" />
+            </svg>
+          </div>
+        </div>
+      `,
+    });
+
+    L.marker([liveRider.lat, liveRider.lng], { icon: arrowIcon, zIndexOffset: 1000 })
+      .bindTooltip(`<strong>${escapeHtml(liveRider.label)}</strong>`, {
+        permanent: true,
+        direction: 'top',
+        offset: [0, -18],
+      })
+      .addTo(riderLayer);
+
+    map.panTo([liveRider.lat, liveRider.lng], { animate: true, duration: 0.6 });
+  }, [liveRider]);
 
   return (
     <div className="relative w-full h-72 sm:h-96 rounded-2xl overflow-hidden border border-slate-700/80 bg-slate-950 shadow-xl">
