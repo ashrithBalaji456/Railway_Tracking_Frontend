@@ -36,7 +36,7 @@ export interface MetroRouteLeg {
 
 export interface MetroRouteOption {
   id: string;
-  badge: 'Fewest Exchanges' | 'Fastest Route' | 'Alternate Route';
+  badge: 'Fewest Exchanges & Fastest' | 'Fewest Exchanges' | 'Fastest Route' | 'Alternate Route';
   totalMinutes: number;
   totalStops: number;
   exchanges: number;
@@ -331,32 +331,47 @@ export function findMetroRoutes(
     };
   };
 
-  // Pick Minimum Exchanges, Fastest Time, and up to 1 distinct Alternate
+  // Pick Minimum Exchanges, Fastest Time (only if strictly faster), and distinct Alternate routes
+  const estimatedMinutes = (s: SearchState) =>
+    s.legs.reduce(
+      (sum, l) => sum + Math.max(3, Math.round(Math.abs(l.toIdx - l.fromIdx) * 2.2)),
+      0
+    ) +
+    s.exchanges * 4;
+
   const sortedByExchanges = [...uniquePaths].sort(
-    (a, b) => a.exchanges - b.exchanges || a.stopsTravelled - b.stopsTravelled
+    (a, b) => a.exchanges - b.exchanges || estimatedMinutes(a) - estimatedMinutes(b)
   );
-  const sortedByTime = [...uniquePaths].sort((a, b) => {
-    const tA = a.stopsTravelled * 2.2 + a.exchanges * 4;
-    const tB = b.stopsTravelled * 2.2 + b.exchanges * 4;
-    return tA - tB;
-  });
+  const sortedByTime = [...uniquePaths].sort(
+    (a, b) =>
+      estimatedMinutes(a) - estimatedMinutes(b) ||
+      a.exchanges - b.exchanges ||
+      a.stopsTravelled - b.stopsTravelled
+  );
 
   const chosen: MetroRouteOption[] = [];
   const usedSigs = new Set<string>();
 
   const sigOf = (s: SearchState) => s.legs.map((l) => `${l.line.id}:${l.toIdx}`).join('|');
 
-  if (sortedByExchanges[0]) {
-    const opt = buildOption(sortedByExchanges[0], 'Fewest Exchanges', 0);
-    chosen.push(opt);
-    usedSigs.add(sigOf(sortedByExchanges[0]));
-  }
+  const fewest = sortedByExchanges[0];
+  const fastest = sortedByTime[0];
 
-  for (const c of sortedByTime) {
-    if (usedSigs.has(sigOf(c))) continue;
-    chosen.push(buildOption(c, 'Fastest Route', chosen.length));
-    usedSigs.add(sigOf(c));
-    break;
+  if (fewest) {
+    const fewestIsAlsoFastest =
+      !fastest || sigOf(fewest) === sigOf(fastest) || estimatedMinutes(fewest) <= estimatedMinutes(fastest);
+    const opt = buildOption(
+      fewest,
+      fewestIsAlsoFastest ? 'Fewest Exchanges & Fastest' : 'Fewest Exchanges',
+      0
+    );
+    chosen.push(opt);
+    usedSigs.add(sigOf(fewest));
+
+    if (!fewestIsAlsoFastest && fastest) {
+      chosen.push(buildOption(fastest, 'Fastest Route', chosen.length));
+      usedSigs.add(sigOf(fastest));
+    }
   }
 
   for (const c of sortedByTime) {

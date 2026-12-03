@@ -1506,7 +1506,9 @@ const LocalAndMetroPage: React.FC = () => {
                         <div className="flex items-center justify-between gap-2">
                           <span
                             className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
-                              opt.badge === 'Fewest Exchanges'
+                              opt.badge === 'Fewest Exchanges & Fastest'
+                                ? 'bg-gradient-to-r from-emerald-500/25 to-sky-500/25 text-emerald-200 border border-emerald-400/50'
+                                : opt.badge === 'Fewest Exchanges'
                                 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                                 : opt.badge === 'Fastest Route'
                                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'

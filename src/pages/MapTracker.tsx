@@ -107,6 +107,26 @@ const CLIENT_CACHE_TTL_MS = 3 * 60 * 1000;
 const RADAR_DEBOUNCE_MS = 900;
 const INDIA_CENTER: [number, number] = [22.5937, 78.9629];
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(56, 189, 248, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function computeSegmentBearing(a: [number, number], b: [number, number]): number {
+  const lat1 = (a[0] * Math.PI) / 180;
+  const lat2 = (b[0] * Math.PI) / 180;
+  const dLng = ((b[1] - a[1]) * Math.PI) / 180;
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -401,12 +421,22 @@ const MapTracker: React.FC = () => {
     const hubs = radarData.visibleHubs || [];
     hubs.forEach((hub) => {
       const isFocal = hub.stationCode === radarData.hubCode;
+      if (isFocal) {
+        L.circleMarker([hub.latitude, hub.longitude], {
+          radius: 14,
+          color: '#38bdf8',
+          weight: 1.5,
+          opacity: 0.55,
+          fillColor: '#0ea5e9',
+          fillOpacity: 0.2,
+        }).addTo(layer);
+      }
       const hubMarker = L.circleMarker([hub.latitude, hub.longitude], {
         radius: isFocal ? 7 : 4.5,
-        color: isFocal ? '#38bdf8' : '#64748b',
-        weight: isFocal ? 2 : 1.2,
-        fillColor: isFocal ? '#0ea5e9' : '#1e293b',
-        fillOpacity: isFocal ? 0.85 : 0.7,
+        color: isFocal ? '#7dd3fc' : 'rgba(148, 163, 184, 0.72)',
+        weight: isFocal ? 2.2 : 1.3,
+        fillColor: isFocal ? '#0ea5e9' : 'rgba(30, 41, 59, 0.72)',
+        fillOpacity: isFocal ? 0.92 : 0.72,
       });
 
       const safeName = escapeHtml(hub.stationName || hub.stationCode);
@@ -415,7 +445,7 @@ const MapTracker: React.FC = () => {
         `<div style="font-size:11px;font-weight:600">${safeName} (${safeCode})${
           isFocal ? ' • Focal Radar Hub' : ''
         }</div>`,
-        { direction: 'top', opacity: 0.92 }
+        { direction: 'top', opacity: 0.95 }
       );
 
       hubMarker.on('click', () => {
@@ -435,24 +465,36 @@ const MapTracker: React.FC = () => {
 
       const icon = L.divIcon({
         className: 'radar-train-arrow-icon',
-        iconSize: [28, 28],
-        iconAnchor: [14, 14],
+        iconSize: [32, 32],
+        iconAnchor: [16, 16],
         html: `
           <div style="
-            width: 28px;
-            height: 28px;
+            width: 32px;
+            height: 32px;
+            border-radius: 9999px;
+            background: ${hexToRgba(color, isSelected ? 0.36 : 0.16)};
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+            border: 1px solid ${isSelected ? 'rgba(255,255,255,0.75)' : hexToRgba(color, 0.45)};
+            box-shadow: 0 0 ${isSelected ? '18px' : '10px'} ${hexToRgba(color, isSelected ? 0.9 : 0.65)}, inset 0 1px 0 rgba(255,255,255,0.32);
             display: flex;
             align-items: center;
             justify-content: center;
-            transform: rotate(${deg}deg);
-            filter: drop-shadow(0 0 ${isSelected ? '8px' : '4px'} ${color});
             transition: transform 0.25s ease;
           ">
-            <svg width="${isSelected ? '24' : '19'}" height="${
-          isSelected ? '24' : '19'
-        }" viewBox="0 0 24 24" fill="${color}" stroke="#020617" stroke-width="1.5">
-              <polygon points="12,2 20,20 12,16 4,20" />
-            </svg>
+            <div style="
+              transform: rotate(${deg}deg);
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              filter: drop-shadow(0 0 ${isSelected ? '10px' : '6px'} ${color});
+            ">
+              <svg width="${isSelected ? '20' : '16'}" height="${
+          isSelected ? '20' : '16'
+        }" viewBox="0 0 24 24" fill="${hexToRgba(color, 0.88)}" stroke="#ffffff" stroke-width="1.6">
+                <polygon points="12,2 20,20 12,16 4,20" />
+              </svg>
+            </div>
           </div>
         `,
       });
@@ -611,22 +653,84 @@ const MapTracker: React.FC = () => {
       const latLngs = validStations.map(
         (s) => [s.latitude as number, s.longitude as number] as [number, number]
       );
+      // Outer neon glass bloom
       L.polyline(latLngs, {
         color: '#38bdf8',
-        weight: 4,
-        opacity: 0.85,
+        weight: 16,
+        opacity: 0.2,
+        lineCap: 'round',
+        lineJoin: 'round',
       }).addTo(layer);
+      // Translucent cyan corridor halo
+      L.polyline(latLngs, {
+        color: '#0ea5e9',
+        weight: 6.5,
+        opacity: 0.68,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(layer);
+      // Animated glowing flow filament
+      L.polyline(latLngs, {
+        color: '#f0f9ff',
+        weight: 2.2,
+        opacity: 0.9,
+        dashArray: '10 14',
+        className: 'metro-glow-flow',
+        lineCap: 'round',
+      }).addTo(layer);
+
+      // Sampled glowing directional arrows along the train corridor
+      const arrowStep = Math.max(1, Math.floor((latLngs.length - 1) / 6));
+      for (let i = 0; i < latLngs.length - 1; i += arrowStep) {
+        const pA = latLngs[i];
+        const pB = latLngs[i + 1];
+        const deg = computeSegmentBearing(pA, pB);
+        const dirIcon = L.divIcon({
+          className: 'route-direction-arrow-icon',
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+          html: `<div style="
+            width:24px;height:24px;border-radius:9999px;
+            background:rgba(14, 165, 233, 0.34);
+            backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+            border:1px solid rgba(255,255,255,0.48);
+            box-shadow:0 0 12px rgba(56,189,248,0.85), inset 0 1px 0 rgba(255,255,255,0.38);
+            display:flex;align-items:center;justify-content:center;
+          ">
+            <div style="transform:rotate(${Math.round(deg)}deg);display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 0 5px #38bdf8);">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="#ffffff" stroke="#0284c7" stroke-width="1.5">
+                <polygon points="12,2 21,20 12,15.5 3,20" />
+              </svg>
+            </div>
+          </div>`,
+        });
+        L.marker([(pA[0] + pB[0]) / 2, (pA[1] + pB[1]) / 2], {
+          icon: dirIcon,
+          interactive: false,
+          zIndexOffset: 620,
+        }).addTo(layer);
+      }
     }
 
     validStations.forEach((st) => {
       const isCurrent = st.stationCode === liveStatus?.currentStationCode;
       const isHalt = st.isHalt !== false;
+      if (isCurrent) {
+        L.circleMarker([st.latitude as number, st.longitude as number], {
+          radius: 13,
+          color: '#fbbf24',
+          weight: 1.5,
+          opacity: 0.6,
+          fillColor: '#f59e0b',
+          fillOpacity: 0.22,
+        }).addTo(layer);
+      }
       const marker = L.circleMarker([st.latitude as number, st.longitude as number], {
         radius: isCurrent ? 7 : isHalt ? 4.5 : 2.5,
-        color: isCurrent ? '#fbbf24' : isHalt ? '#e2e8f0' : '#475569',
+        color: isCurrent ? '#fde68a' : isHalt ? 'rgba(226, 232, 240, 0.82)' : 'rgba(148, 163, 184, 0.5)',
         weight: isCurrent ? 2.5 : 1.2,
-        fillColor: isCurrent ? '#f59e0b' : isHalt ? '#0f172a' : '#334155',
-        fillOpacity: 0.95,
+        fillColor: isCurrent ? '#f59e0b' : isHalt ? 'rgba(15, 23, 42, 0.8)' : 'rgba(51, 65, 85, 0.65)',
+        fillOpacity: 0.9,
       });
 
       const label = escapeHtml(
@@ -649,16 +753,18 @@ const MapTracker: React.FC = () => {
     ) {
       const trainIcon = L.divIcon({
         className: 'locked-live-train-icon',
-        iconSize: [36, 36],
-        iconAnchor: [18, 18],
+        iconSize: [40, 40],
+        iconAnchor: [20, 20],
         html: `
           <div style="
-            width:36px;height:36px;border-radius:9999px;
-            background:linear-gradient(135deg,#0ea5e9,#2563eb);
-            border:2.5px solid #fef08a;
+            width:40px;height:40px;border-radius:9999px;
+            background:linear-gradient(135deg, rgba(14,165,233,0.55), rgba(37,99,235,0.65));
+            backdrop-filter:blur(12px) saturate(185%);
+            -webkit-backdrop-filter:blur(12px) saturate(185%);
+            border:2px solid rgba(254,240,138,0.92);
             display:flex;align-items:center;justify-content:center;
-            box-shadow:0 0 16px rgba(56,189,248,0.85);
-            color:#ffffff;font-size:16px;
+            box-shadow:0 0 22px rgba(56,189,248,0.9), inset 0 1px 0 rgba(255,255,255,0.45);
+            color:#ffffff;font-size:17px;
           ">🚆</div>
         `,
       });
@@ -756,7 +862,7 @@ const MapTracker: React.FC = () => {
       <div className="absolute top-3 left-3 right-14 z-[450] flex flex-col items-start gap-1.5 pointer-events-none">
         {!lockedTrainNumber ? (
           <>
-            <div className="pointer-events-auto flex items-center gap-2.5 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 text-slate-100 px-3.5 py-2 rounded-xl shadow-lg">
+            <div className="liquid-glass pointer-events-auto flex items-center gap-2.5 text-slate-100 px-3.5 py-2 rounded-2xl">
               <span className="relative flex h-2.5 w-2.5">
                 <span
                   className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
@@ -803,8 +909,8 @@ const MapTracker: React.FC = () => {
               </button>
             </div>
 
-            {/* Interactive Top Arrow Color Legend */}
-            <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto max-w-full bg-slate-950/85 backdrop-blur-md border border-slate-800/90 px-2.5 py-1.5 rounded-xl shadow-md no-scrollbar">
+            {/* Interactive Top Arrow Color Legend (Liquid Glass Pill Bar) */}
+            <div className="liquid-glass-pill pointer-events-auto flex items-center gap-1.5 overflow-x-auto max-w-full px-2.5 py-1.5 rounded-2xl no-scrollbar">
               <button
                 type="button"
                 onClick={() => setCategoryFilter('ALL')}
@@ -841,7 +947,7 @@ const MapTracker: React.FC = () => {
             </div>
           </>
         ) : (
-          <div className="pointer-events-auto flex items-center gap-2 bg-slate-900/95 backdrop-blur-md border border-sky-500/40 text-white px-3.5 py-2 rounded-xl shadow-lg">
+          <div className="liquid-glass pointer-events-auto flex items-center gap-2 border-sky-400/40 text-white px-3.5 py-2 rounded-2xl">
             <button
               type="button"
               onClick={unlockToRegionalRadar}
@@ -888,7 +994,7 @@ const MapTracker: React.FC = () => {
 
       {/* Selected Radar Train Popover Card */}
       {!lockedTrainNumber && selectedRadarPin && (
-        <div className="absolute bottom-24 left-3 right-3 md:left-auto md:right-4 md:w-96 z-[460] bg-slate-900/95 backdrop-blur-xl border border-slate-700 text-white rounded-2xl p-4 shadow-2xl">
+        <div className="liquid-glass absolute bottom-24 left-3 right-3 md:left-auto md:right-4 md:w-96 z-[460] text-white rounded-2xl p-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="flex items-center gap-2">
@@ -982,7 +1088,7 @@ const MapTracker: React.FC = () => {
 
       {/* Locked Single-Train Telemetry Card */}
       {lockedTrainNumber && (
-        <div className="absolute bottom-24 left-3 right-3 md:left-4 md:right-auto md:w-96 z-[460] bg-slate-900/95 backdrop-blur-xl border border-slate-700 text-white rounded-2xl p-4 shadow-2xl">
+        <div className="liquid-glass absolute bottom-24 left-3 right-3 md:left-4 md:right-auto md:w-96 z-[460] text-white rounded-2xl p-4">
           <div className="flex items-center justify-between">
             <div>
               <div className="text-[11px] uppercase tracking-wider text-sky-400 font-semibold">
@@ -1032,7 +1138,7 @@ const MapTracker: React.FC = () => {
 
       {/* Category & Delay Filter Popover */}
       {showFilters && !lockedTrainNumber && (
-        <div className="absolute bottom-20 right-3 md:right-auto md:left-1/2 md:-translate-x-1/2 z-[480] w-80 bg-slate-900/95 backdrop-blur-xl border border-slate-700 text-white rounded-2xl p-4 shadow-2xl">
+        <div className="liquid-glass absolute bottom-20 right-3 md:right-auto md:left-1/2 md:-translate-x-1/2 z-[480] w-80 text-white rounded-2xl p-4">
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
               Radar Arrow Filters
@@ -1106,29 +1212,29 @@ const MapTracker: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Bottom Search + Locate Me + Filter Pill (RailJournal Style) */}
+      {/* Floating Bottom Liquid-Glass Search + Locate Me + Filter Pill */}
       <div className="absolute bottom-3 left-3 right-3 md:left-1/2 md:-translate-x-1/2 md:w-[540px] z-[470]">
         {searchOpen && searchResults.length > 0 && (
-          <div className="mb-2 max-h-60 overflow-y-auto rounded-2xl bg-slate-900/95 backdrop-blur-xl border border-slate-700 shadow-2xl divide-y divide-slate-800">
+          <div className="liquid-glass mb-2 max-h-60 overflow-y-auto rounded-2xl divide-y divide-white/10">
             {searchResults.map((tr) => (
               <button
                 key={tr.trainNumber}
                 type="button"
                 onClick={() => lockOnTrain(tr)}
-                className="w-full text-left px-4 py-2.5 hover:bg-slate-800/90 transition flex items-center justify-between gap-2"
+                className="w-full text-left px-4 py-2.5 hover:bg-white/10 transition flex items-center justify-between gap-2"
               >
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-white truncate">
-                    <span className="text-amber-400 mr-1.5">{tr.trainNumber}</span>
+                    <span className="text-amber-300 mr-1.5">{tr.trainNumber}</span>
                     {tr.trainName}
                   </div>
                   {(tr.sourceStation || tr.destinationStation) && (
-                    <div className="text-[11px] text-slate-400 truncate">
+                    <div className="text-[11px] text-slate-300/80 truncate">
                       {tr.sourceStation} → {tr.destinationStation}
                     </div>
                   )}
                 </div>
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700 shrink-0">
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-sky-500/25 text-sky-200 border border-sky-400/40 shrink-0">
                   Track
                 </span>
               </button>
@@ -1136,9 +1242,9 @@ const MapTracker: React.FC = () => {
           </div>
         )}
 
-        <div className="flex items-center gap-1.5 bg-white/95 backdrop-blur-md p-1.5 rounded-full shadow-2xl border border-slate-200">
-          <div className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
-            <Train className="w-4 h-4 text-slate-800" />
+        <div className="liquid-glass-pill flex items-center gap-1.5 p-1.5 rounded-full">
+          <div className="w-9 h-9 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-sky-300 shrink-0">
+            <Train className="w-4 h-4 text-sky-300" />
           </div>
 
           <input
@@ -1149,7 +1255,7 @@ const MapTracker: React.FC = () => {
               if (searchResults.length > 0) setSearchOpen(true);
             }}
             placeholder="Search train number or name..."
-            className="flex-1 min-w-0 bg-transparent text-slate-900 placeholder-slate-400 text-sm px-2 outline-none"
+            className="flex-1 min-w-0 bg-transparent text-white placeholder-slate-300/70 text-sm px-2 outline-none"
           />
 
           {searchQuery && (
@@ -1161,7 +1267,7 @@ const MapTracker: React.FC = () => {
                 setSearchOpen(false);
                 if (lockedTrainNumber) unlockToRegionalRadar();
               }}
-              className="p-1.5 rounded-full text-slate-400 hover:text-slate-700"
+              className="p-1.5 rounded-full text-slate-300 hover:text-white"
               title="Clear search"
             >
               <X className="w-4 h-4" />
@@ -1173,10 +1279,10 @@ const MapTracker: React.FC = () => {
             onClick={handleLocateMe}
             disabled={locatingGps}
             title="Locate Me & scan nearby trains"
-            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition shrink-0"
+            className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-slate-100 flex items-center justify-center transition shrink-0 cursor-pointer"
           >
             <Crosshair
-              className={`w-4 h-4 ${locatingGps ? 'animate-spin text-sky-600' : ''}`}
+              className={`w-4 h-4 ${locatingGps ? 'animate-spin text-sky-300' : ''}`}
             />
           </button>
 
@@ -1185,10 +1291,10 @@ const MapTracker: React.FC = () => {
               type="button"
               onClick={() => setShowFilters((v) => !v)}
               title="Filter radar trains"
-              className={`w-9 h-9 rounded-full flex items-center justify-center transition shrink-0 ${
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition border shrink-0 cursor-pointer ${
                 showFilters || categoryFilter !== 'ALL' || delayFilter !== 'ALL'
-                  ? 'bg-sky-100 text-sky-700'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  ? 'bg-sky-400/30 border-sky-300/60 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.45)]'
+                  : 'bg-white/10 hover:bg-white/20 border-white/15 text-slate-100'
               }`}
             >
               <SlidersHorizontal className="w-4 h-4" />
@@ -1210,7 +1316,7 @@ const MapTracker: React.FC = () => {
               }
             }}
             title="Search train or scan region"
-            className="w-10 h-9 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center transition shadow shrink-0"
+            className="w-10 h-9 rounded-full bg-amber-400/90 hover:bg-amber-300 text-slate-950 flex items-center justify-center transition shadow-[0_0_16px_rgba(251,191,36,0.5)] shrink-0 cursor-pointer"
           >
             <Search className="w-4 h-4 font-bold" />
           </button>

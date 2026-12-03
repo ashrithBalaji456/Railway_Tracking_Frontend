@@ -4240,7 +4240,16 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Expanded from 252 stops to **854 stations** covering all 18 operational Indian Metro & Namo Bharat RRTS cities (`Delhi NCR` incl. all DMRC lines, separated Yamuna Bank–Vaishali & Kirti Nagar branches, Gurgaon Rapid Metro & Noida Aqua Line; `Mumbai & Navi Mumbai` incl. Lines 1, 2A, 7, 3 Aqua & Navi Mumbai; `Bengaluru` Purple, Green, Yellow & Pink priority; `Kolkata` Blue, Green, Purple, Orange & Yellow; `Chennai`; `Hyderabad`; `Pune`; `Ahmedabad & Gandhinagar` incl. GIFT City branch; `Kochi`; `Lucknow`; `Nagpur`; `Jaipur`; `Kanpur`; `Agra`; `Indore`; `Patna`; `Bhopal`; and `Delhi–Meerut RRTS`).
 - **Dark-UI Map Node Labels & Click-to-Deselect (`MetroNetworkMap.tsx`, `LocalAndMetroPage.tsx`, `src/index.css`):**
   - Clicking an already-selected Origin or Destination node in `handleMapStationClick` now deselects it (`''`).
-  - Renders interactive dark-slate station name pills directly beside nodes (`FROM ·`, `TO ·`, `CHANGE ·`, plus high-contrast dark-UI pills with line-color left borders), with a **`Names: Smart (Zoom for more)` / `Names: All On`** toggle and dark-styled Leaflet tooltips (`.radar-dark-map .leaflet-tooltip`).
+  - Renders interactive frosted station name pills directly beside nodes (`FROM ·`, `TO ·`, `CHANGE ·`, plus high-contrast dark-UI pills with line-color left borders), with a **`Names: Smart (Zoom for more)` / `Names: All On`** toggle and frosted dark Leaflet tooltips (`.radar-dark-map .leaflet-tooltip`).
+
+### 26.5. Smart Route Badge Ranking & Liquid-Glass Glowing Maps
+- **Accurate Route Classification (`src/utils/metroRouter.ts`, `LocalAndMetroPage.tsx`):**
+  - Fixes route badge assignment in `findMetroRoutes()`: when the minimum-exchange option (`sortedByExchanges[0]`) is also the shortest travel time (`<= estimatedMinutes(fastest)`), it is tagged **`Fewest Exchanges & Fastest`** with gradient emerald-cyan pill styling, and remaining paths are labeled **`Alternate Route`** instead of mislabeling slower options as `Fastest Route`.
+  - **`Fastest Route`** is emitted only when a higher-exchange path is strictly faster in minutes.
+- **Liquid-Glass Controls, Glowing Multi-Layer Lines & Luminous Directional Arrows (`src/index.css`, `MetroNetworkMap.tsx`, `MapTracker.tsx`):**
+  - Added frosted `.liquid-glass` and `.liquid-glass-pill` translucent styles (`backdrop-filter: blur(18–20px) saturate(185%)`), liquid-glass Leaflet zoom/attribution controls, and `.metro-glow-flow` dash animation in `src/index.css`.
+  - Upgraded `MetroNetworkMap.tsx` base corridors (dual-layer neon tubes) and highlighted active routes (3-layer glowing beam with animated pulse filament + directional glowing chevrons along each leg, translucent neon station halos, and frosted node badges).
+  - Upgraded `MapTracker.tsx` regional radar arrows into glowing frosted-glass badges, focal radar hubs with translucent outer rings, locked single-train routes into 3-layer glowing sky-cyan animated beams with sampled directional chevrons, and all radar HUD/popover/search controls to `.liquid-glass` / `.liquid-glass-pill`.
 
 
 

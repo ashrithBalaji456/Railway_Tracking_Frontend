@@ -362,7 +362,7 @@ src/
 │   ├── AnimatedRailIcons.tsx # Animated SVGs for BottomNavDock & Explorer Hub cards
 │   ├── BottomNavDock.tsx  # 5-slot floating bottom navigation dock with Alerts badge
 │   ├── Footer.tsx         # Responsive footer with links
-│   ├── MetroNetworkMap.tsx # Interactive Leaflet metro map with dark-UI node labels, GPS nearest pins & moving ride arrow
+│   ├── MetroNetworkMap.tsx # Liquid-glass Leaflet metro map with glowing corridors, directional arrows & node labels
 │   ├── Navbar.tsx         # Header navigation, disruptions indicator & mobile drawer
 │   ├── ProtectedRoute.tsx # Route authentication guard
 │   ├── RailAiWidget.tsx   # Floating interactive Gemini AI Assistant chatbot
@@ -378,7 +378,7 @@ src/
 │   ├── JourneyPlanner.tsx # Mobile-first stacked multi-leg journey solver
 │   ├── LocalAndMetroPage.tsx # All-India Local/MEMU search + 18-city Metro Guide (/local-metro)
 │   ├── Login.tsx          # Full-page mobile / centered desktop JWT sign-in
-│   ├── MapTracker.tsx     # Zoom-aware Regional Live Radar (OSM dark tiles) + single-train GPS tracking
+│   ├── MapTracker.tsx     # Liquid-glass Regional Live Radar & single-train GPS tracking with glowing corridors/arrows
 │   ├── Register.tsx       # Account creation & registration
 │   ├── SearchHistoryPage.tsx # Synced user search records
 │   ├── StationExplorer.tsx# Station live boards (arrivals/departures)
@@ -394,7 +394,7 @@ src/
 │   └── metroSystemsData.ts # Offline 854-station / 18-city Indian Metro & RRTS corridor dataset
 └── utils/
     ├── alarmAudioService.ts # Web Audio alarms, WakeLock & native sound bridge
-    ├── metroRouter.ts     # GPS nearest metro finder & multi-route platform interchange solver
+    ├── metroRouter.ts     # GPS nearest metro finder & multi-route planner (Fewest Exchanges & Fastest / Alternate)
     ├── nativeAlarmBridge.ts # Capacitor NativeAlarm JNI wrapper (incl. sendPhoneNotification)
     ├── stationSearchHelper.ts # Local catalog + 24h backend train sync hydration
     └── transliteration.ts# Multi-script Indian language transliteration engine
