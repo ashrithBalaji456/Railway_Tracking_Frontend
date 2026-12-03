@@ -14,17 +14,27 @@ import {
   Info,
   Mail
 } from 'lucide-react';
-import { getDisruptions, getDisruptionsSummary, getTrainsBetween } from '../services/api';
+import {
+  getDisruptions,
+  getDisruptionsSummary,
+  getTrainsBetween,
+  getCachedDisruptionsSnapshot,
+  getCachedDisruptionsSummarySnapshot,
+} from '../services/api';
 import type { TrainException, TrainExceptionSummary, TrainBetweenStations } from '../types';
 import DisruptionAlertModal from '../components/DisruptionAlertModal';
 
 export default function DisruptionsPage() {
   const navigate = useNavigate();
-  const [exceptions, setExceptions] = useState<TrainException[]>([]);
-  const [summary, setSummary] = useState<TrainExceptionSummary | null>(null);
+  const cachedListInit = getCachedDisruptionsSnapshot('ALL');
+  const cachedSummaryInit = getCachedDisruptionsSummarySnapshot();
+
+  const [exceptions, setExceptions] = useState<TrainException[]>(() => cachedListInit?.data?.data || []);
+  const [summary, setSummary] = useState<TrainExceptionSummary | null>(() => cachedSummaryInit?.data?.data || null);
   const [selectedType, setSelectedType] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(() => !cachedListInit);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(() => cachedListInit?.fetchedAt || null);
   const [error, setError] = useState<string>('');
 
   // Modal for Alternative Trains
@@ -44,13 +54,19 @@ export default function DisruptionsPage() {
   };
 
   useEffect(() => {
-    fetchSummary();
-    fetchExceptions();
+    const cachedList = getCachedDisruptionsSnapshot('ALL');
+    const cachedSummary = getCachedDisruptionsSummarySnapshot();
+    if (!cachedSummary) {
+      fetchSummary(false);
+    }
+    if (!cachedList) {
+      fetchExceptions(false);
+    }
   }, []);
 
-  const fetchSummary = async () => {
+  const fetchSummary = async (forceRefresh = false) => {
     try {
-      const res: any = await getDisruptionsSummary();
+      const res: any = await getDisruptionsSummary(forceRefresh);
       if (res && res.data) {
         setSummary(res.data);
       }
@@ -59,13 +75,17 @@ export default function DisruptionsPage() {
     }
   };
 
-  const fetchExceptions = async () => {
-    setLoading(true);
+  const fetchExceptions = async (forceRefresh = false) => {
+    if (forceRefresh || exceptions.length === 0) {
+      setLoading(true);
+    }
     setError('');
     try {
-      const res: any = await getDisruptions();
+      const res: any = await getDisruptions('ALL', forceRefresh);
       const list = res?.data || [];
       setExceptions(list);
+      const snap = getCachedDisruptionsSnapshot('ALL');
+      setLastSyncedAt(snap?.fetchedAt || Date.now());
     } catch (err: any) {
       setError(err?.message || 'Failed to load train disruptions. Please try again.');
     } finally {
@@ -269,17 +289,27 @@ export default function DisruptionsPage() {
           </div>
         </div>
 
-        <button
-          onClick={() => {
-            fetchSummary();
-            fetchExceptions();
-          }}
-          disabled={loading}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 shadow-sm transition"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-rose-400' : 'text-slate-400'}`} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2.5 self-start sm:self-auto">
+          {lastSyncedAt && !loading && (
+            <span className="text-[11px] text-slate-400 bg-slate-900/80 border border-slate-800 px-2.5 py-1.5 rounded-lg">
+              Cached •{' '}
+              {Math.max(1, Math.round((Date.now() - lastSyncedAt) / 60000)) <= 1
+                ? 'Just updated'
+                : `${Math.round((Date.now() - lastSyncedAt) / 60000)}m ago`}
+            </span>
+          )}
+          <button
+            onClick={() => {
+              fetchSummary(true);
+              fetchExceptions(true);
+            }}
+            disabled={loading}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 shadow-sm transition cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-rose-400' : 'text-slate-400'}`} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {/* Summary KPI Cards */}
@@ -361,8 +391,8 @@ export default function DisruptionsPage() {
           <p className="text-xs sm:text-sm text-rose-300/80 mt-1 max-w-md mx-auto">{error}</p>
           <button
             onClick={() => {
-              fetchSummary();
-              fetchExceptions();
+              fetchSummary(true);
+              fetchExceptions(true);
             }}
             className="mt-4 px-5 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition"
           >

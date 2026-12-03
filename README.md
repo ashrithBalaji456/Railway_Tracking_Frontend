@@ -362,7 +362,7 @@ src/
 │   ├── AnimatedRailIcons.tsx # Animated SVGs for BottomNavDock & Explorer Hub cards
 │   ├── BottomNavDock.tsx  # 5-slot floating bottom navigation dock with Alerts badge
 │   ├── Footer.tsx         # Responsive footer with links
-│   ├── MetroNetworkMap.tsx # Interactive Leaflet metro map with GPS nearest pins & moving ride arrow
+│   ├── MetroNetworkMap.tsx # Interactive Leaflet metro map with dark-UI node labels, GPS nearest pins & moving ride arrow
 │   ├── Navbar.tsx         # Header navigation, disruptions indicator & mobile drawer
 │   ├── ProtectedRoute.tsx # Route authentication guard
 │   ├── RailAiWidget.tsx   # Floating interactive Gemini AI Assistant chatbot
@@ -371,7 +371,7 @@ src/
 ├── context/
 │   └── LanguageContext.tsx # Multi-language transliteration & localization provider
 ├── pages/
-│   ├── DisruptionsPage.tsx # Train Disruptions & Alerts Hub with in-memory filters
+│   ├── DisruptionsPage.tsx # Train Disruptions & Alerts Hub with 10-min client cache & filters
 │   ├── ExploreHub.tsx     # Full-page categorized feature hub (/explore)
 │   ├── Favorites.tsx      # User saved train and station bookmarks
 │   ├── Home.tsx           # Clean Hero + Trains Between + Train/Station search
@@ -385,13 +385,13 @@ src/
 │   ├── TrainDetails.tsx   # Live timetable, cancellation badges, fares & delay report
 │   └── TrainsBetweenStations.tsx # Typing-triggered station search, Popular Corridors & direct/connecting results
 ├── services/
-│   ├── api.ts             # Axios client, interceptors & endpoint contracts (incl. getViewportRadar)
+│   ├── api.ts             # Axios client, interceptors, 10-min disruptions cache & getViewportRadar
 │   ├── searchHistoryService.ts # Hybrid local storage & backend synced history
 │   └── stationService.ts  # Station metadata & suggestions cache
 ├── types/
 │   └── index.ts           # Unified TypeScript interfaces and DTO models
 ├── data/
-│   └── metroSystemsData.ts # Offline 18+ Metro city & Namo Bharat RRTS corridor guide
+│   └── metroSystemsData.ts # Offline 854-station / 18-city Indian Metro & RRTS corridor dataset
 └── utils/
     ├── alarmAudioService.ts # Web Audio alarms, WakeLock & native sound bridge
     ├── metroRouter.ts     # GPS nearest metro finder & multi-route platform interchange solver

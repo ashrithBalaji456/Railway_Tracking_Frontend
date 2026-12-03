@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { MetroCitySystem } from '../data/metroSystemsData';
@@ -23,6 +23,15 @@ interface MetroNetworkMapProps {
   onSelectStation: (stationName: string) => void;
 }
 
+interface UniqueMapStop {
+  name: string;
+  lat: number;
+  lng: number;
+  colorHex: string;
+  isInterchange: boolean;
+  isTerminal: boolean;
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -45,8 +54,13 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const labelsLayerRef = useRef<L.LayerGroup | null>(null);
   const riderLayerRef = useRef<L.LayerGroup | null>(null);
   const lastCityIdRef = useRef<string>('');
+  const onSelectRef = useRef(onSelectStation);
+  onSelectRef.current = onSelectStation;
+
+  const [showAllLabels, setShowAllLabels] = useState<boolean>(false);
 
   // Initialize Leaflet map once
   useEffect(() => {
@@ -56,7 +70,7 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
       center: [city.centerLat || 17.425, city.centerLng || 78.465],
       zoom: 12,
       minZoom: 10,
-      maxZoom: 17,
+      maxZoom: 18,
       zoomControl: true,
     });
 
@@ -66,26 +80,31 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
     }).addTo(map);
 
     const layer = L.layerGroup().addTo(map);
+    const labelsLayer = L.layerGroup().addTo(map);
     const riderLayer = L.layerGroup().addTo(map);
     mapRef.current = map;
     layerRef.current = layer;
+    labelsLayerRef.current = labelsLayer;
     riderLayerRef.current = riderLayer;
 
     return () => {
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      labelsLayerRef.current = null;
       riderLayerRef.current = null;
     };
   }, []);
 
-  // Re-render metro lines, station pins, GPS highlights, and active route path
+  // Re-render metro lines, station pins, dark-UI labels beside nodes, GPS highlights, and active route path
   useEffect(() => {
     const map = mapRef.current;
     const layer = layerRef.current;
-    if (!map || !layer) return;
+    const labelsLayer = labelsLayerRef.current;
+    if (!map || !layer || !labelsLayer) return;
 
     layer.clearLayers();
+    labelsLayer.clearLayers();
 
     const coordsByStation = new Map<string, [number, number]>();
     const allCoords: [number, number][] = [];
@@ -144,12 +163,32 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
     const srcLower = selectedSource.trim().toLowerCase();
     const dstLower = selectedDest.trim().toLowerCase();
 
+    // Collect deduplicated unique station nodes for clear dark-UI labeling beside each node
+    const uniqueStopsByName = new Map<string, UniqueMapStop>();
+
     // 3. Draw every station dot cleanly
     const drawnCoords = new Set<string>();
     city.lines.forEach((line) => {
-      line.stops.forEach((stop) => {
+      line.stops.forEach((stop, stopIdx) => {
         if (typeof stop.lat !== 'number' || typeof stop.lng !== 'number') return;
         const stopLower = stop.name.trim().toLowerCase();
+        const isTerminal = stopIdx === 0 || stopIdx === line.stops.length - 1;
+
+        const existingUnique = uniqueStopsByName.get(stopLower);
+        if (!existingUnique) {
+          uniqueStopsByName.set(stopLower, {
+            name: stop.name,
+            lat: stop.lat,
+            lng: stop.lng,
+            colorHex: line.colorHex,
+            isInterchange: Boolean(stop.isInterchange),
+            isTerminal,
+          });
+        } else {
+          existingUnique.isInterchange = existingUnique.isInterchange || Boolean(stop.isInterchange);
+          existingUnique.isTerminal = existingUnique.isTerminal || isTerminal;
+        }
+
         const dedupKey = `${stopLower}:${line.id}`;
         if (drawnCoords.has(dedupKey)) return;
         drawnCoords.add(dedupKey);
@@ -195,18 +234,18 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
         const safeStop = escapeHtml(stop.name);
         const nearHit = nearestStations.find((n) => n.stop.name.toLowerCase() === stopLower);
         marker.bindTooltip(
-          `<div style="font-size:11px;line-height:1.3">
-            <strong>${safeStop}</strong> (${escapeHtml(line.name)})
-            ${isSource ? '<br/><span style="color:#10b981;font-weight:700">Selected Origin</span>' : ''}
-            ${isDest ? '<br/><span style="color:#f43f5e;font-weight:700">Selected Destination</span>' : ''}
-            ${isTransfer ? '<br/><span style="color:#f59e0b;font-weight:700">Interchange Station</span>' : ''}
-            ${nearHit ? `<br/><span style="color:#34d399">${nearHit.distanceKm} km away (~${nearHit.walkMinutes} min walk)</span>` : ''}
+          `<div style="font-size:11px;line-height:1.35">
+            <strong>${safeStop}</strong> <span style="opacity:0.75">(${escapeHtml(line.name)})</span>
+            ${isSource ? '<br/><span style="color:#34d399;font-weight:700">Selected Origin • tap again to deselect</span>' : ''}
+            ${isDest ? '<br/><span style="color:#fb7185;font-weight:700">Selected Destination • tap again to deselect</span>' : ''}
+            ${isTransfer ? '<br/><span style="color:#fbbf24;font-weight:700">Interchange Station</span>' : ''}
+            ${nearHit ? `<br/><span style="color:#6ee7b7">${nearHit.distanceKm} km away (~${nearHit.walkMinutes} min walk)</span>` : ''}
           </div>`,
           { direction: 'top' }
         );
 
         marker.on('click', () => {
-          onSelectStation(stop.name);
+          onSelectRef.current(stop.name);
         });
 
         marker.addTo(layer);
@@ -245,7 +284,126 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
         map.fitBounds(L.latLngBounds(routePts), { padding: [35, 35], maxZoom: 14 });
       }
     }
-  }, [city, userGps, nearestStations, selectedSource, selectedDest, activeRoute, liveRider, onSelectStation]);
+
+    // 5. Render dark-UI legible station names right beside nodes
+    const uniqueList = Array.from(uniqueStopsByName.values()).sort((a, b) => {
+      const priority = (st: UniqueMapStop) => {
+        const low = st.name.toLowerCase();
+        if (low === srcLower || low === dstLower) return 6;
+        if (transferStopsSet.has(low)) return 5;
+        if (nearestNames.has(low)) return 4;
+        if (activeStopsSet.has(low)) return 3;
+        if (st.isInterchange || st.isTerminal) return 2;
+        return 1;
+      };
+      return priority(b) - priority(a);
+    });
+
+    const renderLabels = () => {
+      labelsLayer.clearLayers();
+      const bounds = map.getBounds();
+      const placedBoxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
+
+      for (const st of uniqueList) {
+        const stopLower = st.name.toLowerCase();
+        const isSource = stopLower === srcLower;
+        const isDest = stopLower === dstLower;
+        const isTransfer = transferStopsSet.has(stopLower);
+        const isNear = nearestNames.has(stopLower);
+        const onActive = activeStopsSet.has(stopLower);
+        const alwaysPin = isSource || isDest || isTransfer;
+
+        if (!bounds.contains([st.lat, st.lng]) && !alwaysPin) continue;
+
+        const pt = map.latLngToContainerPoint([st.lat, st.lng]);
+        const estWidth = Math.min(180, Math.max(52, st.name.length * 6.3 + 18));
+        const estHeight = 20;
+        const box = {
+          x1: pt.x + 8,
+          y1: pt.y - estHeight / 2,
+          x2: pt.x + 8 + estWidth,
+          y2: pt.y + estHeight / 2,
+        };
+
+        if (!showAllLabels && !alwaysPin) {
+          const collides = placedBoxes.some(
+            (b) => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2)
+          );
+          if (collides) continue;
+        }
+        placedBoxes.push(box);
+
+        const bg = isSource
+          ? 'rgba(6, 78, 59, 0.94)'
+          : isDest
+          ? 'rgba(136, 19, 55, 0.94)'
+          : isTransfer
+          ? 'rgba(120, 53, 15, 0.94)'
+          : 'rgba(2, 6, 23, 0.88)';
+        const border = isSource
+          ? '#34d399'
+          : isDest
+          ? '#fb7185'
+          : isTransfer
+          ? '#fbbf24'
+          : isNear
+          ? '#6ee7b7'
+          : onActive
+          ? st.colorHex
+          : 'rgba(148, 163, 184, 0.45)';
+        const textColor = isSource
+          ? '#a7f3d0'
+          : isDest
+          ? '#fecdd3'
+          : isTransfer
+          ? '#fde68a'
+          : '#f8fafc';
+        const tag = isSource ? 'FROM · ' : isDest ? 'TO · ' : isTransfer ? 'CHANGE · ' : '';
+
+        const labelIcon = L.divIcon({
+          className: 'metro-station-label-icon',
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+          html: `<div style="
+            transform: translate(10px, -50%);
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            background: ${bg};
+            color: ${textColor};
+            border: 1px solid ${border};
+            border-left: 3px solid ${st.colorHex};
+            border-radius: 6px;
+            padding: 2px 6px;
+            font-size: ${alwaysPin ? '11px' : '10px'};
+            font-weight: ${alwaysPin || st.isInterchange ? '700' : '600'};
+            line-height: 1.15;
+            white-space: nowrap;
+            text-shadow: 0 1px 2px #000;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.78);
+            cursor: pointer;
+            pointer-events: auto;
+          ">${tag}${escapeHtml(st.name)}</div>`,
+        });
+
+        const labelMarker = L.marker([st.lat, st.lng], {
+          icon: labelIcon,
+          zIndexOffset: alwaysPin ? 900 : st.isInterchange ? 450 : 200,
+        });
+        labelMarker.on('click', () => {
+          onSelectRef.current(st.name);
+        });
+        labelMarker.addTo(labelsLayer);
+      }
+    };
+
+    renderLabels();
+    map.on('zoomend moveend', renderLabels);
+
+    return () => {
+      map.off('zoomend moveend', renderLabels);
+    };
+  }, [city, userGps, nearestStations, selectedSource, selectedDest, activeRoute, liveRider, showAllLabels]);
 
   // Separate lightweight layer for moving Metro Ride Directional Arrow
   useEffect(() => {
@@ -295,9 +453,21 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
   return (
     <div className="relative w-full h-72 sm:h-96 rounded-2xl overflow-hidden border border-slate-700/80 bg-slate-950 shadow-xl">
       <div ref={containerRef} className="radar-dark-map w-full h-full z-0" />
-      <div className="absolute bottom-2 left-2 z-[400] bg-slate-900/90 backdrop-blur-md border border-slate-700 px-2.5 py-1 rounded-lg text-[10px] text-slate-300 flex items-center gap-2 pointer-events-none">
+      <button
+        type="button"
+        onClick={() => setShowAllLabels((v) => !v)}
+        className={`absolute top-2.5 right-2.5 z-[400] px-2.5 py-1.5 rounded-lg text-[11px] font-bold border backdrop-blur-md transition cursor-pointer shadow-lg ${
+          showAllLabels
+            ? 'bg-amber-500/90 text-slate-950 border-amber-300'
+            : 'bg-slate-900/90 text-slate-100 border-slate-600/80 hover:border-slate-400'
+        }`}
+        title="Switch between auto-spaced labels and showing every station name at once"
+      >
+        {showAllLabels ? 'Names: All On' : 'Names: Smart (Zoom for more)'}
+      </button>
+      <div className="absolute bottom-2 left-2 z-[400] bg-slate-900/90 backdrop-blur-md border border-slate-700 px-2.5 py-1 rounded-lg text-[10px] text-slate-300 flex flex-wrap items-center gap-2 pointer-events-none">
         <span className="inline-flex items-center gap-1">
-          <span className="w-2 h-2 rounded-full bg-emerald-400" /> Near You / Origin
+          <span className="w-2 h-2 rounded-full bg-emerald-400" /> Origin (tap to clear)
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="w-2 h-2 rounded-full bg-amber-400" /> Interchange

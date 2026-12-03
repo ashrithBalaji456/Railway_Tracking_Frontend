@@ -154,3 +154,22 @@
 .radar-dark-map .leaflet-tile-pane {
   filter: invert(100%) hue-rotate(185deg) brightness(92%) contrast(92%);
 }
+
+/* Dark-UI Tooltip styling inside map containers */
+.radar-dark-map .leaflet-tooltip {
+  background: rgba(2, 6, 23, 0.94);
+  color: #f8fafc;
+  border: 1px solid rgba(100, 116, 139, 0.65);
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.72);
+  padding: 5px 8px;
+}
+
+.radar-dark-map .leaflet-tooltip-top::before {
+  border-top-color: rgba(100, 116, 139, 0.65);
+}
+
+.metro-station-label-icon {
+  background: transparent !important;
+  border: none !important;
+}

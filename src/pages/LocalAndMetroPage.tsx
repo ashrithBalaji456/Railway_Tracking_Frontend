@@ -394,7 +394,23 @@ const LocalAndMetroPage: React.FC = () => {
 
   const handleMapStationClick = (stationName: string) => {
     if (rideActive) return;
-    if (!metroFromStation || metroFromStation.toLowerCase() === stationName.toLowerCase()) {
+    const clickedLower = stationName.trim().toLowerCase();
+    const fromLower = metroFromStation.trim().toLowerCase();
+    const toLower = metroToStation.trim().toLowerCase();
+
+    // Clicking an already-selected source or destination deselects it
+    if (fromLower && clickedLower === fromLower) {
+      setMetroFromStation('');
+      setMetroFromDropOpen(false);
+      return;
+    }
+    if (toLower && clickedLower === toLower) {
+      setMetroToStation('');
+      setMetroToDropOpen(false);
+      return;
+    }
+
+    if (!metroFromStation) {
       setMetroFromStation(stationName);
       setMetroFromDropOpen(false);
     } else {

@@ -43,13 +43,103 @@ api.interceptors.response.use(
   }
 );
 
-export const getDisruptions = async (type?: string): Promise<any> => {
-  const url = type && type !== 'ALL' ? `/api/v1/disruptions/exceptions?type=${type}` : '/api/v1/disruptions/exceptions';
-  return api.get(url);
+const DISRUPTIONS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes client-side cache
+const disruptionsMemoryCache = new Map<string, { data: any; fetchedAt: number }>();
+const disruptionsInFlight = new Map<string, Promise<any>>();
+
+function readDisruptionsCache(key: string): { data: any; fetchedAt: number } | null {
+  const mem = disruptionsMemoryCache.get(key);
+  if (mem && Date.now() - mem.fetchedAt < DISRUPTIONS_CACHE_TTL_MS) {
+    return mem;
+  }
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.fetchedAt === 'number' && Date.now() - parsed.fetchedAt < DISRUPTIONS_CACHE_TTL_MS) {
+        disruptionsMemoryCache.set(key, parsed);
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return null;
+}
+
+function writeDisruptionsCache(key: string, data: any): void {
+  const entry = { data, fetchedAt: Date.now() };
+  disruptionsMemoryCache.set(key, entry);
+  try {
+    sessionStorage.setItem(key, JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export const getCachedDisruptionsSnapshot = (type?: string): { data: any; fetchedAt: number } | null => {
+  const key = `rt_disruptions_${type && type !== 'ALL' ? type : 'ALL'}`;
+  return readDisruptionsCache(key);
 };
 
-export const getDisruptionsSummary = async (): Promise<any> => {
-  return api.get('/api/v1/disruptions/summary');
+export const getCachedDisruptionsSummarySnapshot = (): { data: any; fetchedAt: number } | null => {
+  return readDisruptionsCache('rt_disruptions_summary');
+};
+
+export const getDisruptions = async (type?: string, forceRefresh = false): Promise<any> => {
+  const normalizedType = type && type !== 'ALL' ? type : 'ALL';
+  const cacheKey = `rt_disruptions_${normalizedType}`;
+
+  if (!forceRefresh) {
+    const cached = readDisruptionsCache(cacheKey);
+    if (cached) return cached.data;
+
+    const existingReq = disruptionsInFlight.get(cacheKey);
+    if (existingReq) return existingReq;
+  }
+
+  const url =
+    normalizedType !== 'ALL'
+      ? `/api/v1/disruptions/exceptions?type=${normalizedType}`
+      : '/api/v1/disruptions/exceptions';
+
+  const req = api
+    .get(url)
+    .then((res) => {
+      writeDisruptionsCache(cacheKey, res);
+      return res;
+    })
+    .finally(() => {
+      disruptionsInFlight.delete(cacheKey);
+    });
+
+  disruptionsInFlight.set(cacheKey, req);
+  return req;
+};
+
+export const getDisruptionsSummary = async (forceRefresh = false): Promise<any> => {
+  const cacheKey = 'rt_disruptions_summary';
+
+  if (!forceRefresh) {
+    const cached = readDisruptionsCache(cacheKey);
+    if (cached) return cached.data;
+
+    const existingReq = disruptionsInFlight.get(cacheKey);
+    if (existingReq) return existingReq;
+  }
+
+  const req = api
+    .get('/api/v1/disruptions/summary')
+    .then((res) => {
+      writeDisruptionsCache(cacheKey, res);
+      return res;
+    })
+    .finally(() => {
+      disruptionsInFlight.delete(cacheKey);
+    });
+
+  disruptionsInFlight.set(cacheKey, req);
+  return req;
 };
 
 export const getTrainDelayReport = async (trainNumber: string): Promise<any> => {

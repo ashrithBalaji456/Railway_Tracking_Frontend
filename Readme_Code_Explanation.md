@@ -4225,12 +4225,22 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
 ### 26.3. Local Timetable Time Auto-Scroll, Interactive Metro Map, Multi-Route Planner & Android Phone Notifications
 - **Timed Local Auto-Scroll:** In `LocalAndMetroPage.tsx` Station Timetable mode, calculates current IST minutes (`getNowIstMinutes`), highlights the immediate upcoming local/MEMU service (`NEXT`), dims past departures (`Departed`), and auto-scrolls smoothly directly to the current upcoming departure.
 - **Interactive Metro Map & Nearest GPS Detection (`MetroNetworkMap.tsx`, `metroRouter.ts`):**
-  - Uses real station coordinates across Hyderabad (all Red/Blue/Green stations with verified Ameerpet/Parade Ground/MGBS platform numbers `P1–P4`) and major hubs across India's 18+ Metro systems & RRTS.
+  - Uses real station coordinates across Hyderabad (all Red/Blue/Green stations with verified Ameerpet/Parade Ground/MGBS platform numbers `P1–P4`) and India's 18 Metro systems & RRTS.
   - Detects nearby metro stations via GPS (`findNearestMetroStations`) — e.g. highlighting `Secunderabad East` and `Secunderabad West` — and populates the selected Source on tap.
   - `findMetroRoutes()` computes **Fewest Exchanges**, **Fastest Route**, and **Alternate Route** options with estimated travel time, fare, terminal heading, and step-by-step platform interchange directions.
 - **Live Metro Ride Companion & Capacitor Phone Notifications (`nativeAlarmBridge.ts` & `NativeAlarmPlugin.java`):**
   - **Board & Track Live** renders a moving directional arrow (`LiveMetroRiderMarker`) rotated along the active track corridor via continuous GPS `watchPosition` + underground station pace fallback.
   - Fires **1-stop warnings**, **DEBOARD NOW** interchange instructions, and **Destination Reached** alerts both in-app (`rail-notification` toast + `alarmAudioService`) and directly to the Android phone status shade via `sendPhoneNotification(...)` backed by `NativeAlarmPlugin.sendTestNotification` (`NotificationCompat.BigTextStyle` + distinct IDs) and synced via `npx cap sync android`.
+
+### 26.4. Disruptions Client Cache, Full 854-Station Indian Metro Dataset & Dark-UI Node Labels
+- **10-Minute Client Cache for Alerts / Disruptions (`src/services/api.ts` & `src/pages/DisruptionsPage.tsx`):**
+  - `getDisruptions(type?, forceRefresh?)` and `getDisruptionsSummary(forceRefresh?)` use `disruptionsMemoryCache`, `sessionStorage`, and `disruptionsInFlight` promise deduplication with a 10-minute TTL (`DISRUPTIONS_CACHE_TTL_MS`).
+  - `DisruptionsPage.tsx` initializes state synchronously from `getCachedDisruptionsSnapshot()` and `getCachedDisruptionsSummarySnapshot()`, eliminating reload spinners and redundant API requests when switching away from `/disruptions` and returning; includes a `Cached` timestamp badge and `forceRefresh = true` on the manual **Refresh** button.
+- **Full 854-Station / 18-City Operational Metro Dataset (`src/data/metroSystemsData.ts`):**
+  - Expanded from 252 stops to **854 stations** covering all 18 operational Indian Metro & Namo Bharat RRTS cities (`Delhi NCR` incl. all DMRC lines, separated Yamuna Bank–Vaishali & Kirti Nagar branches, Gurgaon Rapid Metro & Noida Aqua Line; `Mumbai & Navi Mumbai` incl. Lines 1, 2A, 7, 3 Aqua & Navi Mumbai; `Bengaluru` Purple, Green, Yellow & Pink priority; `Kolkata` Blue, Green, Purple, Orange & Yellow; `Chennai`; `Hyderabad`; `Pune`; `Ahmedabad & Gandhinagar` incl. GIFT City branch; `Kochi`; `Lucknow`; `Nagpur`; `Jaipur`; `Kanpur`; `Agra`; `Indore`; `Patna`; `Bhopal`; and `Delhi–Meerut RRTS`).
+- **Dark-UI Map Node Labels & Click-to-Deselect (`MetroNetworkMap.tsx`, `LocalAndMetroPage.tsx`, `src/index.css`):**
+  - Clicking an already-selected Origin or Destination node in `handleMapStationClick` now deselects it (`''`).
+  - Renders interactive dark-slate station name pills directly beside nodes (`FROM ·`, `TO ·`, `CHANGE ·`, plus high-contrast dark-UI pills with line-color left borders), with a **`Names: Smart (Zoom for more)` / `Names: All On`** toggle and dark-styled Leaflet tooltips (`.radar-dark-map .leaflet-tooltip`).
 
 
 
