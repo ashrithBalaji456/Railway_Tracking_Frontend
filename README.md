@@ -367,7 +367,8 @@ src/
 │   ├── ProtectedRoute.tsx # Route authentication guard
 │   ├── RailAiWidget.tsx   # Floating interactive Gemini AI Assistant chatbot
 │   ├── RecentSearchesBar.tsx # Quick-tap search query chips
-│   └── RecentSearchesDropdown.tsx # Full recent searches management overlay
+│   ├── RecentSearchesDropdown.tsx # Full recent searches management overlay
+│   └── TrainRouteMiniMap.tsx # Liquid-glass train route mini-map (supports online + zero-internet GPS mode)
 ├── context/
 │   └── LanguageContext.tsx # Multi-language transliteration & localization provider
 ├── pages/
@@ -382,7 +383,7 @@ src/
 │   ├── Register.tsx       # Account creation & registration
 │   ├── SearchHistoryPage.tsx # Synced user search records
 │   ├── StationExplorer.tsx# Station live boards (arrivals/departures)
-│   ├── TrainDetails.tsx   # Live timetable with auto-scroll to active train location, liquid-glass HUD, fares & alarms
+│   ├── TrainDetails.tsx   # Live timetable with mini-map, offline GPS drawer toggle, non-running schedule banner & auto-scroll
 │   └── TrainsBetweenStations.tsx # Typing-triggered station search, Popular Corridors & direct/connecting results
 ├── services/
 │   ├── api.ts             # Axios client, interceptors, 10-min disruptions cache & getViewportRadar
@@ -396,6 +397,8 @@ src/
     ├── alarmAudioService.ts # Web Audio alarms, WakeLock & native sound bridge
     ├── metroRouter.ts     # GPS nearest metro finder & multi-route planner (Fewest Exchanges & Fastest / Alternate)
     ├── nativeAlarmBridge.ts # Capacitor NativeAlarm JNI wrapper (incl. sendPhoneNotification)
+    ├── offlineGpsTrainTracker.ts # Offline route coordinate resolver & GPS-to-track snapper (zero internet)
+    ├── runningDaysUtils.ts # Running-days schedule parser & prev/next operating date calculator
     ├── stationSearchHelper.ts # Local catalog + 24h backend train sync hydration
     └── transliteration.ts# Multi-script Indian language transliteration engine
 ```

@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ArrowLeft, AlertTriangle, Play, Navigation, Heart, Bell, Train, ChevronDown, TrendingUp, CreditCard, Clock, X, ArrowLeftRight, Info, Sparkles, Zap, Search, Check, RotateCw, MessageSquare, Mail, Gauge, MapPin, Route } from 'lucide-react';
+import { ArrowRight, ArrowLeft, AlertTriangle, Play, Navigation, Heart, Bell, Train, ChevronDown, ChevronLeft, ChevronRight, Calendar, TrendingUp, CreditCard, Clock, X, ArrowLeftRight, Info, Sparkles, Zap, Search, Check, RotateCw, MessageSquare, Mail, Gauge, MapPin, Route, Satellite } from 'lucide-react';
+import { evaluateTrainRunningSchedule, parseActiveWeekdaysMask } from '../utils/runningDaysUtils';
 import DisruptionAlertModal from '../components/DisruptionAlertModal';
 import FoodOnTrackModal from '../components/FoodOnTrackModal';
+import TrainRouteMiniMap from '../components/TrainRouteMiniMap';
 import api, { getTrainDelayReport } from '../services/api';
 import type { TrainDelayReport } from '../types';
 import { useLanguage } from '../context/LanguageContext';
@@ -19,6 +21,13 @@ import customAlarmSoundService from '../utils/customAlarmSoundService';
 import whatsappShareService from '../utils/whatsappShareService';
 import webNotificationService from '../utils/webNotificationService';
 import { updateNativeTrainDistance } from '../utils/nativeAlarmBridge';
+import {
+  resolveRouteStationsWithCoords,
+  saveOfflineTrainSnapshot,
+  loadOfflineTrainSnapshot,
+  snapGpsToTrainRoute,
+  type GpsRouteSnapResult,
+} from '../utils/offlineGpsTrainTracker';
 
 interface StationSelectorDropdownProps {
   label: string;
@@ -231,6 +240,14 @@ export default function TrainDetails() {
   const [liveStatus, setLiveStatus] = useState<any>(null);
   
   const [showLive, setShowLive] = useState(false);
+  const [showMiniMap, setShowMiniMap] = useState(true);
+  const [onboardGpsActive, setOnboardGpsActive] = useState(false);
+  const [insideTrainDockOpen, setInsideTrainDockOpen] = useState(false);
+  const [gpsSnap, setGpsSnap] = useState<GpsRouteSnapResult | null>(null);
+  const [gpsError, setGpsError] = useState('');
+  const [usingOfflineCache, setUsingOfflineCache] = useState(false);
+  const gpsWatchIdRef = useRef<number | null>(null);
+  const serverLiveStatusRef = useRef<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [routeError, setRouteError] = useState('');
@@ -366,16 +383,30 @@ export default function TrainDetails() {
     }
   }, [selectedJourneyDate]);
 
+  const scheduleStatus = useMemo(
+    () =>
+      evaluateTrainRunningSchedule(
+        train?.runningDays || route?.runningDays,
+        selectedJourneyDate
+      ),
+    [train?.runningDays, route?.runningDays, selectedJourneyDate]
+  );
+
   const trainRunsOnDay = (dayShort: string) => {
-    if (!train?.runningDays) return true;
-    const raw = String(train.runningDays).toUpperCase();
-    const dUpper = dayShort.toUpperCase();
-    if (raw.includes('DAILY') || raw.includes('ALL')) return true;
-    if (raw.includes(dUpper)) return true;
-    const dayIndexMap: Record<string, number> = { SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6 };
-    const idx = dayIndexMap[dUpper];
-    if (idx !== undefined && raw.includes(String(idx + 1))) return true;
-    return false;
+    const rawDays = train?.runningDays || route?.runningDays;
+    const { known, mask } = parseActiveWeekdaysMask(rawDays);
+    if (!known) return true;
+    const dayIndexMap: Record<string, number> = {
+      SUN: 0,
+      MON: 1,
+      TUE: 2,
+      WED: 3,
+      THU: 4,
+      FRI: 5,
+      SAT: 6,
+    };
+    const idx = dayIndexMap[dayShort.toUpperCase()];
+    return idx !== undefined ? mask[idx] : true;
   };
 
   const totalHalts = useMemo(() => {
@@ -480,6 +511,102 @@ export default function TrainDetails() {
   const requestSeqRef = useRef<number>(0);
   const activeTrainRowRef = useRef<HTMLDivElement | null>(null);
   const autoScrolledKeyRef = useRef<string>('');
+
+  const resolvedRouteStations = useMemo(
+    () => resolveRouteStationsWithCoords(route?.stations || []),
+    [route?.stations]
+  );
+
+  const handleToggleInsideTrain = () => {
+    if (onboardGpsActive) {
+      // Turning OFF -> stop GPS watch and resume normal server API tracking
+      setOnboardGpsActive(false);
+      setGpsSnap(null);
+      setGpsError('');
+      if (serverLiveStatusRef.current) {
+        setLiveStatus(serverLiveStatusRef.current);
+      }
+      fetchLiveStatus(false);
+    } else {
+      // Turning ON -> stash current API live status (if any) and switch to offline GPS satellite mode
+      if (liveStatus && liveStatus.sourceMode !== 'OFFLINE_GPS') {
+        serverLiveStatusRef.current = liveStatus;
+      }
+      setOnboardGpsActive(true);
+    }
+  };
+
+  // Offline / Onboard Satellite GPS tracking (works without internet using cached route + GPS)
+  useEffect(() => {
+    if (!onboardGpsActive) {
+      if (gpsWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+        gpsWatchIdRef.current = null;
+      }
+      setGpsSnap(null);
+      setGpsError('');
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      setGpsError('GPS location hardware is unavailable on this device.');
+      setOnboardGpsActive(false);
+      return;
+    }
+
+    if (resolvedRouteStations.length === 0) {
+      setGpsError('Route station coordinates are not loaded yet.');
+      return;
+    }
+
+    setShowLive(true);
+    setShowMiniMap(true);
+    setGpsError('');
+
+    const onFix = (pos: GeolocationPosition) => {
+      const snapped = snapGpsToTrainRoute(
+        resolvedRouteStations,
+        pos.coords.latitude,
+        pos.coords.longitude,
+        pos.coords.speed,
+        pos.coords.heading
+      );
+      if (!snapped) return;
+      setGpsSnap(snapped);
+      setLiveStatus(snapped.liveStatus);
+      setLiveError('');
+      setGpsError('');
+      if (snapped.interpolatedDistanceKm > 0) {
+        updateNativeTrainDistance(snapped.interpolatedDistanceKm);
+      }
+    };
+
+    const onErr = (err: GeolocationPositionError) => {
+      if (err.code === err.PERMISSION_DENIED) {
+        setGpsError('Location permission denied. Enable GPS access to track offline.');
+        setOnboardGpsActive(false);
+      } else {
+        setGpsError('Searching for GPS satellites (move near window if inside coach)...');
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(onFix, onErr, {
+      enableHighAccuracy: true,
+      timeout: 12000,
+    });
+    gpsWatchIdRef.current = navigator.geolocation.watchPosition(onFix, onErr, {
+      enableHighAccuracy: true,
+      maximumAge: 3000,
+      timeout: 15000,
+    });
+
+    return () => {
+      if (gpsWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+        gpsWatchIdRef.current = null;
+      }
+    };
+  }, [onboardGpsActive, resolvedRouteStations]);
 
   const bubbleStationCode = (() => {
     if (!liveStatus) return null;
@@ -1444,11 +1571,14 @@ export default function TrainDetails() {
       setRouteError('');
       setLiveStatus(null);
       setLiveError('');
+      setUsingOfflineCache(false);
+      let loadedTrainObj: any = null;
       try {
         const url = `/api/v1/trains/${trainNumber}` + (selectedJourneyDate ? `?journeyDate=${selectedJourneyDate}` : '');
         const detailsResponse: any = await api.get(url);
         if (currentSeq !== requestSeqRef.current) return;
         if (detailsResponse.success && detailsResponse.data) {
+          loadedTrainObj = detailsResponse.data;
           setTrain(detailsResponse.data);
           const t = detailsResponse.data;
           const routeSubtitle = (t.sourceStation && t.destinationStation)
@@ -1463,6 +1593,15 @@ export default function TrainDetails() {
         }
       } catch (err: any) {
         if (currentSeq !== requestSeqRef.current) return;
+        const offlineSnap = loadOfflineTrainSnapshot(trainNumber);
+        if (offlineSnap) {
+          setTrain(offlineSnap.train);
+          setRoute(offlineSnap.route);
+          setUsingOfflineCache(true);
+          setShowMiniMap(true);
+          setLoading(false);
+          return;
+        }
         try {
           const liveUrl = `/api/v1/trains/${trainNumber}/live` + (selectedJourneyDate ? `?journeyDate=${selectedJourneyDate}` : '');
           const liveResponse: any = await api.get(liveUrl);
@@ -1483,6 +1622,7 @@ export default function TrainDetails() {
               duration: null,
               runningDays: 'Live data only',
             };
+            loadedTrainObj = liveTrain;
             setTrain(liveTrain);
             searchHistoryService.addSearch({
               type: 'TRAIN',
@@ -1510,18 +1650,27 @@ export default function TrainDetails() {
         const routeUrl = `/api/v1/trains/${trainNumber}/route` + (selectedJourneyDate ? `?journeyDate=${selectedJourneyDate}` : '');
         const routeResponse: any = await api.get(routeUrl);
         if (currentSeq !== requestSeqRef.current) return;
-        if (routeResponse.success) {
-          setRoute(routeResponse.data);
-          if (routeResponse.data && routeResponse.data.coachPosition) {
-            const list = routeResponse.data.coachPosition.split('-');
+        if (routeResponse.success && routeResponse.data) {
+          const enrichedStations = resolveRouteStationsWithCoords(routeResponse.data.stations || []);
+          const enrichedRoute = { ...routeResponse.data, stations: enrichedStations };
+          setRoute(enrichedRoute);
+          saveOfflineTrainSnapshot(trainNumber, loadedTrainObj || train, enrichedRoute);
+          if (enrichedRoute.coachPosition) {
+            const list = enrichedRoute.coachPosition.split('-');
             const firstCoach = list.find((c: string) => c !== 'ENG');
             if (firstCoach) setSelectedCoach(firstCoach);
           }
         }
       } catch (err: any) {
         if (currentSeq !== requestSeqRef.current) return;
-        setRoute(null);
-        setRouteError(err.message || 'RailRadar route data is not available for this train right now.');
+        const offlineSnap = loadOfflineTrainSnapshot(trainNumber);
+        if (offlineSnap) {
+          setRoute(offlineSnap.route);
+          setUsingOfflineCache(true);
+        } else {
+          setRoute(null);
+          setRouteError(err.message || 'RailRadar route data is not available for this train right now.');
+        }
       } finally {
         if (currentSeq === requestSeqRef.current) {
           setLoading(false);
@@ -1534,6 +1683,7 @@ export default function TrainDetails() {
         const liveRes: any = await api.get(liveUrl);
         if (currentSeq !== requestSeqRef.current) return;
         if (liveRes && liveRes.success && liveRes.data) {
+          serverLiveStatusRef.current = liveRes.data;
           setLiveStatus(liveRes.data);
           setShowLive(true);
         }
@@ -1604,6 +1754,7 @@ export default function TrainDetails() {
       const response: any = await api.get(liveUrl);
       if (currentSeq !== requestSeqRef.current) return;
       if (response && response.success && response.data) {
+        serverLiveStatusRef.current = response.data;
         setLiveStatus(response.data);
         setShowLive(true);
         setLiveError('');
@@ -1842,6 +1993,7 @@ export default function TrainDetails() {
 
   const renderRunningDaysList = (runDaysString: string | undefined) => {
     if (!runDaysString) return null;
+    const { mask } = parseActiveWeekdaysMask(runDaysString);
     const daysMap = [
       { key: 'sun', label: 'S' },
       { key: 'mon', label: 'M' },
@@ -1851,14 +2003,13 @@ export default function TrainDetails() {
       { key: 'fri', label: 'F' },
       { key: 'sat', label: 'S' }
     ];
-    const normalized = runDaysString.toLowerCase();
-    
+
     return (
       <div className="flex items-center space-x-1.5 bg-slate-950/50 px-2.5 py-1 rounded-md border border-white/5">
         <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Runs:</span>
         <div className="flex items-center space-x-1">
           {daysMap.map((d, i) => {
-            const isActive = normalized.includes(d.key) || normalized.includes('daily') || normalized.includes('all') || normalized.includes('live data');
+            const isActive = mask[i];
             return (
               <span
                 key={i}
@@ -1966,6 +2117,62 @@ export default function TrainDetails() {
           <span>Back to Previous Page</span>
         </button>
       </div>
+
+      {/* Non-Running Day Schedule Notice (Top Banner) */}
+      {scheduleStatus.hasScheduleInfo && !scheduleStatus.runsOnSelectedDate && (
+        <div className="liquid-glass border-amber-400/50 bg-amber-950/40 text-amber-100 px-4 py-3.5 rounded-2xl shadow-lg space-y-2.5 animate-fadeIn">
+          <div className="flex items-start gap-2.5">
+            <div className="p-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 shrink-0">
+              <Calendar className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs sm:text-sm font-extrabold text-amber-200">
+                Train {train?.trainNumber || trainNumber} is NOT running on {scheduleStatus.selectedDateFormatted}
+              </div>
+              <div className="text-[11px] text-amber-200/80 mt-0.5">
+                Runs only on: <strong className="text-white">{scheduleStatus.activeDayLabels.join(' • ')}</strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {scheduleStatus.previousRun && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedJourneyDate(scheduleStatus.previousRun!.dateStr);
+                  setSearchParams({ journeyDate: scheduleStatus.previousRun!.dateStr }, { replace: true });
+                }}
+                className="px-3 py-1.5 rounded-xl bg-slate-950/70 hover:bg-slate-900 border border-amber-400/35 text-xs font-bold text-slate-100 flex items-center gap-1.5 cursor-pointer transition"
+                title="Switch to previous running date"
+              >
+                <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>
+                  Previously ran on: <strong className="text-amber-300">{scheduleStatus.previousRun.formattedDate}</strong>{' '}
+                  <span className="text-[10px] text-slate-400">({scheduleStatus.previousRun.relativeLabel})</span>
+                </span>
+              </button>
+            )}
+            {scheduleStatus.nextRun && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedJourneyDate(scheduleStatus.nextRun!.dateStr);
+                  setSearchParams({ journeyDate: scheduleStatus.nextRun!.dateStr }, { replace: true });
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-400/45 text-xs font-bold text-emerald-100 flex items-center gap-1.5 cursor-pointer transition"
+                title="Switch to next running date"
+              >
+                <ArrowRight className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span>
+                  Next runs on: <strong className="text-emerald-300">{scheduleStatus.nextRun.formattedDate}</strong>{' '}
+                  <span className="text-[10px] text-emerald-200/80">({scheduleStatus.nextRun.relativeLabel})</span>
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Clean Red Disruption Alert Banner (matching official live tracking layout) */}
       {!dismissDisruptionBanner && disruptionBannerText && (
@@ -2157,7 +2364,9 @@ export default function TrainDetails() {
                 const isSelectedDay = currentDayOfWeekShort.toLowerCase() === day.toLowerCase();
 
                 let pillClass = "bg-[#182032] text-slate-300 border border-slate-700/50";
-                if (isSelectedDay) {
+                if (isSelectedDay && !runs) {
+                  pillClass = "bg-rose-600/30 text-rose-200 font-bold border border-rose-500/60 line-through";
+                } else if (isSelectedDay) {
                   pillClass = "bg-blue-600 text-white font-bold shadow-md shadow-blue-600/30 border border-blue-500";
                 } else if (!runs) {
                   pillClass = "bg-[#121624] text-slate-600 border border-slate-800/40 opacity-40";
@@ -3202,9 +3411,30 @@ export default function TrainDetails() {
                 className="bg-transparent text-slate-200 border-none outline-none font-bold text-xs [color-scheme:dark] cursor-pointer"
               />
             </div>
+            {/* Mini-Map Visibility Toggle */}
+            {resolvedRouteStations.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowMiniMap((v) => !v)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all inline-flex items-center space-x-1.5 cursor-pointer ${
+                  showMiniMap
+                    ? 'bg-indigo-600/30 border-indigo-400/60 text-indigo-200 shadow-sm'
+                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600'
+                }`}
+                title="Toggle Route Mini-Map"
+              >
+                <MapPin className="h-3 w-3 text-indigo-300" />
+                <span>{showMiniMap ? 'Hide Map' : 'Mini-Map'}</span>
+              </button>
+            )}
             {/* Manual Refresh Button (respects 100 req/month free quota) */}
             <button
-              onClick={() => fetchLiveStatus(true)}
+              onClick={() => {
+                if (onboardGpsActive) {
+                  setOnboardGpsActive(false);
+                }
+                fetchLiveStatus(true);
+              }}
               disabled={isRefreshingLive || refreshCooldown > 0}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all inline-flex items-center space-x-1.5 cursor-pointer ${
                 refreshCooldown > 0
@@ -3261,6 +3491,57 @@ export default function TrainDetails() {
               </span>
             </div>
           </div>
+        )}
+
+        {/* Offline Cached Route / Onboard GPS Satellite Status Banner */}
+        {(usingOfflineCache || onboardGpsActive || gpsError) && (
+          <div className="space-y-2">
+            {usingOfflineCache && (
+              <div className="bg-emerald-950/40 border border-emerald-500/35 text-emerald-200 text-xs px-3 py-2 rounded-lg flex items-center justify-between gap-2">
+                <span>
+                  Offline Saved Route Loaded • Turn on <strong>Track via GPS (No Internet)</strong> inside the train for live tracking without mobile data.
+                </span>
+              </div>
+            )}
+            {onboardGpsActive && gpsSnap && (
+              <div className={`text-xs px-3 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
+                gpsSnap.isOffTrack
+                  ? 'bg-amber-950/50 border-amber-500/50 text-amber-200'
+                  : 'bg-emerald-950/60 border-emerald-500/50 text-emerald-100'
+              }`}>
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Satellite className="w-3.5 h-3.5 text-emerald-300 animate-pulse" />
+                  {gpsSnap.lastLocationInfo} • {gpsSnap.speedKmph} km/h
+                  {gpsSnap.isOffTrack && ` (${gpsSnap.distanceFromTrackKm} km away from route corridor)`}
+                </span>
+                <span className="text-[11px] font-bold text-emerald-300">
+                  {gpsSnap.interpolatedDistanceKm} km •{' '}
+                  {gpsSnap.estimatedDelayMinutes > 0
+                    ? `Est. +${gpsSnap.estimatedDelayMinutes}m late`
+                    : 'On Schedule'}
+                </span>
+              </div>
+            )}
+            {gpsError && (
+              <div className="bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs px-3 py-2 rounded-lg">
+                {gpsError}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Interactive Liquid-Glass Live Route Mini-Map (works both Online and Offline GPS) */}
+        {showMiniMap && resolvedRouteStations.length > 0 && (
+          <TrainRouteMiniMap
+            trainNumber={trainNumber || train?.trainNumber || ''}
+            trainName={train?.trainName}
+            stations={resolvedRouteStations}
+            bubbleStationCode={bubbleStationCode}
+            liveStatus={liveStatus}
+            gpsSnap={gpsSnap}
+            onboardGpsActive={onboardGpsActive}
+            armedAlarmCodes={armedAlarms.map((a) => a.stationCode)}
+          />
         )}
 
         {liveError && (
@@ -4028,10 +4309,99 @@ export default function TrainDetails() {
           </div>
         </div>
       )}
+      {/* Floating Bottom-Right Edge Arrow + Collapsible Liquid-Glass "Are you inside the train?" Pill */}
+      {resolvedRouteStations.length > 0 && (
+        <div
+          className={`fixed ${
+            showLive && liveStatus
+              ? 'bottom-[calc(5.85rem+env(safe-area-inset-bottom,0px))] sm:bottom-6'
+              : 'bottom-[max(1rem,env(safe-area-inset-bottom,1rem))]'
+          } right-0 z-40 flex items-center`}
+        >
+          {!insideTrainDockOpen ? (
+            <button
+              type="button"
+              onClick={() => setInsideTrainDockOpen(true)}
+              aria-label="Open onboard GPS train tracking toggle"
+              className={`liquid-glass-pill border-r-0 rounded-l-2xl rounded-r-none px-2 py-2.5 flex items-center gap-1 cursor-pointer transition-all shadow-2xl ${
+                onboardGpsActive
+                  ? 'border-emerald-400/75 shadow-[0_0_20px_rgba(16,185,129,0.5)]'
+                  : 'hover:border-white/40'
+              }`}
+              title="Open 'Are you inside the train?' GPS mode"
+            >
+              <ChevronLeft
+                className={`w-4 h-4 ${
+                  onboardGpsActive ? 'text-emerald-300' : 'text-slate-200'
+                }`}
+              />
+              <Satellite
+                className={`w-3.5 h-3.5 ${
+                  onboardGpsActive ? 'text-emerald-300 animate-pulse' : 'text-sky-300'
+                }`}
+              />
+            </button>
+          ) : (
+            <div
+              className={`liquid-glass-pill mr-2 sm:mr-4 rounded-2xl p-1 flex items-center gap-1 shadow-2xl transition-all ${
+                onboardGpsActive
+                  ? 'border-emerald-400/70 shadow-[0_0_22px_rgba(16,185,129,0.45)]'
+                  : ''
+              }`}
+            >
+              <button
+                type="button"
+                onClick={handleToggleInsideTrain}
+                role="switch"
+                aria-checked={onboardGpsActive}
+                className="px-2.5 py-1.5 rounded-xl flex items-center gap-2.5 cursor-pointer"
+                title="Toggle ON inside the train to track offline via GPS; turn OFF to use normal API updates"
+              >
+                <Satellite
+                  className={`w-4 h-4 shrink-0 ${
+                    onboardGpsActive ? 'text-emerald-300 animate-pulse' : 'text-slate-300'
+                  }`}
+                />
+                <div className="text-left leading-tight">
+                  <div className="text-[11px] font-extrabold text-white whitespace-nowrap">
+                    Are you inside the train?
+                  </div>
+                  <div
+                    className={`text-[9px] font-bold ${
+                      onboardGpsActive ? 'text-emerald-300' : 'text-slate-400'
+                    }`}
+                  >
+                    {onboardGpsActive ? 'ON • GPS (No Internet)' : 'OFF • Normal API'}
+                  </div>
+                </div>
+                <span
+                  className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                    onboardGpsActive
+                      ? 'bg-emerald-500 justify-end shadow-[0_0_10px_#10b981]'
+                      : 'bg-slate-700 justify-start'
+                  }`}
+                >
+                  <span className="w-4 h-4 rounded-full bg-white shadow" />
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInsideTrainDockOpen(false)}
+                aria-label="Collapse onboard GPS toggle"
+                className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                title="Hide toggle back to edge arrow"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Live Status Bottom Banner */}
       {showLive && liveStatus && (
         <>
-          <div className="h-24 shrink-0" aria-hidden="true" />
+          <div className="h-36 sm:h-24 shrink-0" aria-hidden="true" />
           <div className="liquid-glass fixed bottom-[max(1rem,env(safe-area-inset-bottom,1rem))] left-1/2 -translate-x-1/2 max-w-md w-[92%] p-3.5 rounded-2xl shadow-2xl z-40 flex items-center justify-between gap-3 animate-slide-up">
             <button
               type="button"

@@ -4255,6 +4255,17 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
 - **Unobstructed Train Tracking View (`App.tsx`):** `AppLayout` detects `isTrainTrackingPage = location.pathname.startsWith('/trains/')` and hides `<BottomNavDock />` plus its spacer so the floating **Current Position** card sits cleanly at the bottom of the screen without overlap.
 - **Auto-Scroll to Active Train Location (`TrainDetails.tsx`):** Attaches `activeTrainRowRef` to the active station row (`isTrainHere` on halts, `isTrainAtPassStation` on expanded non-stopping rows, or `!isExpanded && isTrainInBlock` on collapsed sections) and smoothly centers it via `scrollIntoView({ behavior: 'smooth', block: 'center' })` once live telemetry resolves, while making the `.liquid-glass` bottom **Current Position** banner tap-to-center.
 
+### 26.7. In-Page Route Mini-Map, Offline GPS Inside-Train Mode & Non-Running Schedule Banner (`TrainDetails.tsx`)
+- **Offline Coordinate Resolution & GPS Track Snapping (`src/utils/offlineGpsTrainTracker.ts`):**
+  - `resolveRouteStationsWithCoords()` populates every train station coordinate using backend API telemetry, the bundled 8,705-station `stationCoordinates.json` catalog, and distance-proportional linear interpolation for intermediate pass-through stops, persisting up to 12 train snapshots offline in `localStorage` (`saveOfflineTrainSnapshot` / `loadOfflineTrainSnapshot`).
+  - `snapGpsToTrainRoute()` projects phone GPS coordinates (`navigator.geolocation.watchPosition`) onto the closest track corridor segment to derive live speed (`km/h`), track distance (`km`, fed into `updateNativeTrainDistance` for Android alarms), heading bearing, estimated schedule delay, and synthetic station statuses (`DEPARTED` / `AT_STATION` / `UPCOMING`) with zero internet calls.
+- **Liquid-Glass Route Mini-Map (`src/components/TrainRouteMiniMap.tsx`):**
+  - Renders inside `TrainDetails` (expandable compact ↔ tall view with **Locate Train** button), displaying passed stretches in glowing emerald, upcoming corridors as 3-layer `.metro-glow-flow` sky-cyan beams with sampled directional chevrons, frosted station labels, and a moving GPS/Live directional arrow.
+- **Right-Edge Arrow Drawer Toggle (`TrainDetails.tsx`, `RailAiWidget.tsx`):**
+  - A compact frosted arrow tab docked flush to the right bottom edge (`insideTrainDockOpen`) slides open the **`Are you inside the train?`** liquid-glass pill toggle (`ON • GPS (No Internet)` ↔ `OFF • Normal API` restoring `serverLiveStatusRef` and resuming normal API fetches); `RailAiWidget.tsx` shifts upward on `/trains/*` to avoid overlap.
+- **Non-Running Day Advisory (`src/utils/runningDaysUtils.ts`, `TrainDetails.tsx`):**
+  - `parseActiveWeekdaysMask()` & `evaluateTrainRunningSchedule()` handle weekday CSV strings (`"Mon,Wed,Fri"`), 7-bit flags, and numeric day lists. When the selected journey date is not an operating day, a top amber liquid-glass banner warns the user and shows clickable **`Previously ran on`** and **`Next runs on`** date buttons.
+
 
 
 

@@ -370,8 +370,16 @@ export default function RailAiWidget() {
     return null;
   }
 
+  const isTrainPage = location.pathname.startsWith('/trains/');
+
   return (
-    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] right-3 sm:bottom-24 sm:right-6 z-50 flex flex-col items-end">
+    <div
+      className={`fixed right-3 sm:right-6 z-50 flex flex-col items-end ${
+        isTrainPage
+          ? 'bottom-[calc(9.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
+          : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
+      }`}
+    >
       {/* Floating Chat Bubble Button */}
       {!isOpen && (
         <button
