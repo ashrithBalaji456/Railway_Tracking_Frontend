@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import Navbar from './components/Navbar';
+import BottomNavDock from './components/BottomNavDock';
 import Footer from './components/Footer';
 import Home from './pages/Home';
 import Login from './pages/Login';
@@ -78,6 +79,8 @@ export default function App() {
           </main>
 
           <Footer />
+          <div className="h-20 sm:h-24 shrink-0" aria-hidden="true" />
+          <BottomNavDock />
           <RailAiWidget />
           <InAppNotificationToast />
           <PermissionPromptBanner />
