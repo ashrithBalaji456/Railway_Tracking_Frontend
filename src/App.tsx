@@ -11,6 +11,7 @@ import Register from './pages/Register';
 import ForgotPassword from './pages/ForgotPassword';
 import StationExplorer from './pages/StationExplorer';
 import TrainDetails from './pages/TrainDetails';
+import TrainFullDelay from './pages/TrainFullDelay';
 import MapTracker from './pages/MapTracker';
 import ProtectedRoute from './components/ProtectedRoute';
 import Favorites from './pages/Favorites';
@@ -63,6 +64,7 @@ function AppLayout({
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/stations" element={<StationExplorer />} />
           <Route path="/trains/:trainNumber" element={<TrainDetails />} />
+          <Route path="/trains/:trainNumber/delay" element={<TrainFullDelay />} />
           <Route path="/map" element={<MapTracker />} />
           <Route path="/favorites" element={<ProtectedRoute><Favorites /></ProtectedRoute>} />
           <Route path="/alerts" element={<ProtectedRoute><Favorites /></ProtectedRoute>} />

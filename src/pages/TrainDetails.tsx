@@ -12,7 +12,7 @@ import { translateName } from '../utils/transliteration';
 import { getStationDisplayName } from '../utils/stationUtils';
 import { searchHistoryService } from '../services/searchHistoryService';
 import { getStationGastronomyBadge, type StationDelicacy } from '../data/stationGastronomy';
-import { getDepartedWindowInfo, formatDelayDisplay } from '../utils/liveStatusUtils';
+import { getDepartedWindowInfo, formatDelayDisplay, formatDelayInHours } from '../utils/liveStatusUtils';
 import StationWakeUpAlarmModal, { type WakeUpAlarmConfig } from '../components/StationWakeUpAlarmModal';
 import multiAlarmManager from '../utils/multiAlarmManager';
 import RingingAlarmOverlay from '../components/RingingAlarmOverlay';
@@ -35,6 +35,11 @@ import {
   snapGpsToTrainRoute,
   type GpsRouteSnapResult,
 } from '../utils/offlineGpsTrainTracker';
+import {
+  saveTrainSnapshotForDelayView,
+  consumeTrainReturnSnapshot,
+  type TrainReturnSnapshot,
+} from '../utils/trainNavigationCache';
 
 interface StationSelectorDropdownProps {
   label: string;
@@ -239,14 +244,24 @@ export default function TrainDetails() {
     const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
     return dt.toISOString().slice(0, 10);
   };
-  const dateParam = searchParams.get('journeyDate') || searchParams.get('date') || getTodayDateString();
-  const [selectedJourneyDate, setSelectedJourneyDate] = useState(dateParam);
+  const returnSnapRef = useRef<TrainReturnSnapshot | null>(null);
+  const returnSnapTrainRef = useRef<string | null>(null);
+  if (trainNumber && returnSnapTrainRef.current !== trainNumber) {
+    returnSnapTrainRef.current = trainNumber;
+    returnSnapRef.current = consumeTrainReturnSnapshot(trainNumber);
+  }
+  const initialSnap = returnSnapRef.current;
 
-  const [train, setTrain] = useState<any>(null);
-  const [route, setRoute] = useState<any>(null);
-  const [liveStatus, setLiveStatus] = useState<any>(null);
+  const dateParam = searchParams.get('journeyDate') || searchParams.get('date') || getTodayDateString();
+  const [selectedJourneyDate, setSelectedJourneyDate] = useState(
+    initialSnap?.selectedJourneyDate || dateParam
+  );
+
+  const [train, setTrain] = useState<any>(() => initialSnap?.train ?? null);
+  const [route, setRoute] = useState<any>(() => initialSnap?.route ?? null);
+  const [liveStatus, setLiveStatus] = useState<any>(() => initialSnap?.liveStatus ?? null);
   
-  const [showLive, setShowLive] = useState(false);
+  const [showLive, setShowLive] = useState<boolean>(() => Boolean(initialSnap?.showLive));
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [onboardGpsActive, setOnboardGpsActive] = useState(false);
   const [insideTrainDockOpen, setInsideTrainDockOpen] = useState(false);
@@ -254,8 +269,8 @@ export default function TrainDetails() {
   const [gpsError, setGpsError] = useState('');
   const [usingOfflineCache, setUsingOfflineCache] = useState(false);
   const gpsWatchIdRef = useRef<number | null>(null);
-  const serverLiveStatusRef = useRef<any | null>(null);
-  const [loading, setLoading] = useState(true);
+  const serverLiveStatusRef = useRef<any | null>(initialSnap?.serverLiveStatus ?? null);
+  const [loading, setLoading] = useState<boolean>(() => !initialSnap);
   const [error, setError] = useState('');
   const [routeError, setRouteError] = useState('');
   const [liveError, setLiveError] = useState('');
@@ -265,17 +280,17 @@ export default function TrainDetails() {
   const bottomSheetDragYRef = useRef<number | null>(null);
   const [bottomTick, setBottomTick] = useState(0);
   
-  const [isFavorite, setIsFavorite] = useState(false);
-  const [favoriteId, setFavoriteId] = useState<number | null>(null);
+  const [isFavorite, setIsFavorite] = useState<boolean>(() => Boolean(initialSnap?.isFavorite));
+  const [favoriteId, setFavoriteId] = useState<number | null>(() => initialSnap?.favoriteId ?? null);
   const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
   const [selectedCoach, setSelectedCoach] = useState<string | null>(null);
   const [selectedSeat, setSelectedSeat] = useState<number | null>(null);
   const [showCoachLayout, setShowCoachLayout] = useState(false);
   const [selectedDelicacyModal, setSelectedDelicacyModal] = useState<StationDelicacy | null>(null);
   
-  const [hasAlert, setHasAlert] = useState(false);
-  const [alertId, setAlertId] = useState<number | null>(null);
-  const [alertMinutes, setAlertMinutes] = useState(15);
+  const [hasAlert, setHasAlert] = useState<boolean>(() => Boolean(initialSnap?.hasAlert));
+  const [alertId, setAlertId] = useState<number | null>(() => initialSnap?.alertId ?? null);
+  const [alertMinutes, setAlertMinutes] = useState<number>(() => initialSnap?.alertMinutes ?? 15);
   const [showAlertModal, setShowAlertModal] = useState(false);
 
   // Station Approaching & Wake-Up Alarm State (Multi-Alarm Enabled)
@@ -364,7 +379,7 @@ export default function TrainDetails() {
   const [isDisruptionModalOpen, setIsDisruptionModalOpen] = useState(false);
   const [isFoodModalOpen, setIsFoodModalOpen] = useState(false);
 
-  const [delayReport, setDelayReport] = useState<TrainDelayReport | null>(null);
+  const [delayReport, setDelayReport] = useState<TrainDelayReport | null>(() => initialSnap?.delayReport ?? null);
   const [loadingDelay, setLoadingDelay] = useState(false);
   const [delayError, setDelayError] = useState('');
   const [selectedFareFrom, setSelectedFareFrom] = useState<string>('');
@@ -522,7 +537,9 @@ export default function TrainDetails() {
   const requestSeqRef = useRef<number>(0);
   const activeTrainRowRef = useRef<HTMLDivElement | null>(null);
   const autoScrolledKeyRef = useRef<string>('');
-  const lastFetchedLiveKeyRef = useRef<string>('');
+  const lastFetchedLiveKeyRef = useRef<string>(
+    initialSnap ? `${initialSnap.trainNumber}:${initialSnap.selectedJourneyDate || ''}` : ''
+  );
 
   const resolvedRouteStations = useMemo(
     () => resolveRouteStationsWithCoords(route?.stations || []),
@@ -1532,7 +1549,7 @@ export default function TrainDetails() {
   // Combined fetch of user favorites and alert settings on mount
   useEffect(() => {
     const token = localStorage.getItem('accessToken');
-    if (!token || !trainNumber) return;
+    if (!token || !trainNumber || returnSnapRef.current?.trainNumber === trainNumber) return;
 
     const checkStatus = async () => {
       try {
@@ -1631,6 +1648,24 @@ export default function TrainDetails() {
   // Load static train profile & route ONCE per trainNumber (served from DB/cache across date switches)
   useEffect(() => {
     if (!trainNumber) return;
+    const restored = returnSnapRef.current;
+    if (restored && restored.trainNumber === trainNumber) {
+      setTrain(restored.train);
+      setRoute(restored.route);
+      setSelectedJourneyDate(restored.selectedJourneyDate);
+      setLiveStatus(restored.liveStatus);
+      serverLiveStatusRef.current = restored.serverLiveStatus;
+      setShowLive(restored.showLive);
+      setDelayReport(restored.delayReport);
+      setIsFavorite(restored.isFavorite);
+      setFavoriteId(restored.favoriteId);
+      setHasAlert(restored.hasAlert);
+      setAlertId(restored.alertId);
+      setAlertMinutes(restored.alertMinutes);
+      lastFetchedLiveKeyRef.current = `${trainNumber}:${restored.selectedJourneyDate || ''}`;
+      setLoading(false);
+      return;
+    }
 
     lastFetchedLiveKeyRef.current = '';
 
@@ -1763,6 +1798,7 @@ export default function TrainDetails() {
   // Fetch initial /live status ONCE per (trainNumber, selectedJourneyDate) ONLY when the train runs on that date
   useEffect(() => {
     if (!trainNumber || loading || !train || onboardGpsActive) return;
+    if (returnSnapRef.current?.trainNumber === trainNumber) return;
 
     const liveKey = `${trainNumber}:${selectedJourneyDate || ''}`;
     if (lastFetchedLiveKeyRef.current === liveKey) return;
@@ -1814,10 +1850,40 @@ export default function TrainDetails() {
 
   // Option B: Historical Punctuality (/delay) is fetched on demand only when user taps "Check Punctuality"
   useEffect(() => {
+    const snap = returnSnapRef.current;
+    if (snap && snap.trainNumber === trainNumber) {
+      const targetScrollY = snap.scrollY || 0;
+      returnSnapRef.current = null;
+      requestAnimationFrame(() => window.scrollTo(0, targetScrollY));
+      return;
+    }
     setDelayReport(null);
     setDelayError('');
     setLoadingDelay(false);
   }, [trainNumber]);
+
+  const handleOpenFullDelayPage = () => {
+    if (!trainNumber || !delayReport) return;
+    saveTrainSnapshotForDelayView({
+      trainNumber,
+      selectedJourneyDate,
+      train,
+      route,
+      liveStatus,
+      serverLiveStatus: serverLiveStatusRef.current,
+      showLive,
+      delayReport,
+      isFavorite,
+      favoriteId,
+      hasAlert,
+      alertId,
+      alertMinutes,
+      scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+    });
+    navigate(`/trains/${trainNumber}/delay`, {
+      state: { delayReport, train, route },
+    });
+  };
 
   const handleLoadDelayReport = async () => {
     if (!trainNumber || loadingDelay) return;
@@ -2909,11 +2975,9 @@ export default function TrainDetails() {
                   <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60">
                     <span className="text-slate-400">Average Delay:</span>
                     <span className="font-semibold text-slate-200">
-                      {avg != null && avg > 0
-                        ? `${avg} min`
-                        : avg === 0
-                          ? 'On Time (0 min)'
-                          : 'No Data'}
+                      {avg != null
+                        ? formatDelayInHours(avg)
+                        : 'No Data'}
                     </span>
                   </div>
                   {(!hasMetrics || delayReport.remarks) && (
@@ -2921,6 +2985,14 @@ export default function TrainDetails() {
                       {delayReport.remarks || 'Historical punctuality metrics are not available for this train yet.'}
                     </p>
                   )}
+                  <button
+                    type="button"
+                    onClick={handleOpenFullDelayPage}
+                    className="w-full py-2 px-3 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer mt-1"
+                  >
+                    <span>Track Full Delay</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               );
             })()

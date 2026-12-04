@@ -746,11 +746,11 @@ export default function StationExplorer() {
         <div className="space-y-6">
           {/* Station Metadata Card */}
           <div className="bg-slate-900 border border-slate-800 p-6 rounded-xl shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center space-x-3">
-                <div className="flex items-center space-x-2">
-                  <h1 className="text-3xl font-extrabold text-slate-100 tracking-tight">{selectedStation.stationName}</h1>
-                  <span className="bg-indigo-900/60 border border-indigo-750 text-indigo-400 px-2.5 py-0.5 rounded text-sm font-bold uppercase">{selectedStation.stationCode}</span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-100 tracking-tight break-words">{selectedStation.stationName}</h1>
+                  <span className="bg-indigo-900/60 border border-indigo-750 text-indigo-400 px-2.5 py-0.5 rounded text-sm font-bold uppercase shrink-0">{selectedStation.stationCode}</span>
                 </div>
 
                 <button
@@ -814,17 +814,20 @@ export default function StationExplorer() {
           {/* Filters & Board List */}
           <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg">
             {/* Board Mode Switcher */}
-            <div className="flex border-b border-slate-800 bg-slate-950/70 p-1">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 border-b border-slate-800 bg-slate-950/70 p-2">
               <button
                 onClick={() => setBoardMode('SCHEDULED')}
-                className={`flex-1 py-3 text-center text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-center gap-2 ${boardMode === 'SCHEDULED'
-                    ? 'border-indigo-500 text-indigo-400 bg-indigo-950/10'
-                    : 'border-transparent text-slate-450 hover:text-slate-200'
+                className={`min-w-0 px-2.5 py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-between gap-1.5 ${boardMode === 'SCHEDULED'
+                    ? 'border-indigo-500 text-indigo-400 bg-indigo-950/20'
+                    : 'border-transparent text-slate-450 hover:text-slate-200 hover:bg-slate-900/60'
                   }`}
               >
-                <span>📅 Scheduled Timetable</span>
+                <span className="truncate">
+                  <span className="sm:hidden">📅 Timetable</span>
+                  <span className="hidden sm:inline">📅 Scheduled Timetable</span>
+                </span>
                 {!loading && trains.length > 0 && (
-                  <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${boardMode === 'SCHEDULED'
+                  <span className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${boardMode === 'SCHEDULED'
                       ? 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/40'
                       : 'bg-slate-800 text-slate-400'
                     }`}>
@@ -834,14 +837,17 @@ export default function StationExplorer() {
               </button>
               <button
                 onClick={() => setBoardMode('LIVE')}
-                className={`flex-1 py-3 text-center text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-center gap-2 ${boardMode === 'LIVE'
-                    ? 'border-indigo-500 text-indigo-400 bg-indigo-950/10'
-                    : 'border-transparent text-slate-450 hover:text-slate-200'
+                className={`min-w-0 px-2.5 py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-between gap-1.5 ${boardMode === 'LIVE'
+                    ? 'border-indigo-500 text-indigo-400 bg-indigo-950/20'
+                    : 'border-transparent text-slate-450 hover:text-slate-200 hover:bg-slate-900/60'
                   }`}
               >
-                <span>⚡ Live Station Board</span>
+                <span className="truncate">
+                  <span className="sm:hidden">⚡ Live Board</span>
+                  <span className="hidden sm:inline">⚡ Live Station Board</span>
+                </span>
                 {!liveLoading && liveData?.trains && liveData.trains.length > 0 && liveData.window?.hours === liveHours && (
-                  <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${boardMode === 'LIVE'
+                  <span className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${boardMode === 'LIVE'
                       ? 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/40'
                       : 'bg-slate-800 text-slate-400'
                     }`}>
@@ -851,25 +857,31 @@ export default function StationExplorer() {
               </button>
               <button
                 onClick={() => setBoardMode('FOOD')}
-                className={`flex-1 py-3 text-center text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-center gap-2 ${boardMode === 'FOOD'
-                    ? 'border-amber-500 text-amber-400 bg-amber-950/10'
-                    : 'border-transparent text-slate-450 hover:text-slate-200'
+                className={`min-w-0 px-2.5 py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-between gap-1.5 ${boardMode === 'FOOD'
+                    ? 'border-amber-500 text-amber-400 bg-amber-950/20'
+                    : 'border-transparent text-slate-450 hover:text-slate-200 hover:bg-slate-900/60'
                   }`}
               >
-                <span>🍲 Station Flavors & Food</span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                <span className="truncate">
+                  <span className="sm:hidden">🍲 Food</span>
+                  <span className="hidden sm:inline">🍲 Flavors &amp; Food</span>
+                </span>
+                <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
                   Specialty
                 </span>
               </button>
               <button
                 onClick={() => setBoardMode('FACILITIES')}
-                className={`flex-1 py-3 text-center text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-center gap-2 ${boardMode === 'FACILITIES'
-                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/10'
-                    : 'border-transparent text-slate-450 hover:text-slate-200'
+                className={`min-w-0 px-2.5 py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-between gap-1.5 ${boardMode === 'FACILITIES'
+                    ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
+                    : 'border-transparent text-slate-450 hover:text-slate-200 hover:bg-slate-900/60'
                   }`}
               >
-                <span>🏢 Station Facilities</span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                <span className="truncate">
+                  <span className="sm:hidden">🏢 Facilities</span>
+                  <span className="hidden sm:inline">🏢 Station Facilities</span>
+                </span>
+                <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
                   {stationAmenitiesList.length}
                 </span>
               </button>

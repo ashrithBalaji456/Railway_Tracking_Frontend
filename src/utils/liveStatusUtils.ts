@@ -129,4 +129,43 @@ export function formatDelayDisplay(minutes?: number | null): string {
   return remMins > 0 ? `+${hrs}h ${remMins}m` : `+${hrs}h`;
 }
 
+/**
+ * Formats delay strictly in hours + minutes (e.g., 109 -> "1h 49m", 44 -> "0h 44m").
+ */
+export function formatDelayInHours(
+  minutes?: number | null,
+  options?: { includeSign?: boolean; zeroText?: string }
+): string {
+  if (minutes == null || !Number.isFinite(Number(minutes))) return 'No Data';
+  const rounded = Math.round(Number(minutes));
+  if (rounded <= 0) return options?.zeroText ?? '0h 0m (On Time)';
+  const hrs = Math.floor(rounded / 60);
+  const remMins = rounded % 60;
+  const sign = options?.includeSign ? '+' : '';
+  return `${sign}${hrs}h ${remMins}m`;
+}
+
+/**
+ * Formats HH:mm or HH:mm:ss into 12h clock (e.g. "15:46" -> "3:46 PM") and optionally adds delay minutes.
+ */
+export function formatClock12hWithDelay(
+  timeStr?: string | null,
+  delayMinutes?: number | null
+): string {
+  if (!timeStr) return '--';
+  const clean = formatTimeForDisplay(timeStr);
+  const match = clean.match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return clean;
+  let totalMins = parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
+  if (delayMinutes != null && Number.isFinite(Number(delayMinutes))) {
+    totalMins += Math.round(Number(delayMinutes));
+  }
+  totalMins = ((totalMins % 1440) + 1440) % 1440;
+  const h24 = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(mins).padStart(2, '0')} ${suffix}`;
+}
+
 

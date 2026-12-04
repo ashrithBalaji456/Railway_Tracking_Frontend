@@ -30,6 +30,14 @@ export interface TrainExceptionSummary {
   partiallyCancelled: number;
 }
 
+export interface StationDelayItem {
+  stationCode: string;
+  stationName?: string;
+  averageArrivalDelayMinutes?: number | null;
+  averageDepartureDelayMinutes?: number | null;
+  onTimePercentage?: number | null;
+}
+
 export interface TrainDelayReport {
   trainNumber: string;
   trainName: string;
@@ -43,6 +51,10 @@ export interface TrainDelayReport {
   totalRunsSampled?: number;
   delayDistribution?: Record<string, number>;
   remarks?: string;
+  maxArrivalDelayMinutes?: number | null;
+  maxDelayStationCode?: string | null;
+  maxDelayStationName?: string | null;
+  stationDelays?: StationDelayItem[];
 }
 
 export interface ClassFare {
