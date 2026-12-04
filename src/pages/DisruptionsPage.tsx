@@ -11,7 +11,6 @@ import {
   Train as TrainIcon, 
   CheckCircle2,
   Calendar,
-  Info,
   Mail
 } from 'lucide-react';
 import {
@@ -181,6 +180,119 @@ export default function DisruptionsPage() {
       item.description?.toLowerCase().includes(q)
     );
   });
+
+  const toCleanTitleCase = (str: string) =>
+    str
+      .toLowerCase()
+      .replace(/\b([a-z])/g, (m) => m.toUpperCase())
+      .replace(/\bJct\b/g, 'Jn')
+      .replace(/\bCsmt\b/g, 'CSMT')
+      .replace(/\bNdls\b/g, 'NDLS')
+      .trim();
+
+  const formatStationTokensInText = (text: string) =>
+    text.replace(/([A-Za-z][A-Za-z\s.&'-]*?)\s*\(([A-Z0-9]{1,6})\)/gi, (_, name, code) => {
+      return `${toCleanTitleCase(name)} (${String(code).toUpperCase()})`;
+    });
+
+  const parseStationChip = (raw: string) => {
+    const trimmed = raw.trim().replace(/[.,;]+$/, '');
+    const m = trimmed.match(/^(.*?)\s*\(([A-Z0-9]{1,6})\)$/i);
+    if (m) {
+      return { name: toCleanTitleCase(m[1]), code: m[2].toUpperCase() };
+    }
+    return { name: toCleanTitleCase(trimmed), code: '' };
+  };
+
+  const formatDisruptionAdvisory = (rawMessage: string, rawType?: string) => {
+    const cleaned = rawMessage
+      .replace(/^\s*notice\s*:\s*/i, '')
+      .replace(/\[|\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const typeUpper = `${rawType || ''} ${cleaned}`.toUpperCase();
+    const isPartial = typeUpper.includes('PARTIAL') || typeUpper.includes('SHORT');
+    const isCancel = !isPartial && typeUpper.includes('CANCEL');
+    const isDivert = typeUpper.includes('DIVERT');
+    const isResched = typeUpper.includes('RESCHED');
+
+    const tentative = /\(?\btentative\b\)?/i.test(cleaned);
+    let bodyText = cleaned.replace(/\(?\btentative\b\)?/gi, '').replace(/\s+/g, ' ').trim();
+
+    // Extract delay duration like (00:30 hrs. late) or (45 mins late)
+    let delayChip: string | null = null;
+    const hrsLateMatch = bodyText.match(/\(?\s*(\d{1,2}):(\d{2})\s*hrs?\.?\s*late\s*\)?/i);
+    if (hrsLateMatch) {
+      const totalMins = parseInt(hrsLateMatch[1], 10) * 60 + parseInt(hrsLateMatch[2], 10);
+      if (totalMins > 0) {
+        delayChip = totalMins >= 60
+          ? `+${Math.floor(totalMins / 60)}h ${totalMins % 60 > 0 ? `${totalMins % 60}m` : ''}`.trim() + ' Late'
+          : `+${totalMins}m Late`;
+      }
+      bodyText = bodyText.replace(hrsLateMatch[0], '').trim();
+    } else {
+      const minsLateMatch = bodyText.match(/\(?\s*(\d+)\s*min(?:s|utes?)?\s*late\s*\)?/i);
+      if (minsLateMatch) {
+        delayChip = `+${minsLateMatch[1]}m Late`;
+        bodyText = bodyText.replace(minsLateMatch[0], '').trim();
+      }
+    }
+
+    // Parse "between: A to B" or "from: A to B"
+    let fromChip: { name: string; code: string } | null = null;
+    let toChip: { name: string; code: string } | null = null;
+    const spanMatch = bodyText.match(/(?:between|from)\s*:?\s*([^(,;]+?(?:\([A-Z0-9]{1,6}\))?)\s+(?:to|-)\s+([^(,;]+?(?:\([A-Z0-9]{1,6}\))?)(?:\s+via\s+|\s*$|\.|,)/i);
+    if (spanMatch) {
+      fromChip = parseStationChip(spanMatch[1]);
+      toChip = parseStationChip(spanMatch[2]);
+    }
+
+    // Clean noisy phrasing for rescheduled messages
+    bodyText = bodyText
+      .replace(/^train is rescheduled,?\s*now it will start from train source:\s*/i, 'Starts from ')
+      .replace(/^train is rescheduled,?\s*/i, '')
+      .replace(/^train is diverted between:\s*/i, 'Diverted between ')
+      .replace(/\(\s*\)/g, '')
+      .replace(/\s+,/g, ',')
+      .replace(/[,;:\s]+$/, '')
+      .trim();
+
+    bodyText = formatStationTokensInText(bodyText);
+    if (fromChip && toChip && isDivert && !/via\s+/i.test(bodyText)) {
+      bodyText = 'Train operates via an alternate diverted path across this sector.';
+    } else if (bodyText.length > 0) {
+      bodyText = bodyText.charAt(0).toUpperCase() + bodyText.slice(1);
+    }
+
+    const kind: 'CANCELLED' | 'PARTIAL' | 'DIVERTED' | 'RESCHEDULED' | 'OTHER' = isCancel
+      ? 'CANCELLED'
+      : isPartial
+        ? 'PARTIAL'
+        : isDivert
+          ? 'DIVERTED'
+          : isResched
+            ? 'RESCHEDULED'
+            : 'OTHER';
+
+    const titleMap = {
+      CANCELLED: 'Service Cancellation Alert',
+      PARTIAL: 'Partial Cancellation Advisory',
+      DIVERTED: 'Route Diversion Advisory',
+      RESCHEDULED: 'Revised Departure Schedule',
+      OTHER: 'Railway Traffic Advisory',
+    };
+
+    return {
+      kind,
+      title: titleMap[kind],
+      bodyText,
+      fromChip,
+      toChip,
+      delayChip,
+      tentative,
+    };
+  };
 
   const getBadge = (rawType?: string, message?: string) => {
     const t = `${rawType || ''} ${message || ''}`.toUpperCase();
@@ -665,16 +777,129 @@ export default function DisruptionsPage() {
                     {/* How Many Days It Will Run: 7-Day Scheduler Component */}
                     {renderRunningDaysChips(ex.runningDays)}
 
-                    {/* Disruption Notice / Reason */}
-                    {message && (
-                      <div className="bg-rose-950/20 border border-rose-900/30 rounded-xl p-3 text-xs text-rose-200/90 flex items-start gap-2">
-                        <Info className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
-                        <div>
-                          <span className="font-semibold text-rose-300">Notice: </span>
-                          <span>{message}</span>
+                    {/* Glowing Formatted Disruption Advisory */}
+                    {message && (() => {
+                      const adv = formatDisruptionAdvisory(message, rawType);
+                      const styles = {
+                        CANCELLED: {
+                          wrap: 'bg-gradient-to-br from-rose-950/65 via-slate-900/90 to-rose-900/20 border-rose-500/45 shadow-[0_0_24px_-6px_rgba(244,63,94,0.45)]',
+                          accent: 'from-rose-400 via-rose-500 to-pink-500',
+                          iconBg: 'bg-rose-500/20 border-rose-400/40 text-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.35)]',
+                          title: 'text-rose-200',
+                          chip: 'bg-rose-500/20 border-rose-400/40 text-rose-200',
+                          dot: 'bg-rose-400',
+                          stationCard: 'bg-rose-950/50 border-rose-500/30',
+                          arrow: 'text-rose-400',
+                        },
+                        PARTIAL: {
+                          wrap: 'bg-gradient-to-br from-orange-950/60 via-slate-900/90 to-rose-950/25 border-orange-500/45 shadow-[0_0_24px_-6px_rgba(249,115,22,0.42)]',
+                          accent: 'from-orange-400 via-amber-500 to-rose-500',
+                          iconBg: 'bg-orange-500/20 border-orange-400/40 text-orange-300 shadow-[0_0_12px_rgba(249,115,22,0.35)]',
+                          title: 'text-orange-200',
+                          chip: 'bg-orange-500/20 border-orange-400/40 text-orange-200',
+                          dot: 'bg-orange-400',
+                          stationCard: 'bg-orange-950/50 border-orange-500/30',
+                          arrow: 'text-orange-400',
+                        },
+                        DIVERTED: {
+                          wrap: 'bg-gradient-to-br from-amber-950/55 via-slate-900/90 to-amber-900/20 border-amber-500/45 shadow-[0_0_24px_-6px_rgba(245,158,11,0.42)]',
+                          accent: 'from-amber-300 via-amber-500 to-orange-500',
+                          iconBg: 'bg-amber-500/20 border-amber-400/40 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.35)]',
+                          title: 'text-amber-200',
+                          chip: 'bg-amber-500/20 border-amber-400/40 text-amber-200',
+                          dot: 'bg-amber-400',
+                          stationCard: 'bg-slate-950/75 border-amber-500/35',
+                          arrow: 'text-amber-400',
+                        },
+                        RESCHEDULED: {
+                          wrap: 'bg-gradient-to-br from-sky-950/55 via-slate-900/90 to-indigo-950/30 border-sky-400/45 shadow-[0_0_24px_-6px_rgba(56,189,248,0.42)]',
+                          accent: 'from-sky-300 via-cyan-400 to-indigo-500',
+                          iconBg: 'bg-sky-500/20 border-sky-400/40 text-sky-300 shadow-[0_0_12px_rgba(56,189,248,0.35)]',
+                          title: 'text-sky-200',
+                          chip: 'bg-sky-500/20 border-sky-400/40 text-sky-200',
+                          dot: 'bg-sky-400',
+                          stationCard: 'bg-slate-950/75 border-sky-500/35',
+                          arrow: 'text-sky-400',
+                        },
+                        OTHER: {
+                          wrap: 'bg-gradient-to-br from-indigo-950/55 via-slate-900/90 to-purple-950/25 border-indigo-400/45 shadow-[0_0_24px_-6px_rgba(129,140,248,0.4)]',
+                          accent: 'from-indigo-400 via-sky-400 to-purple-500',
+                          iconBg: 'bg-indigo-500/20 border-indigo-400/40 text-indigo-300 shadow-[0_0_12px_rgba(129,140,248,0.35)]',
+                          title: 'text-indigo-200',
+                          chip: 'bg-indigo-500/20 border-indigo-400/40 text-indigo-200',
+                          dot: 'bg-indigo-400',
+                          stationCard: 'bg-slate-950/75 border-indigo-500/35',
+                          arrow: 'text-indigo-400',
+                        },
+                      }[adv.kind];
+
+                      return (
+                        <div className={`relative overflow-hidden rounded-xl border p-3.5 backdrop-blur-md transition-all ${styles.wrap}`}>
+                          {/* Left glowing accent bar */}
+                          <div className={`absolute left-0 top-0 bottom-0 w-1 bg-gradient-to-b ${styles.accent}`} />
+
+                          {/* Advisory Header */}
+                          <div className="flex items-center justify-between gap-2 pl-1.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${styles.iconBg}`}>
+                                {adv.kind === 'CANCELLED' ? (
+                                  <XCircle className="w-3.5 h-3.5" />
+                                ) : adv.kind === 'DIVERTED' ? (
+                                  <GitFork className="w-3.5 h-3.5" />
+                                ) : adv.kind === 'RESCHEDULED' ? (
+                                  <Clock className="w-3.5 h-3.5" />
+                                ) : (
+                                  <AlertTriangle className="w-3.5 h-3.5" />
+                                )}
+                              </span>
+                              <span className={`text-[11px] font-extrabold uppercase tracking-wider truncate ${styles.title}`}>
+                                {adv.title}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {adv.delayChip && (
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${styles.chip}`}>
+                                  {adv.delayChip}
+                                </span>
+                              )}
+                              {adv.tentative && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800/90 border border-slate-600/60 text-slate-300">
+                                  Tentative
+                                </span>
+                              )}
+                              <span className={`h-2 w-2 rounded-full animate-pulse ${styles.dot}`} />
+                            </div>
+                          </div>
+
+                          {/* Optional From -> To Station Sector Chips (Diverted / Partial) */}
+                          {adv.fromChip && adv.toChip && (
+                            <div className={`mt-2.5 ml-1.5 rounded-lg border px-2.5 py-2 flex items-center justify-between gap-2 ${styles.stationCard}`}>
+                              <div className="min-w-0">
+                                <div className="text-xs font-extrabold text-white truncate">{adv.fromChip.name}</div>
+                                {adv.fromChip.code && (
+                                  <div className="text-[10px] font-mono font-bold text-slate-400">{adv.fromChip.code}</div>
+                                )}
+                              </div>
+                              <ArrowRight className={`w-4 h-4 shrink-0 ${styles.arrow}`} />
+                              <div className="min-w-0 text-right">
+                                <div className="text-xs font-extrabold text-white truncate">{adv.toChip.name}</div>
+                                {adv.toChip.code && (
+                                  <div className="text-[10px] font-mono font-bold text-slate-400">{adv.toChip.code}</div>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Clean Readable Advisory Text */}
+                          {adv.bodyText && (
+                            <p className="mt-2 pl-1.5 text-xs leading-relaxed text-slate-200/95 font-medium">
+                              {adv.bodyText}
+                            </p>
+                          )}
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Schedule Date & Route Deviations */}
                     <div className="space-y-1 text-xs text-slate-400 pt-1">

@@ -701,6 +701,135 @@ export default function TrainDetails() {
     };
   }, [onboardGpsActive, resolvedRouteStations]);
 
+  const originPreDepartureState = useMemo(() => {
+    const baseSpeed = liveStatus?.speed != null ? Number(liveStatus.speed) : 0;
+    if (!liveStatus) {
+      return {
+        isYetToStart: false,
+        effectiveLiveSpeed: 0,
+        originCode: null as string | null,
+        originName: null as string | null,
+        originDepTimeStr: null as string | null,
+        hasConfirmedDeparture: false,
+      };
+    }
+
+    const rStations: any[] = route?.stations || [];
+    const lStations: any[] = liveStatus?.stations || [];
+    const skippedSet = new Set<string>(
+      (liveStatus.skippedStations || []).map((x: string) => String(x).toUpperCase())
+    );
+    const isCancelledStop = (st: any) => {
+      const code = st?.stationCode?.toUpperCase();
+      const sStat = String(st?.status || '').toLowerCase();
+      return (code && skippedSet.has(code)) || sStat.includes('cancel') || sStat.includes('skip');
+    };
+
+    const firstRouteStop = rStations.find((st: any) => !isCancelledStop(st)) || rStations[0] || null;
+    const firstLiveStop = lStations.find((st: any) => !isCancelledStop(st)) || lStations[0] || null;
+    const originCode = (firstLiveStop?.stationCode || firstRouteStop?.stationCode || null)?.toUpperCase() || null;
+    const originName = firstLiveStop?.stationName || firstRouteStop?.stationName || train?.sourceStation || originCode;
+
+    let anyConfirmedDeparture = false;
+    let anyDownstreamArrival = false;
+    for (const ls of lStations) {
+      const code = ls?.stationCode?.toUpperCase();
+      const sStat = String(ls?.status || '').toLowerCase();
+      const isOrigin = originCode != null && code === originCode;
+      if (sStat.includes('depart') || sStat.includes('passed') || Boolean(ls?.actualDeparture)) {
+        anyConfirmedDeparture = true;
+      }
+      if (!isOrigin && (sStat.includes('arriv') || sStat.includes('at-station') || sStat.includes('at_station') || Boolean(ls?.actualArrival))) {
+        anyDownstreamArrival = true;
+      }
+    }
+
+    const originScheduleLegSpeed = firstRouteStop?.speedToNextStationKmph != null
+      ? Number(firstRouteStop.speedToNextStationKmph)
+      : null;
+    const isLeakedOriginLegSpeed =
+      !anyConfirmedDeparture &&
+      !anyDownstreamArrival &&
+      originScheduleLegSpeed != null &&
+      originScheduleLegSpeed > 0 &&
+      Math.abs(baseSpeed - originScheduleLegSpeed) < 0.25;
+
+    const cleanRawSpeed = isLeakedOriginLegSpeed ? 0 : baseSpeed;
+
+    const runStatusLower = String(liveStatus.runStatus || liveStatus.status || '').toLowerCase();
+    const isReachedOrCancelled =
+      Boolean(liveStatus.isCancelled && (!liveStatus.skippedStations?.length || (rStations.length > 0 && liveStatus.skippedStations.length >= rStations.length))) ||
+      runStatusLower === 'reached' ||
+      runStatusLower === 'reached-destination' ||
+      runStatusLower === 'completed';
+
+    const depTimeRaw = firstLiveStop?.expectedDeparture || firstLiveStop?.scheduledDeparture || firstRouteStop?.departureTime || firstRouteStop?.arrivalTime || null;
+    const dateStrRaw = liveStatus.startDate || selectedJourneyDate || '';
+    let originDepInFuture = false;
+    if (depTimeRaw && /^\d{4}-\d{2}-\d{2}/.test(dateStrRaw)) {
+      const cleanDate = dateStrRaw.slice(0, 10);
+      let t = String(depTimeRaw).trim();
+      if (t.includes('T')) t = t.slice(t.indexOf('T') + 1);
+      if (/^\d:\d{2}/.test(t)) t = '0' + t;
+      const match = t.match(/^(\d{2}):(\d{2})/);
+      if (match) {
+        const depDayOffset = Math.max(0, Number(firstRouteStop?.departureDay ?? 1) - 1);
+        const parsedMs = Date.parse(`${cleanDate}T${match[1]}:${match[2]}:00+05:30`);
+        if (!Number.isNaN(parsedMs)) {
+          const depIstMs = parsedMs + depDayOffset * 86400_000;
+          originDepInFuture = Date.now() < depIstMs - 15 * 60_000;
+        }
+      }
+    }
+
+    const currentCodeUpper = liveStatus.currentStationCode?.toUpperCase() || null;
+    const currentIsOriginOrEmpty = !currentCodeUpper || currentCodeUpper === '-' || (originCode != null && currentCodeUpper === originCode);
+    const explicitNotStarted =
+      runStatusLower === 'not-started' ||
+      runStatusLower === 'not_started' ||
+      runStatusLower === 'yet-to-start' ||
+      runStatusLower === 'yet_to_start' ||
+      runStatusLower === 'scheduled';
+    const firstLiveStatusLower = String(firstLiveStop?.status || '').toLowerCase();
+    const originScheduledOnly =
+      !firstLiveStatusLower ||
+      firstLiveStatusLower === 'scheduled' ||
+      firstLiveStatusLower === 'upcoming';
+
+    const isYetToStart =
+      !isReachedOrCancelled &&
+      !anyConfirmedDeparture &&
+      !anyDownstreamArrival &&
+      currentIsOriginOrEmpty &&
+      (explicitNotStarted || originDepInFuture || (originScheduledOnly && cleanRawSpeed <= 5));
+
+    return {
+      isYetToStart,
+      effectiveLiveSpeed: isYetToStart ? 0 : cleanRawSpeed,
+      originCode,
+      originName,
+      originDepTimeStr: depTimeRaw,
+      hasConfirmedDeparture: anyConfirmedDeparture || anyDownstreamArrival,
+    };
+  }, [liveStatus, route?.stations, train?.sourceStation, selectedJourneyDate]);
+
+  const effectiveLiveStatus = useMemo(() => {
+    if (!liveStatus) return null;
+    if (!originPreDepartureState.isYetToStart && originPreDepartureState.effectiveLiveSpeed === Number(liveStatus.speed ?? 0)) {
+      return liveStatus;
+    }
+    const oName = translateName(originPreDepartureState.originName || 'Origin', language);
+    const oCode = originPreDepartureState.originCode;
+    return {
+      ...liveStatus,
+      runStatus: originPreDepartureState.isYetToStart ? 'not-started' : liveStatus.runStatus,
+      speed: originPreDepartureState.effectiveLiveSpeed,
+      lastLocationInfo: originPreDepartureState.isYetToStart
+        ? `Yet to start from ${oName}${oCode ? ` (${oCode})` : ''}`
+        : liveStatus.lastLocationInfo,
+    };
+  }, [liveStatus, originPreDepartureState, language]);
+
   const bubbleStationCode = (() => {
     if (!liveStatus) return null;
     const status = (liveStatus.runStatus || liveStatus.status)?.toLowerCase();
@@ -848,12 +977,14 @@ export default function TrainDetails() {
       const originStation = liveStatus?.stations?.[0] || route?.stations?.[0];
       const targetStationSeq = (routeStop || liveStop)?.sequenceNumber;
       const isOriginStation = originStation && targetStationSeq === originStation.sequenceNumber;
-      const originDeparted = originStation?.status?.toLowerCase() === 'departed' ||
+      const originDeparted = originPreDepartureState.hasConfirmedDeparture ||
+                             originStation?.status?.toLowerCase() === 'departed' ||
                              originStation?.status?.toLowerCase() === 'passed' ||
                              Boolean(originStation?.actualDeparture) ||
-                             (liveStatus?.speed != null && liveStatus.speed > 5);
+                             originPreDepartureState.effectiveLiveSpeed > 5;
       const currentRunStatus = (liveStatus?.runStatus || liveStatus?.status)?.toLowerCase();
-      const isTrainUnstarted = !originDeparted && (currentRunStatus === 'not-started' || currentRunStatus === 'scheduled' || currentRunStatus === 'yet_to_start');
+      const isTrainUnstarted = originPreDepartureState.isYetToStart ||
+                               (!originDeparted && (currentRunStatus === 'not-started' || currentRunStatus === 'not_started' || currentRunStatus === 'scheduled' || currentRunStatus === 'yet_to_start' || currentRunStatus === 'yet-to-start'));
 
       if (isTrainUnstarted && !isOriginStation) {
         // Train is still at origin platform; wait for physical departure before firing downline alarm
@@ -2371,19 +2502,33 @@ export default function TrainDetails() {
           : overallDelay > 0 ? formatDelayedTime(nextStopRawTime, overallDelay) : format12Hour(nextStopRawTime))
       : '--';
 
+    const gpsMoving = Boolean(onboardGpsActive && gpsSnap && gpsSnap.speedKmph > 5);
+    const showYetToStart = originPreDepartureState.isYetToStart && !gpsMoving;
+
     const runStatusLower = (liveStatus.runStatus || liveStatus.status || '').toLowerCase();
-    const isReached = runStatusLower === 'reached' || runStatusLower === 'reached-destination' || runStatusLower === 'completed' || (totalKm > 0 && safeCoveredKm >= totalKm);
+    const isReached = !showYetToStart && (runStatusLower === 'reached' || runStatusLower === 'reached-destination' || runStatusLower === 'completed' || (totalKm > 0 && safeCoveredKm >= totalKm));
     const speedKmph = onboardGpsActive && gpsSnap
       ? Math.round(gpsSnap.speedKmph)
-      : (liveStatus.speed != null ? Math.round(Number(liveStatus.speed)) : 0);
+      : Math.round(originPreDepartureState.effectiveLiveSpeed);
 
     const collapsedHeadline = isReached
       ? `Reached ${destName}`
-      : (kmToNextStop != null && nextStopName)
-        ? `${kmToNextStop} km to ${nextStopName}`
-        : translateName(liveStatus.lastLocationInfo, language) || 'Live Tracking Active';
+      : showYetToStart
+        ? `Yet to start from ${originName}`
+        : (kmToNextStop != null && nextStopName)
+          ? `${kmToNextStop} km to ${nextStopName}`
+          : translateName(liveStatus.lastLocationInfo, language) || 'Live Tracking Active';
 
-    const expandedHeadline = translateName(liveStatus.lastLocationInfo, language) || collapsedHeadline;
+    const expandedHeadline = showYetToStart
+      ? `Yet to start from ${originName} • Dep ${originTimeStr}`
+      : (translateName(liveStatus.lastLocationInfo, language) || collapsedHeadline);
+
+    const effectiveCoveredKm = showYetToStart ? 0 : safeCoveredKm;
+    const effectiveLeftKm = showYetToStart && totalKm > 0 ? Math.round(totalKm) : leftKm;
+    const effectiveProgressPct = showYetToStart ? 0 : progressPct;
+    const delayBadgeText = showYetToStart
+      ? (overallDelay > 0 ? `Yet to Start (+${overallDelay}m)` : 'Yet to Start')
+      : formatDelayVerbose(overallDelay);
 
     return {
       originName,
@@ -2391,21 +2536,21 @@ export default function TrainDetails() {
       originTimeStr,
       destTimeStr,
       totalKm,
-      coveredKm: safeCoveredKm,
-      leftKm,
-      progressPct,
+      coveredKm: effectiveCoveredKm,
+      leftKm: effectiveLeftKm,
+      progressPct: effectiveProgressPct,
       nextStopName,
       kmToNextStop,
       nextStopTimeStr,
       delayMinutes: overallDelay,
-      delayBadgeText: formatDelayVerbose(overallDelay),
+      delayBadgeText,
       speedKmph,
       collapsedHeadline,
       expandedHeadline,
       updatedAgoText: formatRelativeUpdated(liveStatus.lastUpdatedAt),
       isReached,
     };
-  }, [showLive, liveStatus, route?.stations, train, onboardGpsActive, gpsSnap, bubbleStationCode, language, bottomTick]);
+  }, [showLive, liveStatus, route?.stations, train, onboardGpsActive, gpsSnap, bubbleStationCode, language, bottomTick, originPreDepartureState]);
 
   const getTimelineItems = (): TimelineItem[] => {
     if (!route || !route.stations) return [];
@@ -3408,6 +3553,12 @@ export default function TrainDetails() {
                     return 'Service Cancelled';
                   }
 
+                  if (originPreDepartureState.isYetToStart) {
+                    const activeName = translateName(originPreDepartureState.originName || 'Origin', language);
+                    const activeCode = originPreDepartureState.originCode;
+                    return `Yet to start from ${activeName}${activeCode ? ` (${activeCode})` : ''}`;
+                  }
+
                   // 1. If live location info exists and describes current position (e.g. "at-station at Chennai Beach"), prioritize it!
                   if (liveStatus.lastLocationInfo && 
                       !liveStatus.lastLocationInfo.toLowerCase().includes('yet to start') &&
@@ -3574,11 +3725,11 @@ export default function TrainDetails() {
                     return 'Service Cancelled';
                   }
 
-                  const hasSpeed = liveStatus.speed != null && liveStatus.speed > 0;
-                  const isUnstarted = !hasSpeed && !hasDepartedFirst && (runStatus === 'not-started' || runStatus === 'scheduled' || !runStatus);
+                  const hasSpeed = originPreDepartureState.effectiveLiveSpeed > 5;
+                  const isUnstarted = originPreDepartureState.isYetToStart || (!hasSpeed && !hasDepartedFirst && (runStatus === 'not-started' || runStatus === 'scheduled' || !runStatus));
 
                   if (isUnstarted) {
-                    return 'Scheduled (No Delay)';
+                    return liveStatus.delayMinutes > 0 ? `+${liveStatus.delayMinutes}m Delayed Start` : 'Yet to Start (On Schedule)';
                   }
                   return liveStatus.delayMinutes > 0 ? `${liveStatus.delayMinutes} ${t('lateMins')}` : t('onTime');
                 })()}
@@ -3586,7 +3737,7 @@ export default function TrainDetails() {
             </div>
             <div>
               <p className="text-xs text-slate-500">{t('speedBearing')}</p>
-              <p className="font-bold text-slate-200 mt-0.5">{(liveStatus.speed != null ? liveStatus.speed : 0)} km/h • {(liveStatus.bearing != null ? liveStatus.bearing : 0)}°</p>
+              <p className="font-bold text-slate-200 mt-0.5">{originPreDepartureState.effectiveLiveSpeed} km/h • {(liveStatus.bearing != null ? liveStatus.bearing : 0)}°</p>
             </div>
           </div>
 
@@ -3901,9 +4052,15 @@ export default function TrainDetails() {
               <span>{t('routeTimetable')}</span>
             </h3>
             {showLive && liveStatus && (
-              <span className="bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 shadow-sm">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Live Tracking Active {liveStatus.startDate ? `(Rake: ${liveStatus.startDate})` : ''}
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 shadow-sm border ${
+                originPreDepartureState.isYetToStart
+                  ? 'bg-sky-950/60 border-sky-500/40 text-sky-300'
+                  : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+              }`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${
+                  originPreDepartureState.isYetToStart ? 'bg-sky-400' : 'bg-emerald-400 animate-pulse'
+                }`} />
+                {originPreDepartureState.isYetToStart ? 'Yet to Start' : 'Live Tracking Active'} {liveStatus.startDate ? `(Rake: ${liveStatus.startDate})` : ''}
               </span>
             )}
           </div>
@@ -3981,11 +4138,17 @@ export default function TrainDetails() {
               </span>
               {liveStatus.delayMinutes !== undefined && liveStatus.delayMinutes !== null && (
                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                  liveStatus.delayMinutes > 0
-                    ? 'bg-amber-950/60 text-amber-300 border border-amber-900/40'
-                    : 'bg-emerald-950/60 text-emerald-300 border border-emerald-900/40'
+                  originPreDepartureState.isYetToStart
+                    ? (liveStatus.delayMinutes > 0
+                        ? 'bg-amber-950/60 text-amber-300 border border-amber-900/40'
+                        : 'bg-sky-950/60 text-sky-300 border border-sky-800/40')
+                    : (liveStatus.delayMinutes > 0
+                        ? 'bg-amber-950/60 text-amber-300 border border-amber-900/40'
+                        : 'bg-emerald-950/60 text-emerald-300 border border-emerald-900/40')
                 }`}>
-                  {liveStatus.delayMinutes > 0 ? `${liveStatus.delayMinutes}m delay overall` : 'Running On Time'}
+                  {originPreDepartureState.isYetToStart
+                    ? (liveStatus.delayMinutes > 0 ? `Yet to Start (+${liveStatus.delayMinutes}m)` : 'Yet to Start')
+                    : (liveStatus.delayMinutes > 0 ? `${liveStatus.delayMinutes}m delay overall` : 'Running On Time')}
                 </span>
               )}
             </div>
@@ -4047,7 +4210,7 @@ export default function TrainDetails() {
             trainName={train?.trainName}
             stations={resolvedRouteStations}
             bubbleStationCode={bubbleStationCode}
-            liveStatus={liveStatus}
+            liveStatus={effectiveLiveStatus || liveStatus}
             gpsSnap={gpsSnap}
             onboardGpsActive={onboardGpsActive}
             armedAlarmCodes={armedAlarms.map((a) => a.stationCode)}
@@ -4149,12 +4312,14 @@ export default function TrainDetails() {
                         (sc: string) => sc?.toUpperCase() === s.stationCode?.toUpperCase()
                       ))
                     );
+                    const isOriginYetToStartStop = originPreDepartureState.isYetToStart &&
+                      originPreDepartureState.originCode === s.stationCode?.toUpperCase();
                     const isStopDeparted = liveStop?.status?.toUpperCase() === 'DEPARTED' || 
                                            liveStop?.status?.toLowerCase()?.includes('depart');
                     const isTrainHere = showLive && !isStationCancelled && bubbleStationCode === s.stationCode?.toUpperCase();
-                    const isDeparted = isStopDeparted || (liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart') && bubbleStationCode === s.stationCode?.toUpperCase());
-                    const isAtStation = !isDeparted && (
-                      (isTrainHere && (liveStatus?.speed == null || liveStatus?.speed <= 5) && !liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart')) || 
+                    const isDeparted = !isOriginYetToStartStop && (isStopDeparted || (liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart') && bubbleStationCode === s.stationCode?.toUpperCase()));
+                    const isAtStation = !isDeparted && !isOriginYetToStartStop && (
+                      (isTrainHere && originPreDepartureState.effectiveLiveSpeed <= 5 && !liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart')) || 
                       liveStop?.status?.toUpperCase() === 'ARRIVED' || 
                       liveStop?.status?.toUpperCase() === 'AT_STATION' || 
                       liveStop?.status?.toLowerCase()?.includes('at-station')
@@ -4363,6 +4528,13 @@ export default function TrainDetails() {
                                   return (
                                     <span className="px-1.5 py-0.5 rounded text-[8px] sm:text-[9px] font-bold uppercase tracking-wider border bg-indigo-950/60 border-indigo-800/50 text-indigo-300">
                                       DEPARTED
+                                    </span>
+                                  );
+                                }
+                                if (isOriginYetToStartStop) {
+                                  return (
+                                    <span className="px-1.5 py-0.5 rounded text-[8px] sm:text-[9px] font-bold uppercase tracking-wider border bg-sky-950/60 border-sky-800/50 text-sky-300">
+                                      YET TO START
                                     </span>
                                   );
                                 }
