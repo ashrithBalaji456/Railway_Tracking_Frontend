@@ -711,6 +711,12 @@ export default function TrainDetails() {
         originName: null as string | null,
         originDepTimeStr: null as string | null,
         hasConfirmedDeparture: false,
+        isOriginShortOriginated: false,
+        cancelledOriginName: null as string | null,
+        destCode: null as string | null,
+        destName: null as string | null,
+        isDestShortTerminated: false,
+        cancelledDestName: null as string | null,
       };
     }
 
@@ -725,14 +731,40 @@ export default function TrainDetails() {
       return (code && skippedSet.has(code)) || sStat.includes('cancel') || sStat.includes('skip');
     };
 
-    const firstRouteStop = rStations.find((st: any) => !isCancelledStop(st)) || rStations[0] || null;
-    const firstLiveStop = lStations.find((st: any) => !isCancelledStop(st)) || lStations[0] || null;
+    const rawFirstRoute = rStations[0] || null;
+    const rawFirstLive = lStations[0] || null;
+    const firstRouteStop = rStations.find((st: any) => !isCancelledStop(st)) || rawFirstRoute;
+    const firstLiveStop = lStations.find((st: any) => !isCancelledStop(st)) || rawFirstLive;
     const originCode = (firstLiveStop?.stationCode || firstRouteStop?.stationCode || null)?.toUpperCase() || null;
     const originName = firstLiveStop?.stationName || firstRouteStop?.stationName || train?.sourceStation || originCode;
+    const isOriginShortOriginated = Boolean(
+      (rawFirstRoute && isCancelledStop(rawFirstRoute)) ||
+      (rawFirstLive && isCancelledStop(rawFirstLive))
+    );
+    const cancelledOriginName = isOriginShortOriginated
+      ? (rawFirstLive?.stationName || rawFirstRoute?.stationName || rawFirstRoute?.stationCode || rawFirstLive?.stationCode || null)
+      : null;
+
+    const rawLastRoute = rStations.length > 0 ? rStations[rStations.length - 1] : null;
+    const rawLastLive = lStations.length > 0 ? lStations[lStations.length - 1] : null;
+    const activeRouteStops = rStations.filter((st: any) => !isCancelledStop(st));
+    const activeLiveStops = lStations.filter((st: any) => !isCancelledStop(st));
+    const lastRouteStop = activeRouteStops.length > 0 ? activeRouteStops[activeRouteStops.length - 1] : rawLastRoute;
+    const lastLiveStop = activeLiveStops.length > 0 ? activeLiveStops[activeLiveStops.length - 1] : rawLastLive;
+    const destCode = (lastLiveStop?.stationCode || lastRouteStop?.stationCode || train?.destinationStation || null)?.toUpperCase() || null;
+    const destName = lastLiveStop?.stationName || lastRouteStop?.stationName || train?.destinationStation || destCode;
+    const isDestShortTerminated = Boolean(
+      (rawLastRoute && isCancelledStop(rawLastRoute)) ||
+      (rawLastLive && isCancelledStop(rawLastLive))
+    );
+    const cancelledDestName = isDestShortTerminated
+      ? (rawLastLive?.stationName || rawLastRoute?.stationName || rawLastRoute?.stationCode || rawLastLive?.stationCode || null)
+      : null;
 
     let anyConfirmedDeparture = false;
     let anyDownstreamArrival = false;
     for (const ls of lStations) {
+      if (isCancelledStop(ls)) continue;
       const code = ls?.stationCode?.toUpperCase();
       const sStat = String(ls?.status || '').toLowerCase();
       const isOrigin = originCode != null && code === originCode;
@@ -810,8 +842,14 @@ export default function TrainDetails() {
       originName,
       originDepTimeStr: depTimeRaw,
       hasConfirmedDeparture: anyConfirmedDeparture || anyDownstreamArrival,
+      isOriginShortOriginated,
+      cancelledOriginName,
+      destCode,
+      destName,
+      isDestShortTerminated,
+      cancelledDestName,
     };
-  }, [liveStatus, route?.stations, train?.sourceStation, selectedJourneyDate]);
+  }, [liveStatus, route?.stations, train?.sourceStation, train?.destinationStation, selectedJourneyDate]);
 
   const effectiveLiveStatus = useMemo(() => {
     if (!liveStatus) return null;
@@ -825,7 +863,9 @@ export default function TrainDetails() {
       runStatus: originPreDepartureState.isYetToStart ? 'not-started' : liveStatus.runStatus,
       speed: originPreDepartureState.effectiveLiveSpeed,
       lastLocationInfo: originPreDepartureState.isYetToStart
-        ? `Yet to start from ${oName}${oCode ? ` (${oCode})` : ''}`
+        ? (originPreDepartureState.isOriginShortOriginated
+            ? `Starts from ${oName}${oCode ? ` (${oCode})` : ''} [Short-Originated]`
+            : `Yet to start from ${oName}${oCode ? ` (${oCode})` : ''}`)
         : liveStatus.lastLocationInfo,
     };
   }, [liveStatus, originPreDepartureState, language]);
@@ -833,7 +873,7 @@ export default function TrainDetails() {
   const bubbleStationCode = (() => {
     if (!liveStatus) return null;
     const status = (liveStatus.runStatus || liveStatus.status)?.toLowerCase();
-    const isMoving = liveStatus.speed != null && liveStatus.speed > 5;
+    const isMoving = originPreDepartureState.effectiveLiveSpeed > 5;
     
     const isReached = !isMoving && (
       status === 'reached' || 
@@ -844,6 +884,9 @@ export default function TrainDetails() {
     );
 
     if (isReached) {
+      if (originPreDepartureState.destCode) {
+        return originPreDepartureState.destCode;
+      }
       if (route && route.stations && route.stations.length > 0) {
         return route.stations[route.stations.length - 1].stationCode?.toUpperCase();
       }
@@ -974,7 +1017,11 @@ export default function TrainDetails() {
       // Origin Departure Guard: If user station is downline from source,
       // but the train has NOT yet departed from the origin station,
       // DO NOT trigger alarms for downline stations until the train departs origin!
-      const originStation = liveStatus?.stations?.[0] || route?.stations?.[0];
+      const effectiveOriginCode = originPreDepartureState.originCode;
+      const originStation = (effectiveOriginCode
+        ? (liveStatus?.stations?.find((ls: any) => ls.stationCode?.toUpperCase() === effectiveOriginCode)
+           || route?.stations?.find((rs: any) => rs.stationCode?.toUpperCase() === effectiveOriginCode))
+        : null) || liveStatus?.stations?.[0] || route?.stations?.[0];
       const targetStationSeq = (routeStop || liveStop)?.sequenceNumber;
       const isOriginStation = originStation && targetStationSeq === originStation.sequenceNumber;
       const originDeparted = originPreDepartureState.hasConfirmedDeparture ||
@@ -2408,16 +2455,25 @@ export default function TrainDetails() {
     if (!showLive || !liveStatus) return null;
 
     const stations: any[] = route?.stations || [];
-    const firstStation = stations[0];
-    const lastStation = stations.length > 0 ? stations[stations.length - 1] : null;
     const liveList: any[] = liveStatus.stations || [];
+    const isStationCancelled = (code?: string, statusStr?: string) => {
+      if (!code) return false;
+      const skipped = liveStatus.skippedStations?.some((sc: string) => sc?.toUpperCase() === code.toUpperCase());
+      const cancelledStatus = statusStr ? (statusStr.toLowerCase().includes('cancel') || statusStr.toLowerCase().includes('skip')) : false;
+      return Boolean(skipped || cancelledStatus);
+    };
+    const activeRouteStops = stations.filter((st: any) => !isStationCancelled(st.stationCode));
+    const activeLiveStops = liveList.filter((ls: any) => !isStationCancelled(ls.stationCode, ls.status));
+
+    const firstStation = activeRouteStops[0] || stations[0];
+    const lastStation = activeRouteStops.length > 0 ? activeRouteStops[activeRouteStops.length - 1] : (stations.length > 0 ? stations[stations.length - 1] : null);
 
     const firstLive = firstStation
       ? liveList.find((ls: any) => ls.stationCode?.toUpperCase() === firstStation.stationCode?.toUpperCase())
-      : liveList[0];
+      : (activeLiveStops[0] || liveList[0]);
     const lastLive = lastStation
       ? liveList.find((ls: any) => ls.stationCode?.toUpperCase() === lastStation.stationCode?.toUpperCase())
-      : liveList[liveList.length - 1];
+      : (activeLiveStops.length > 0 ? activeLiveStops[activeLiveStops.length - 1] : liveList[liveList.length - 1]);
 
     const overallDelay = Number(liveStatus.delayMinutes ?? 0);
     const originName = translateName(firstStation?.stationName || train?.sourceStation || 'Origin', language);
@@ -2433,16 +2489,18 @@ export default function TrainDetails() {
           : overallDelay > 0 ? formatDelayedTime(destRawTime, overallDelay) : format12Hour(destRawTime))
       : '--';
 
-    const totalKm = Number(lastStation?.distance ?? train?.distance ?? liveStatus.totalDistanceKm ?? 0) || 0;
+    const originDistKm = Number(firstStation?.distance ?? 0) || 0;
+    const rawDestKm = Number(lastStation?.distance ?? train?.distance ?? liveStatus.totalDistanceKm ?? 0) || 0;
+    const totalKm = Math.max(0, Math.round(rawDestKm - originDistKm));
 
     let coveredKm: number | null = null;
     if (onboardGpsActive && gpsSnap?.interpolatedDistanceKm != null) {
-      coveredKm = gpsSnap.interpolatedDistanceKm;
+      coveredKm = Math.max(0, gpsSnap.interpolatedDistanceKm - originDistKm);
     } else if (liveStatus.currentDistanceKm != null && Number(liveStatus.currentDistanceKm) >= 0) {
-      coveredKm = Number(liveStatus.currentDistanceKm);
+      coveredKm = Math.max(0, Number(liveStatus.currentDistanceKm) - originDistKm);
     } else if (bubbleStationCode && stations.length > 0) {
       const curSt = stations.find((s: any) => s.stationCode?.toUpperCase() === bubbleStationCode);
-      if (curSt?.distance != null) coveredKm = Number(curSt.distance);
+      if (curSt?.distance != null) coveredKm = Math.max(0, Number(curSt.distance) - originDistKm);
     }
     if (coveredKm == null && totalKm > 0 && liveStatus.routeProgress != null) {
       coveredKm = Number(liveStatus.routeProgress) * totalKm;
@@ -2454,13 +2512,6 @@ export default function TrainDetails() {
     const progressPct = totalKm > 0
       ? Math.min(100, Math.max(0, (safeCoveredKm / totalKm) * 100))
       : (liveStatus.routeProgress != null ? Math.min(100, Math.max(0, Number(liveStatus.routeProgress) * 100)) : 0);
-
-    const isStationCancelled = (code?: string, statusStr?: string) => {
-      if (!code) return false;
-      const skipped = liveStatus.skippedStations?.some((sc: string) => sc?.toUpperCase() === code.toUpperCase());
-      const cancelledStatus = statusStr ? (statusStr.toLowerCase().includes('cancel') || statusStr.toLowerCase().includes('skip')) : false;
-      return Boolean(skipped || cancelledStatus);
-    };
 
     let currentSeq = 0;
     if (bubbleStationCode && stations.length > 0) {
@@ -2489,7 +2540,7 @@ export default function TrainDetails() {
       : (liveStatus.nextStationName ? translateName(liveStatus.nextStationName, language) : destName);
 
     const kmToNextStop = (nextStopCandidate?.distance != null)
-      ? Math.max(0, Math.round(Number(nextStopCandidate.distance) - safeCoveredKm))
+      ? Math.max(0, Math.round(Number(nextStopCandidate.distance) - (originDistKm + safeCoveredKm)))
       : null;
 
     const nextStopRawTime = nextLiveStop?.expectedArrival
@@ -3532,7 +3583,7 @@ export default function TrainDetails() {
                     return isSkipped || isStatusCancelled;
                   };
 
-                  const isMoving = liveStatus.speed != null && liveStatus.speed > 5;
+                  const isMoving = originPreDepartureState.effectiveLiveSpeed > 5;
                   const isReached = !isMoving && (
                     runStatus === 'reached' || 
                     runStatus === 'reached-destination' || 
@@ -3542,8 +3593,10 @@ export default function TrainDetails() {
                   );
 
                   if (isReached) {
-                    const destName = translateName(train?.destinationStation || liveStatus.nextStationName || 'Destination', language);
-                    return `Reached destination: ${destName}`;
+                    const destName = translateName(originPreDepartureState.destName || train?.destinationStation || liveStatus.nextStationName || 'Destination', language);
+                    return originPreDepartureState.isDestShortTerminated
+                      ? `Reached terminal: ${destName} [Short-Terminated]`
+                      : `Reached destination: ${destName}`;
                   }
 
                   const isPartiallyCancelled = !!(liveStatus.skippedStations && liveStatus.skippedStations.length > 0);
@@ -3556,6 +3609,10 @@ export default function TrainDetails() {
                   if (originPreDepartureState.isYetToStart) {
                     const activeName = translateName(originPreDepartureState.originName || 'Origin', language);
                     const activeCode = originPreDepartureState.originCode;
+                    if (originPreDepartureState.isOriginShortOriginated) {
+                      const oldOrig = translateName(originPreDepartureState.cancelledOriginName || 'Scheduled origin', language);
+                      return `Starts from ${activeName}${activeCode ? ` (${activeCode})` : ''} [Origin adjusted: ${oldOrig} cancelled]`;
+                    }
                     return `Yet to start from ${activeName}${activeCode ? ` (${activeCode})` : ''}`;
                   }
 
@@ -3622,7 +3679,7 @@ export default function TrainDetails() {
                     return isSkipped || isStatusCancelled;
                   };
 
-                  const isMoving = liveStatus.speed != null && liveStatus.speed > 5;
+                  const isMoving = originPreDepartureState.effectiveLiveSpeed > 5;
                   const isReached = !isMoving && (
                     runStatus === 'reached' || 
                     runStatus === 'reached-destination' || 

@@ -13,6 +13,7 @@ export interface TrainException {
   type?: string; // CANCELLED, DIVERTED, RESCHEDULED, PARTIALLY_CANCELLED
   message?: string;
   description?: string;
+  exceptions?: Array<{ type?: string; message?: string }>;
   stationsAffected?: string[];
   originalRoute?: string;
   alternativeRoute?: string;
@@ -28,6 +29,8 @@ export interface TrainExceptionSummary {
   diverted: number;
   rescheduled: number;
   partiallyCancelled: number;
+  partialSource?: number;
+  partialDestination?: number;
 }
 
 export interface StationDelayItem {

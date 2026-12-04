@@ -131,39 +131,57 @@ export default function DisruptionsPage() {
     }
   };
 
-  // Derive counts dynamically so cards are never blank/dashes
-  const cancelledCount = summary?.cancelled != null && summary.cancelled > 0 
-    ? summary.cancelled 
-    : exceptions.filter(e => {
-        const t = `${e.primaryType || ''} ${e.status || ''} ${e.type || ''} ${e.message || ''}`.toUpperCase();
-        return t.includes('CANCEL');
-      }).length;
+  const getExceptionClassification = (item: TrainException) => {
+    const detailsText = (item.exceptions || [])
+      .map((d) => `${d.type || ''} ${d.message || ''}`)
+      .join(' ');
+    const full = `${item.primaryType || ''} ${item.status || ''} ${item.type || ''} ${detailsText} ${item.message || ''} ${item.description || ''}`.toUpperCase();
+    const isShortOriginated = full.includes('SHORT ORIGINAT') || full.includes('SHORT-ORIGINAT') || full.includes('PARTIAL_SOURCE') || full.includes('PARTIAL SOURCE');
+    const isShortTerminated = full.includes('SHORT TERMINAT') || full.includes('SHORT-TERMINAT') || full.includes('PARTIAL_DESTINATION') || full.includes('PARTIAL DESTINATION');
+    const isPartial = full.includes('PARTIAL') || isShortOriginated || isShortTerminated || full.includes('TRUNCATED');
+    const isCancelled = !isPartial && full.includes('CANCEL');
+    const isDiverted = full.includes('DIVERT');
+    const isRescheduled = full.includes('RESCHED');
+    return {
+      isPartial,
+      isShortOriginated,
+      isShortTerminated,
+      isCancelled,
+      isDiverted,
+      isRescheduled,
+    };
+  };
 
-  const divertedCount = summary?.diverted != null && summary.diverted > 0 
-    ? summary.diverted 
-    : exceptions.filter(e => {
-        const t = `${e.primaryType || ''} ${e.status || ''} ${e.type || ''} ${e.message || ''}`.toUpperCase();
-        return t.includes('DIVERT');
-      }).length;
+  // Derive counts dynamically so cards are accurate both for Today and selected archive dates
+  const useSummary = !selectedDate && Boolean(summary);
+  const partiallyCancelledCount = useSummary && summary?.partiallyCancelled != null
+    ? summary.partiallyCancelled
+    : exceptions.filter((e) => getExceptionClassification(e).isPartial).length;
 
-  const rescheduledCount = summary?.rescheduled != null && summary.rescheduled > 0 
-    ? summary.rescheduled 
-    : exceptions.filter(e => {
-        const t = `${e.primaryType || ''} ${e.status || ''} ${e.type || ''} ${e.message || ''}`.toUpperCase();
-        return t.includes('RESCHED');
-      }).length;
+  const cancelledCount = useSummary && summary?.cancelled != null
+    ? summary.cancelled
+    : exceptions.filter((e) => getExceptionClassification(e).isCancelled).length;
 
-  const totalCount = summary?.total != null && summary.total > 0
+  const divertedCount = useSummary && summary?.diverted != null
+    ? summary.diverted
+    : exceptions.filter((e) => getExceptionClassification(e).isDiverted).length;
+
+  const rescheduledCount = useSummary && summary?.rescheduled != null
+    ? summary.rescheduled
+    : exceptions.filter((e) => getExceptionClassification(e).isRescheduled).length;
+
+  const totalCount = useSummary && summary?.total != null && summary.total > 0
     ? summary.total
-    : (cancelledCount + divertedCount + rescheduledCount || exceptions.length);
+    : (exceptions.length || (cancelledCount + partiallyCancelledCount + divertedCount + rescheduledCount));
 
   const filteredExceptions = exceptions.filter((item) => {
     // 1. Tab / Category Filter (handled instantaneously in-memory)
     if (selectedType !== 'ALL') {
-      const t = `${item.primaryType || ''} ${item.status || ''} ${item.type || ''} ${item.message || ''}`.toUpperCase();
-      if (selectedType === 'CANCELLED' && !t.includes('CANCEL')) return false;
-      if (selectedType === 'DIVERTED' && !t.includes('DIVERT')) return false;
-      if (selectedType === 'RESCHEDULED' && !t.includes('RESCHED')) return false;
+      const cls = getExceptionClassification(item);
+      if (selectedType === 'PARTIALLY_CANCELLED' && !cls.isPartial) return false;
+      if (selectedType === 'CANCELLED' && !cls.isCancelled) return false;
+      if (selectedType === 'DIVERTED' && !cls.isDiverted) return false;
+      if (selectedType === 'RESCHEDULED' && !cls.isRescheduled) return false;
     }
 
     // 2. Search Query Filter
@@ -294,9 +312,22 @@ export default function DisruptionsPage() {
     };
   };
 
-  const getBadge = (rawType?: string, message?: string) => {
-    const t = `${rawType || ''} ${message || ''}`.toUpperCase();
-    if (t.includes('CANCEL')) {
+  const getBadge = (ex: TrainException) => {
+    const cls = getExceptionClassification(ex);
+    if (cls.isPartial) {
+      const label = cls.isShortOriginated && !cls.isShortTerminated
+        ? 'Short-Originated'
+        : cls.isShortTerminated && !cls.isShortOriginated
+          ? 'Short-Terminated'
+          : 'Partially Cancelled';
+      return (
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-orange-500/20 text-orange-300 border border-orange-500/40 shadow-sm shadow-orange-950/40">
+          <AlertTriangle className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+          <span>{label}</span>
+        </span>
+      );
+    }
+    if (cls.isCancelled) {
       return (
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40 shadow-sm shadow-rose-950/40">
           <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
@@ -304,7 +335,7 @@ export default function DisruptionsPage() {
         </span>
       );
     }
-    if (t.includes('DIVERT')) {
+    if (cls.isDiverted) {
       return (
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm shadow-amber-950/40">
           <GitFork className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -312,7 +343,7 @@ export default function DisruptionsPage() {
         </span>
       );
     }
-    if (t.includes('RESCHED')) {
+    if (cls.isRescheduled) {
       return (
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-500/20 text-sky-300 border border-sky-500/40 shadow-sm shadow-sky-950/40">
           <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
@@ -323,7 +354,7 @@ export default function DisruptionsPage() {
     return (
       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40">
         <AlertTriangle className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-        <span>{rawType || 'Disrupted'}</span>
+        <span>{ex.primaryType || ex.status || 'Disrupted'}</span>
       </span>
     );
   };
@@ -574,31 +605,72 @@ export default function DisruptionsPage() {
       </div>
 
       {/* Summary KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-slate-900/70 border border-slate-800/90 p-4 rounded-2xl shadow-sm">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+        <button
+          type="button"
+          onClick={() => setSelectedType('ALL')}
+          className={`text-left bg-slate-900/70 border p-4 rounded-2xl shadow-sm transition cursor-pointer ${
+            selectedType === 'ALL' ? 'border-slate-500/80 ring-1 ring-slate-500/40' : 'border-slate-800/90 hover:border-slate-700'
+          }`}
+        >
           <div className="text-[11px] text-slate-400 uppercase tracking-wider font-bold">Total Disruptions</div>
           <div className="text-2xl sm:text-3xl font-black text-white mt-1">
             {loading ? '...' : totalCount}
           </div>
-        </div>
-        <div className="bg-slate-900/70 border border-rose-900/30 p-4 rounded-2xl shadow-sm">
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelectedType('CANCELLED')}
+          className={`text-left bg-slate-900/70 border p-4 rounded-2xl shadow-sm transition cursor-pointer ${
+            selectedType === 'CANCELLED' ? 'border-rose-500/80 ring-1 ring-rose-500/40' : 'border-rose-900/30 hover:border-rose-700/50'
+          }`}
+        >
           <div className="text-[11px] text-rose-400 uppercase tracking-wider font-bold">Cancelled Trains</div>
           <div className="text-2xl sm:text-3xl font-black text-rose-300 mt-1">
             {loading ? '...' : cancelledCount}
           </div>
-        </div>
-        <div className="bg-slate-900/70 border border-amber-900/30 p-4 rounded-2xl shadow-sm">
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelectedType('PARTIALLY_CANCELLED')}
+          className={`text-left bg-slate-900/70 border p-4 rounded-2xl shadow-sm transition cursor-pointer ${
+            selectedType === 'PARTIALLY_CANCELLED' ? 'border-orange-500/80 ring-1 ring-orange-500/40' : 'border-orange-900/35 hover:border-orange-700/50'
+          }`}
+        >
+          <div className="text-[11px] text-orange-400 uppercase tracking-wider font-bold">Partially Cancelled</div>
+          <div className="text-2xl sm:text-3xl font-black text-orange-300 mt-1">
+            {loading ? '...' : partiallyCancelledCount}
+          </div>
+          {useSummary && ((summary?.partialSource ?? 0) > 0 || (summary?.partialDestination ?? 0) > 0) && (
+            <div className="text-[10px] text-orange-300/75 font-semibold mt-0.5">
+              {summary?.partialSource ?? 0} Short-Orig • {summary?.partialDestination ?? 0} Short-Term
+            </div>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelectedType('DIVERTED')}
+          className={`text-left bg-slate-900/70 border p-4 rounded-2xl shadow-sm transition cursor-pointer ${
+            selectedType === 'DIVERTED' ? 'border-amber-500/80 ring-1 ring-amber-500/40' : 'border-amber-900/30 hover:border-amber-700/50'
+          }`}
+        >
           <div className="text-[11px] text-amber-400 uppercase tracking-wider font-bold">Diverted Routes</div>
           <div className="text-2xl sm:text-3xl font-black text-amber-300 mt-1">
             {loading ? '...' : divertedCount}
           </div>
-        </div>
-        <div className="bg-slate-900/70 border border-sky-900/30 p-4 rounded-2xl shadow-sm">
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelectedType('RESCHEDULED')}
+          className={`text-left bg-slate-900/70 border p-4 rounded-2xl shadow-sm transition cursor-pointer col-span-2 sm:col-span-1 ${
+            selectedType === 'RESCHEDULED' ? 'border-sky-500/80 ring-1 ring-sky-500/40' : 'border-sky-900/30 hover:border-sky-700/50'
+          }`}
+        >
           <div className="text-[11px] text-sky-400 uppercase tracking-wider font-bold">Rescheduled</div>
           <div className="text-2xl sm:text-3xl font-black text-sky-300 mt-1">
             {loading ? '...' : rescheduledCount}
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Controls & Search Filter */}
@@ -608,6 +680,7 @@ export default function DisruptionsPage() {
           {[
             { id: 'ALL', label: 'All' },
             { id: 'CANCELLED', label: 'Cancelled' },
+            { id: 'PARTIALLY_CANCELLED', label: 'Partially Cancelled' },
             { id: 'DIVERTED', label: 'Diverted' },
             { id: 'RESCHEDULED', label: 'Rescheduled' },
           ].map((tab) => (
@@ -616,7 +689,9 @@ export default function DisruptionsPage() {
               onClick={() => setSelectedType(tab.id)}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
                 selectedType === tab.id
-                  ? 'bg-rose-600 text-white shadow-md shadow-rose-950/50'
+                  ? (tab.id === 'PARTIALLY_CANCELLED'
+                      ? 'bg-orange-600 text-white shadow-md shadow-orange-950/50'
+                      : 'bg-rose-600 text-white shadow-md shadow-rose-950/50')
                   : 'text-slate-400 hover:text-white hover:bg-slate-800'
               }`}
             >
@@ -674,8 +749,10 @@ export default function DisruptionsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {filteredExceptions.map((ex, idx) => {
             const rawType = ex.primaryType || ex.status || ex.type || 'CANCELLED';
-            const isCancelled = rawType.toUpperCase().includes('CANCEL');
-            const isDiverted = rawType.toUpperCase().includes('DIVERT');
+            const cls = getExceptionClassification(ex);
+            const isCancelled = cls.isCancelled;
+            const isPartiallyCancelled = cls.isPartial;
+            const isDiverted = cls.isDiverted;
             const trainImg = getTrainImageUrl(ex.trainName, ex.trainType, ex.trainNumber);
 
             const src = ex.sourceStationName || ex.sourceStationCode || 'Source';
@@ -718,7 +795,7 @@ export default function DisruptionsPage() {
                           </span>
                         )}
                       </div>
-                      <div>{getBadge(rawType, ex.message)}</div>
+                      <div>{getBadge(ex)}</div>
                     </div>
 
                     {/* Train Name at bottom of Image Banner */}
@@ -948,7 +1025,7 @@ export default function DisruptionsPage() {
                     <span>Email Advisory</span>
                   </button>
 
-                  {(isCancelled || isDiverted) && (
+                  {(isCancelled || isPartiallyCancelled || isDiverted) && (
                     <button
                       onClick={() => handleFindAlternatives(ex)}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 transition"
