@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, AlertTriangle, Play, Navigation, Heart, Bell, Train, ChevronDown, ChevronLeft, ChevronRight, Calendar, TrendingUp, CreditCard, Clock, X, ArrowLeftRight, Info, Sparkles, Zap, Search, Check, RotateCw, MessageSquare, Mail, Gauge, MapPin, Route, Satellite } from 'lucide-react';
 import { evaluateTrainRunningSchedule, parseActiveWeekdaysMask } from '../utils/runningDaysUtils';
 import DisruptionAlertModal from '../components/DisruptionAlertModal';
@@ -234,6 +234,8 @@ function StationSelectorDropdown({
 export default function TrainDetails() {
   const { trainNumber } = useParams<{ trainNumber: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const routeLocation = useLocation();
+  const passedDisruption = (routeLocation.state as any)?.disruptionException ?? null;
   const getTodayDateString = () => {
     return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
   };
@@ -1015,10 +1017,9 @@ export default function TrainDetails() {
   }, [liveStatus, bubbleStationCode, armedAlarms, isAlarmRinging, route, trainNumber, train]);
 
   const disruptionBannerText = (() => {
-    if (!liveStatus) return '';
-    const isPartiallyCancelled = !!(liveStatus.skippedStations && liveStatus.skippedStations.length > 0);
+    const isPartiallyCancelled = !!(liveStatus?.skippedStations && liveStatus.skippedStations.length > 0);
     const isFullyCancelled = !!(
-      liveStatus.isCancelled && 
+      liveStatus?.isCancelled &&
       (!isPartiallyCancelled || (route?.stations && liveStatus.skippedStations.length >= route.stations.length))
     );
 
@@ -1082,17 +1083,35 @@ export default function TrainDetails() {
       }
     }
 
-    if (liveStatus.disruptionMessage) {
+    if (liveStatus?.disruptionMessage) {
       return liveStatus.disruptionMessage;
     }
-    if (liveStatus.isDiverted) {
+    if (liveStatus?.isDiverted) {
       return 'This train is running on a diverted route.';
     }
-    if (liveStatus.isRescheduled) {
+    if (liveStatus?.isRescheduled) {
       return 'This train has been rescheduled.';
+    }
+    if (
+      passedDisruption &&
+      String(passedDisruption.trainNumber || '').trim() === String(trainNumber || '').trim()
+    ) {
+      const exDate = passedDisruption.startDate ? String(passedDisruption.startDate).replace(/\D/g, '') : '';
+      const selDate = selectedJourneyDate ? String(selectedJourneyDate).replace(/\D/g, '') : '';
+      if (!exDate || !selDate || exDate === selDate) {
+        return passedDisruption.message || passedDisruption.description || `Service status: ${passedDisruption.primaryType || passedDisruption.status || 'Disrupted'}`;
+      }
     }
     return '';
   })();
+
+  const isRescheduledOnlyBanner = Boolean(
+    disruptionBannerText &&
+    !liveStatus?.isCancelled &&
+    !liveStatus?.isDiverted &&
+    (liveStatus?.isRescheduled ||
+      disruptionBannerText.toUpperCase().includes('RESCHED'))
+  );
 
   const swapFareStations = () => {
     const temp = selectedFareFrom;
@@ -2596,9 +2615,15 @@ export default function TrainDetails() {
         </div>
       )}
 
-      {/* Clean Red Disruption Alert Banner (matching official live tracking layout) */}
+      {/* Clean Disruption / Reschedule Alert Banner (amber for rescheduled, red for cancelled/diverted) */}
       {!dismissDisruptionBanner && disruptionBannerText && (
-        <div className="bg-[#d32f2f] text-white px-4 py-3 rounded-xl shadow-lg flex items-center justify-between gap-3 text-xs sm:text-sm font-semibold animate-fadeIn">
+        <div
+          className={`${
+            isRescheduledOnlyBanner
+              ? 'bg-amber-600 border border-amber-400/50'
+              : 'bg-[#d32f2f]'
+          } text-white px-4 py-3 rounded-xl shadow-lg flex items-center justify-between gap-3 text-xs sm:text-sm font-semibold animate-fadeIn`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="truncate sm:whitespace-normal">{disruptionBannerText}</span>
           </div>
@@ -3997,9 +4022,15 @@ export default function TrainDetails() {
 
         {route && route.stations && route.stations.length > 0 ? (
           <div className="w-full">
-            {/* Clean Red Disruption Bar directly above timetable, matching official tracker app */}
+            {/* Clean Disruption / Reschedule Bar directly above timetable */}
             {!dismissDisruptionBanner && disruptionBannerText && (
-              <div className="bg-[#d32f2f] text-white px-3.5 py-2.5 rounded-lg shadow-md flex items-center justify-between gap-3 text-xs sm:text-sm font-semibold mb-3 max-w-4xl mx-auto animate-fadeIn">
+              <div
+                className={`${
+                  isRescheduledOnlyBanner
+                    ? 'bg-amber-600 border border-amber-400/50'
+                    : 'bg-[#d32f2f]'
+                } text-white px-3.5 py-2.5 rounded-lg shadow-md flex items-center justify-between gap-3 text-xs sm:text-sm font-semibold mb-3 max-w-4xl mx-auto animate-fadeIn`}
+              >
                 <span className="leading-snug">{disruptionBannerText}</span>
                 <button
                   onClick={() => setDismissDisruptionBanner(true)}
@@ -5513,7 +5544,13 @@ export default function TrainDetails() {
         onClose={() => setIsDisruptionModalOpen(false)}
         trainNumber={trainNumber || train?.trainNumber || ''}
         trainName={train?.trainName}
-        disruptionType={liveStatus?.isCancelled ? 'CANCELLED' : 'DIVERTED / SLOWDOWN'}
+        disruptionType={
+          liveStatus?.isCancelled
+            ? 'CANCELLED'
+            : (liveStatus?.isRescheduled || isRescheduledOnlyBanner)
+              ? 'RESCHEDULED'
+              : 'DIVERTED / SLOWDOWN'
+        }
         message={disruptionBannerText || 'Service exception or delay reported on this route.'}
         sourceStation={train?.sourceStationCode}
         destStation={train?.destinationStationCode}
