@@ -217,26 +217,24 @@ export default function DisruptionsPage() {
   };
 
   const INDIAN_TRAIN_REFERENCE_POOL = [
-    '/images/trains/indian-vande-bharat-orange.jpg',
-    '/images/trains/indian-amrit-bharat-express.jpg',
-    '/images/trains/indian-duronto-express.jpg',
-    '/images/trains/indian-humsafar-shatabdi-lhb.jpg',
-    '/images/trains/indian-rajdhani-tejas-lhb.jpg',
     '/images/trains/indian-lhb-superfast-wap7.jpg',
+    '/images/trains/indian-rajdhani-wap5.jpg',
+    '/images/trains/indian-tejas-wap5.jpg',
+    '/images/trains/indian-lhb-wag12b-passenger.jpg',
+    '/images/trains/indian-lhb-wdp4d-passenger.jpg',
+    '/images/trains/indian-lhb-wdg4-passenger.jpg',
     '/images/trains/indian-icf-mail-passenger.jpg',
-    '/images/trains/indian-wag9h-locomotive.jpg',
-    '/images/trains/indian-wag7-locomotive.jpg',
-    '/images/blogs/vande-bharat-evolution-future-sleeper-1.jpg',
-    '/images/blogs/vande-bharat-evolution-future-sleeper-2.jpg',
-    '/images/blogs/konkan-railway-scenic-odyssey-1.jpg',
-    '/images/blogs/pamban-sea-bridge-engineering-marvel-1.jpg',
-    '/images/blogs/pamban-sea-bridge-rameswaram-1.jpg',
-    '/images/blogs/maharajas-express-world-leading-luxury-1.jpg',
-    '/images/blogs/palace-on-wheels-royal-rajasthan-1.jpg',
-    '/images/blogs/golden-chariot-deccan-odyssey-heritage-rails-1.jpg',
-    '/images/blogs/advice-csmt-suburban-local.jpg',
-    '/images/blogs/kalka-shimla-railway-himalayan-queen-1.jpg',
-    '/images/blogs/darjeeling-himalayan-railway-toy-train-1.jpg',
+    '/images/trains/indian-icf-wap1-passenger.jpg',
+    '/images/trains/indian-icf-wag7-passenger.jpg',
+    '/images/trains/indian-icf-wag9-passenger.jpg',
+    '/images/trains/indian-icf-wag5-passenger.jpg',
+    '/images/trains/indian-icf-wdm3d-passenger.jpg',
+    '/images/trains/indian-icf-wdm1-passenger.jpg',
+    '/images/trains/indian-icf-wdm7-passenger.jpg',
+    '/images/trains/indian-icf-wdp4b-passenger.jpg',
+    '/images/trains/indian-icf-wdg3a-passenger.jpg',
+    '/images/trains/indian-icf-wdg4d-passenger.jpg',
+    '/images/trains/indian-icf-wds6-passenger.jpg',
   ];
 
   const hashTrainSeed = (num?: string) => {
@@ -252,91 +250,103 @@ export default function DisruptionsPage() {
     const text = `${name || ''} ${type || ''}`.toUpperCase();
     const seed = hashTrainSeed(trainNumber || name);
 
-    if (text.includes('AMRIT BHARAT')) {
-      return '/images/trains/indian-amrit-bharat-express.jpg';
+    if (text.includes('AMRIT BHARAT') || text.includes('AMRITBHARAT')) {
+      const amrit = [
+        '/images/trains/indian-amrit-bharat-express.jpg',
+        '/images/trains/indian-amrit-bharat-wap5.jpg',
+      ];
+      return amrit[seed % amrit.length];
     }
-    if (text.includes('VANDE') || text.includes('VB') || text.includes('NAMO BHARAT')) {
+    if (text.includes('VANDE') || /\bVB\b/.test(text) || text.includes('NAMO BHARAT')) {
       const vb = [
         '/images/trains/indian-vande-bharat-orange.jpg',
-        '/images/blogs/vande-bharat-evolution-future-sleeper-1.jpg',
-        '/images/blogs/vande-bharat-evolution-future-sleeper-2.jpg',
+        '/images/trains/indian-vande-bharat-blue.jpg',
       ];
       return vb[seed % vb.length];
+    }
+    if (text.includes('JAN SHATABDI') || text.includes('JANSHATABDI')) {
+      const janShatabdi = [
+        '/images/trains/indian-janshatabdi-wam4.jpg',
+        '/images/trains/indian-janshatabdi-wdp4.jpg',
+      ];
+      return janShatabdi[seed % janShatabdi.length];
+    }
+    if (text.includes('SHATABDI')) {
+      return '/images/trains/indian-shatabdi-wap5.jpg';
+    }
+    if (text.includes('GARIB RATH') || text.includes('GARIBRATH')) {
+      const garibRath = [
+        '/images/trains/indian-garib-rath-wap7.jpg',
+        '/images/trains/indian-garib-rath-wap7-curve.jpg',
+      ];
+      return garibRath[seed % garibRath.length];
     }
     if (text.includes('DURONTO')) {
       return '/images/trains/indian-duronto-express.jpg';
     }
-    if (text.includes('HUMSAFAR') || text.includes('SHATABDI') || text.includes('GARIB RATH') || text.includes('GATIMAAN') || text.includes('ANTYODAYA')) {
-      const blueGold = [
-        '/images/trains/indian-humsafar-shatabdi-lhb.jpg',
-        '/images/trains/indian-rajdhani-tejas-lhb.jpg',
-      ];
-      return blueGold[seed % blueGold.length];
-    }
-    if (text.includes('KALKA') || text.includes('SHIMLA') || text.includes('HIMALAYAN QUEEN')) {
-      return '/images/blogs/kalka-shimla-railway-himalayan-queen-1.jpg';
-    }
-    if (text.includes('DARJEELING') || text.includes('TOY TRAIN')) {
-      return '/images/blogs/darjeeling-himalayan-railway-toy-train-1.jpg';
-    }
-    if (text.includes('NILGIRI')) {
-      return '/images/blogs/nilgiri-mountain-railway-steam-rack-pinion-1.jpg';
-    }
-    if (text.includes('MATHERAN')) {
-      return '/images/blogs/matheran-hill-railway-forest-toy-train-1.jpg';
-    }
-    if (text.includes('MAHARAJA') || text.includes('PALACE ON WHEELS') || text.includes('GOLDEN CHARIOT') || text.includes('DECCAN')) {
-      const luxury = [
-        '/images/blogs/maharajas-express-world-leading-luxury-1.jpg',
-        '/images/blogs/palace-on-wheels-royal-rajasthan-1.jpg',
-        '/images/blogs/golden-chariot-deccan-odyssey-heritage-rails-1.jpg',
-      ];
-      return luxury[seed % luxury.length];
-    }
-    if (text.includes('RAJDHANI') || text.includes('TEJAS')) {
-      const premium = [
-        '/images/trains/indian-rajdhani-tejas-lhb.jpg',
+    if (text.includes('RAJDHANI')) {
+      const rajdhani = [
+        '/images/trains/indian-rajdhani-wap5.jpg',
         '/images/trains/indian-lhb-superfast-wap7.jpg',
-        '/images/trains/indian-duronto-express.jpg',
+        '/images/trains/indian-lhb-wdp4d-passenger.jpg',
       ];
-      return premium[seed % premium.length];
+      return rajdhani[seed % rajdhani.length];
     }
-    if (text.includes('PARCEL') || text.includes('FREIGHT') || text.includes('GOODS') || text.includes('KISAN') || text.includes('WAG')) {
-      const freight = [
-        '/images/trains/indian-wag9h-locomotive.jpg',
-        '/images/trains/indian-wag7-locomotive.jpg',
+    if (text.includes('TEJAS') || text.includes('GATIMAAN')) {
+      const tejas = [
+        '/images/trains/indian-rajdhani-tejas-lhb.jpg',
+        '/images/trains/indian-tejas-wap5.jpg',
       ];
-      return freight[seed % freight.length];
+      return tejas[seed % tejas.length];
     }
-    if (text.includes('EMU') || text.includes('MEMU') || text.includes('DEMU') || text.includes('LOCAL') || text.includes('SUBURBAN')) {
-      const local = [
-        '/images/blogs/advice-csmt-suburban-local.jpg',
-        '/images/trains/indian-icf-mail-passenger.jpg',
-        '/images/trains/indian-wag7-locomotive.jpg',
+    if (text.includes('HUMSAFAR') || text.includes('ANTYODAYA')) {
+      const humsafar = [
+        '/images/trains/indian-humsafar-shatabdi-lhb.jpg',
+        '/images/trains/indian-humsafar-station-wap7.jpg',
       ];
-      return local[seed % local.length];
+      return humsafar[seed % humsafar.length];
     }
-    if (text.includes('SUPERFAST') || text.includes('SF') || text.includes('SAMPARK') || text.includes('SWARNA')) {
+    if (/\bDEMU\b/.test(text) || /\bDHMU\b/.test(text) || /\bDMU\b/.test(text)) {
+      return '/images/trains/indian-demu-local.jpg';
+    }
+    if (text.includes('MEMU')) {
+      return '/images/trains/indian-memu-local.jpg';
+    }
+    if (/\bEMU\b/.test(text) || text.includes('LOCAL') || text.includes('SUBURBAN') || text.includes('MMTS') || text.includes('MRTS')) {
+      const emu = [
+        '/images/trains/indian-emu-suburban-chennai.jpg',
+        '/images/trains/indian-emu-suburban-mumbai.jpg',
+        '/images/trains/indian-memu-local.jpg',
+      ];
+      return emu[seed % emu.length];
+    }
+    if (text.includes('SUPERFAST') || /\bSF\b/.test(text) || text.includes('SAMPARK') || text.includes('SWARNA')) {
       const sf = [
         '/images/trains/indian-lhb-superfast-wap7.jpg',
-        '/images/trains/indian-humsafar-shatabdi-lhb.jpg',
-        '/images/trains/indian-rajdhani-tejas-lhb.jpg',
-        '/images/trains/indian-amrit-bharat-express.jpg',
-        '/images/trains/indian-duronto-express.jpg',
-        '/images/blogs/konkan-railway-scenic-odyssey-1.jpg',
+        '/images/trains/indian-rajdhani-wap5.jpg',
+        '/images/trains/indian-tejas-wap5.jpg',
+        '/images/trains/indian-lhb-wag12b-passenger.jpg',
+        '/images/trains/indian-lhb-wdp4d-passenger.jpg',
+        '/images/trains/indian-lhb-wdg4-passenger.jpg',
       ];
       return sf[seed % sf.length];
     }
-    if (text.includes('PASSENGER') || text.includes('MAIL') || text.includes('SPECIAL') || text.includes('SPL')) {
-      const mail = [
+    if (text.includes('EXPRESS') || /\bEXP\b/.test(text) || text.includes('PASSENGER') || text.includes('MAIL') || text.includes('SPECIAL') || /\bSPL\b/.test(text) || text.includes('INTERCITY')) {
+      const icfExpress = [
         '/images/trains/indian-icf-mail-passenger.jpg',
-        '/images/trains/indian-wag7-locomotive.jpg',
-        '/images/trains/indian-wag9h-locomotive.jpg',
-        '/images/trains/indian-amrit-bharat-express.jpg',
-        '/images/blogs/konkan-railway-scenic-odyssey-1.jpg',
-        '/images/blogs/pamban-sea-bridge-engineering-marvel-1.jpg',
+        '/images/trains/indian-icf-wap1-passenger.jpg',
+        '/images/trains/indian-icf-wag7-passenger.jpg',
+        '/images/trains/indian-icf-wag9-passenger.jpg',
+        '/images/trains/indian-icf-wag5-passenger.jpg',
+        '/images/trains/indian-icf-wdm3d-passenger.jpg',
+        '/images/trains/indian-icf-wdm1-passenger.jpg',
+        '/images/trains/indian-icf-wdm7-passenger.jpg',
+        '/images/trains/indian-icf-wdp4b-passenger.jpg',
+        '/images/trains/indian-icf-wdg3a-passenger.jpg',
+        '/images/trains/indian-icf-wdg4d-passenger.jpg',
+        '/images/trains/indian-icf-wds6-passenger.jpg',
       ];
-      return mail[seed % mail.length];
+      return icfExpress[seed % icfExpress.length];
     }
     return INDIAN_TRAIN_REFERENCE_POOL[seed % INDIAN_TRAIN_REFERENCE_POOL.length];
   };

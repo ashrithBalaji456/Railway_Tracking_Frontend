@@ -45,7 +45,7 @@ import java.util.concurrent.Executors;
 public class AdaptiveTrackingService extends Service {
 
     private static final String TAG = "AdaptiveTrackingService";
-    public static final String CHANNEL_ID = "railtrack_adaptive_guardian";
+    public static final String CHANNEL_ID = "railtrack_adaptive_guardian_v2";
     public static final String CHANNEL_NAME = "RailTrack Live Journey Guardian";
     public static final int NOTIFICATION_ID = 8803;
     public static final String ACTION_STOP = "com.railwaytracking.app.ACTION_STOP_TRACKING";
@@ -528,10 +528,13 @@ public class AdaptiveTrackingService extends Service {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
                 CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             );
             channel.setDescription("Background monitor ensuring you wake up even if your train is early or delayed");
+            channel.setSound(null, null);
             channel.enableVibration(false);
+            channel.setShowBadge(false);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(channel);
         }
 
@@ -553,7 +556,8 @@ public class AdaptiveTrackingService extends Service {
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle(title)
                 .setContentText(body)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setOngoing(true)
@@ -581,7 +585,8 @@ public class AdaptiveTrackingService extends Service {
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle(title)
                 .setContentText(body)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setOngoing(true)

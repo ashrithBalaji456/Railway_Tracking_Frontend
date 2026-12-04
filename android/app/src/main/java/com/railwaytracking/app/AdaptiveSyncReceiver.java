@@ -35,7 +35,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        Log.d(TAG, "AdaptiveSyncReceiver triggered via AlarmClock! Briefly waking screen/radio to check live telemetry...");
+        Log.d(TAG, "AdaptiveSyncReceiver triggered via silent RTC_WAKEUP! Checking live telemetry with CPU lock only (screen stays OFF)...");
 
         PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
         PowerManager.WakeLock wakeLock = null;
@@ -43,19 +43,10 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
 
         if (pm != null) {
             wakeLock = pm.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                PowerManager.PARTIAL_WAKE_LOCK,
                 "railtrack:sync_receiver_wakelock"
             );
-            wakeLock.acquire(65000L); // 65 seconds CPU lock for Render cold starts
-
-            // Briefly wake screen dim for 3 seconds so OEM Doze powers up Wi-Fi/cellular radio before API call
-            try {
-                screenLock = pm.newWakeLock(
-                    PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                    "railtrack:sync_screen_wake"
-                );
-                screenLock.acquire(3000L);
-            } catch (Exception ignored) {}
+            wakeLock.acquire(65000L); // 65 seconds CPU-only lock for Render cold starts (never lights screen)
         }
 
         SharedPreferences prefs = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
@@ -107,7 +98,17 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
         final long currentTargetMillis = targetAlarm.optLong("targetTriggerMillis", 0L);
         final boolean isFixedSnooze = targetAlarm.optBoolean("isFixedSnooze", false);
         final long fixedSnoozeTargetMillis = targetAlarm.optLong("fixedSnoozeTargetMillis", 0L);
+        final long lastSyncMillis = targetAlarm.optLong("lastSyncMillis", 0L);
         long now = System.currentTimeMillis();
+
+        // Guard against duplicate background wakes within the backend's 2-minute cache window
+        if (lastSyncMillis > 0 && (now - lastSyncMillis) < 90_000L) {
+            long deferMs = Math.max(30_000L, 120_000L - (now - lastSyncMillis));
+            Log.d(TAG, "Skipping duplicate sync for [" + finalAlarmId + "] (synced " + ((now - lastSyncMillis) / 1000) + "s ago). Next in " + (deferMs / 1000) + "s.");
+            AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, deferMs);
+            releaseLocks(wakeLock, screenLock);
+            return;
+        }
 
         // Query backend live API with Android goAsync() to query latest train progress, source departure, and schedule shifts
         final PendingResult pendingResult = goAsync();

@@ -1,6 +1,7 @@
 package com.railwaytracking.app;
 
 import android.app.AlarmManager;
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -33,8 +34,8 @@ public class AdaptiveAlarmManager {
     private static final String TAG = "AdaptiveAlarmManager";
     public static final String PREFS_NAME = "rail_adaptive_alarm_prefs";
     public static final String PREF_ALARMS_MAP = "alarms_map_json";
-    public static final String SYNC_CHANNEL_ID = "railtrack_adaptive_sync";
-    public static final String TELEMETRY_CHANNEL_ID = "railtrack_live_telemetry";
+    public static final String SYNC_CHANNEL_ID = "railtrack_adaptive_sync_v2";
+    public static final String TELEMETRY_CHANNEL_ID = "railtrack_live_telemetry_v2";
 
     private static AdaptiveAlarmManager instance;
 
@@ -341,26 +342,22 @@ public class AdaptiveAlarmManager {
 
         long triggerAt = System.currentTimeMillis() + delayMillis;
         try {
-            // Use setAlarmClock on Lollipop+ so Android Doze never defers adaptive telemetry checks (even 10m+ tiers)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                Intent showIntent = new Intent(context, MainActivity.class);
-                PendingIntent showPI = PendingIntent.getActivity(context, syncReqCode, showIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                AlarmManager.AlarmClockInfo clockInfo = new AlarmManager.AlarmClockInfo(triggerAt, showPI);
-                alarmManager.setAlarmClock(clockInfo, syncPendingIntent);
-                Log.d(TAG, "Adaptive sync for [" + alarmId + "] scheduled via unthrottled AlarmClock in " + (delayMillis / 1000) + "s (" + new Date(triggerAt) + ")");
+            // Use hardware RTC_WAKEUP (setExactAndAllowWhileIdle) so CPU runs silently during Doze
+            // WITHOUT waking the lock screen or triggering AlarmClock UI on every background poll.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
+                Log.d(TAG, "Adaptive sync for [" + alarmId + "] scheduled via silent RTC_WAKEUP in " + (delayMillis / 1000) + "s (" + new Date(triggerAt) + ")");
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                 alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
             } else {
                 alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
             }
         } catch (SecurityException se) {
-            Log.w(TAG, "setAlarmClock denied, falling back to setExactAndAllowWhileIdle: " + se.getMessage());
+            Log.w(TAG, "Exact sync alarm permission missing, falling back to non-exact RTC_WAKEUP: " + se.getMessage());
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
-                }
+                alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
             } catch (Exception fallbackEx) {
-                Log.e(TAG, "Fallback exact sync scheduling failed: " + fallbackEx.getMessage());
+                Log.e(TAG, "Fallback sync scheduling failed: " + fallbackEx.getMessage());
             }
         } catch (Exception e) {
             Log.e(TAG, "Error scheduling adaptive sync: " + e.getMessage());
@@ -605,6 +602,7 @@ public class AdaptiveAlarmManager {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true);
 
@@ -623,17 +621,12 @@ public class AdaptiveAlarmManager {
 
     /**
      * Unified far-distance + approach polling cadence (whichever is closer between time and remaining distance wins).
-     * When a landmark alarm's clock ETA has already passed while the train is still away, cadence is driven cleanly
-     * by physical remainingKm (e.g. 2m at 10km, 60s at <=5km, 30s at <=2km) instead of spinning at 30s far out.
+     * Floored at 2 minutes (120s) to align with the backend's 120s RailRadar live cache and avoid redundant wakeups.
      */
     public static long computeAdaptivePollIntervalMillis(long remainingToTargetMillis, double remainingKm, boolean isLandmarkPastTarget) {
         long interval;
         if (isLandmarkPastTarget && remainingToTargetMillis <= 0) {
-            interval = remainingKm > 0 ? (60 * 60 * 1000L) : (45 * 1000L);
-        } else if (remainingToTargetMillis <= (3 * 60 * 1000L)) {
-            interval = 45 * 1000L;
-        } else if (remainingToTargetMillis <= (8 * 60 * 1000L)) {
-            interval = 60 * 1000L;
+            interval = remainingKm > 0 ? (60 * 60 * 1000L) : (2 * 60 * 1000L);
         } else if (remainingToTargetMillis <= (15 * 60 * 1000L)) {
             interval = 2 * 60 * 1000L;
         } else if (remainingToTargetMillis <= (30 * 60 * 1000L)) {
@@ -651,11 +644,7 @@ public class AdaptiveAlarmManager {
         }
 
         if (remainingKm > 0) {
-            if (remainingKm <= 2.0) {
-                interval = Math.min(interval, 30 * 1000L);
-            } else if (remainingKm <= 5.0) {
-                interval = Math.min(interval, 60 * 1000L);
-            } else if (remainingKm <= 12.0) {
+            if (remainingKm <= 12.0) {
                 interval = Math.min(interval, 2 * 60 * 1000L);
             } else if (remainingKm <= 25.0) {
                 interval = Math.min(interval, 3 * 60 * 1000L);
@@ -667,7 +656,7 @@ public class AdaptiveAlarmManager {
                 interval = Math.min(interval, 20 * 60 * 1000L);
             }
         }
-        return interval;
+        return Math.max(2 * 60 * 1000L, interval);
     }
 
     /**
@@ -803,10 +792,11 @@ public class AdaptiveAlarmManager {
                 .setContentText(summary)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(fullBody))
                 .setContentIntent(pi)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
-                .setPriority(NotificationCompat.PRIORITY_LOW);
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT);
 
         nm.notify(getNotificationId(trainNumber, stationCode), builder.build());
     }
@@ -832,6 +822,7 @@ public class AdaptiveAlarmManager {
                     NotificationManager.IMPORTANCE_DEFAULT
             );
             channel.setDescription("Notices when major train delays shift your wake-up alarm time");
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(channel);
         }
     }
@@ -841,11 +832,13 @@ public class AdaptiveAlarmManager {
             NotificationChannel channel = new NotificationChannel(
                     TELEMETRY_CHANNEL_ID,
                     "RailTrack Live Distance Updates",
-                    NotificationManager.IMPORTANCE_LOW
+                    NotificationManager.IMPORTANCE_DEFAULT
             );
-            channel.setDescription("Silent background live distance & ETA card that never wakes the phone screen");
+            channel.setDescription("Silent background live distance & ETA card visible on the lock screen without waking the screen");
             channel.setSound(null, null);
             channel.enableVibration(false);
+            channel.setShowBadge(false);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(channel);
         }
     }
