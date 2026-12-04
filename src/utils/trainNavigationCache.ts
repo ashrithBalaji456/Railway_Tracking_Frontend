@@ -1,4 +1,4 @@
-import type { TrainDelayReport } from '../types';
+import type { TrainDelayReport, TrainException } from '../types';
 
 export interface TrainReturnSnapshot {
   trainNumber: string;
@@ -9,6 +9,7 @@ export interface TrainReturnSnapshot {
   serverLiveStatus: any;
   showLive: boolean;
   delayReport: TrainDelayReport | null;
+  dbDisruptionOnDate: TrainException | null;
   isFavorite: boolean;
   favoriteId: number | null;
   hasAlert: boolean;

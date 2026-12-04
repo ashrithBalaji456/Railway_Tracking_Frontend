@@ -5,8 +5,8 @@ import { evaluateTrainRunningSchedule, parseActiveWeekdaysMask } from '../utils/
 import DisruptionAlertModal from '../components/DisruptionAlertModal';
 import FoodOnTrackModal from '../components/FoodOnTrackModal';
 import TrainRouteMiniMap from '../components/TrainRouteMiniMap';
-import api, { getTrainDelayReport } from '../services/api';
-import type { TrainDelayReport } from '../types';
+import api, { getTrainDelayReport, lookupTrainDisruption } from '../services/api';
+import type { TrainDelayReport, TrainException } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { translateName } from '../utils/transliteration';
 import { getStationDisplayName } from '../utils/stationUtils';
@@ -385,6 +385,9 @@ export default function TrainDetails() {
   const [isFoodModalOpen, setIsFoodModalOpen] = useState(false);
 
   const [delayReport, setDelayReport] = useState<TrainDelayReport | null>(() => initialSnap?.delayReport ?? null);
+  const [dbDisruptionOnDate, setDbDisruptionOnDate] = useState<TrainException | null>(
+    () => initialSnap?.dbDisruptionOnDate ?? null
+  );
   const [loadingDelay, setLoadingDelay] = useState(false);
   const [delayError, setDelayError] = useState('');
   const [selectedFareFrom, setSelectedFareFrom] = useState<string>('');
@@ -1092,15 +1095,34 @@ export default function TrainDetails() {
     if (liveStatus?.isRescheduled) {
       return 'This train has been rescheduled.';
     }
-    if (
-      passedDisruption &&
+    const activeDateDisruption =
+      dbDisruptionOnDate ||
+      (passedDisruption &&
       String(passedDisruption.trainNumber || '').trim() === String(trainNumber || '').trim()
-    ) {
-      const exDate = passedDisruption.startDate ? String(passedDisruption.startDate).replace(/\D/g, '') : '';
-      const selDate = selectedJourneyDate ? String(selectedJourneyDate).replace(/\D/g, '') : '';
-      if (!exDate || !selDate || exDate === selDate) {
-        return passedDisruption.message || passedDisruption.description || `Service status: ${passedDisruption.primaryType || passedDisruption.status || 'Disrupted'}`;
+        ? (() => {
+            const exDate = passedDisruption.startDate ? String(passedDisruption.startDate).replace(/\D/g, '') : '';
+            const selDate = selectedJourneyDate ? String(selectedJourneyDate).replace(/\D/g, '') : '';
+            return !exDate || !selDate || exDate === selDate ? passedDisruption : null;
+          })()
+        : null);
+
+    if (activeDateDisruption) {
+      const rawType = (activeDateDisruption.primaryType || activeDateDisruption.status || activeDateDisruption.type || 'DISRUPTED').toUpperCase();
+      const baseMsg =
+        activeDateDisruption.message ||
+        activeDateDisruption.description ||
+        `Service status: ${activeDateDisruption.primaryType || activeDateDisruption.status || 'Disrupted'}`;
+      const dateTag = activeDateDisruption.startDate || selectedJourneyDate;
+      if (rawType.includes('CANCEL') && !rawType.includes('PARTIAL')) {
+        return `${dateTag ? `[${dateTag}] ` : ''}Cancelled: ${baseMsg}`;
       }
+      if (rawType.includes('DIVERT')) {
+        return `${dateTag ? `[${dateTag}] ` : ''}Diverted: ${baseMsg}`;
+      }
+      if (rawType.includes('RESCHED')) {
+        return `${dateTag ? `[${dateTag}] ` : ''}Rescheduled: ${baseMsg}`;
+      }
+      return `${dateTag ? `[${dateTag}] ` : ''}${baseMsg}`;
     }
     return '';
   })();
@@ -1109,6 +1131,8 @@ export default function TrainDetails() {
     disruptionBannerText &&
     !liveStatus?.isCancelled &&
     !liveStatus?.isDiverted &&
+    !String(dbDisruptionOnDate?.primaryType || dbDisruptionOnDate?.status || '').toUpperCase().includes('CANCEL') &&
+    !String(dbDisruptionOnDate?.primaryType || dbDisruptionOnDate?.status || '').toUpperCase().includes('DIVERT') &&
     (liveStatus?.isRescheduled ||
       disruptionBannerText.toUpperCase().includes('RESCHED'))
   );
@@ -1679,6 +1703,7 @@ export default function TrainDetails() {
       serverLiveStatusRef.current = restored.serverLiveStatus;
       setShowLive(restored.showLive);
       setDelayReport(restored.delayReport);
+      setDbDisruptionOnDate(restored.dbDisruptionOnDate ?? null);
       setIsFavorite(restored.isFavorite);
       setFavoriteId(restored.favoriteId);
       setHasAlert(restored.hasAlert);
@@ -1858,6 +1883,27 @@ export default function TrainDetails() {
     };
   }, [trainNumber, selectedJourneyDate, train, loading, onboardGpsActive]);
 
+  // Cross-check PostgreSQL daily disruption archive for the selected running date (today OR past dates; 0 RailRadar API calls)
+  useEffect(() => {
+    if (!trainNumber || !selectedJourneyDate) return;
+    if (returnSnapRef.current?.trainNumber === trainNumber) return;
+
+    let cancelled = false;
+    setDbDisruptionOnDate(null);
+    lookupTrainDisruption(trainNumber, selectedJourneyDate)
+      .then((res: any) => {
+        if (!cancelled && res?.data) {
+          setDbDisruptionOnDate(res.data);
+          setDismissDisruptionBanner(false);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [trainNumber, selectedJourneyDate]);
+
   useEffect(() => {
     const mode = showLive && liveStatus
       ? (bottomSheetExpanded ? 'expanded' : 'collapsed')
@@ -1895,6 +1941,7 @@ export default function TrainDetails() {
       serverLiveStatus: serverLiveStatusRef.current,
       showLive,
       delayReport,
+      dbDisruptionOnDate,
       isFavorite,
       favoriteId,
       hasAlert,

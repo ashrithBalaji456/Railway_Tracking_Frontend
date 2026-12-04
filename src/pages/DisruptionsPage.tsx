@@ -17,6 +17,7 @@ import {
 import {
   getDisruptions,
   getDisruptionsSummary,
+  getDisruptionDates,
   getTrainsBetween,
   getCachedDisruptionsSnapshot,
   getCachedDisruptionsSummarySnapshot,
@@ -34,6 +35,8 @@ export default function DisruptionsPage() {
   const [selectedType, setSelectedType] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(() => !cachedListInit);
+  const [selectedDate, setSelectedDate] = useState<string>('');
+  const [archivedDates, setArchivedDates] = useState<string[]>([]);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(() => cachedListInit?.fetchedAt || null);
   const [error, setError] = useState<string>('');
 
@@ -62,6 +65,11 @@ export default function DisruptionsPage() {
     if (!cachedList) {
       fetchExceptions(false);
     }
+    getDisruptionDates()
+      .then((res: any) => {
+        if (Array.isArray(res?.data)) setArchivedDates(res.data);
+      })
+      .catch(() => {});
   }, []);
 
   const fetchSummary = async (forceRefresh = false) => {
@@ -75,13 +83,14 @@ export default function DisruptionsPage() {
     }
   };
 
-  const fetchExceptions = async (forceRefresh = false) => {
-    if (forceRefresh || exceptions.length === 0) {
+  const fetchExceptions = async (forceRefresh = false, dateOverride?: string) => {
+    const targetDate = dateOverride !== undefined ? dateOverride : selectedDate;
+    if (forceRefresh || exceptions.length === 0 || Boolean(dateOverride !== undefined)) {
       setLoading(true);
     }
     setError('');
     try {
-      const res: any = await getDisruptions('ALL', forceRefresh);
+      const res: any = await getDisruptions('ALL', forceRefresh, targetDate || undefined);
       const list = res?.data || [];
       setExceptions(list);
       const snap = getCachedDisruptionsSnapshot('ALL');
@@ -400,7 +409,26 @@ export default function DisruptionsPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          {archivedDates.length > 0 && (
+            <select
+              value={selectedDate}
+              onChange={(e) => {
+                const nextDate = e.target.value;
+                setSelectedDate(nextDate);
+                fetchExceptions(false, nextDate);
+              }}
+              aria-label="Filter disruptions by archived date"
+              className="px-3 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-slate-900 text-slate-200 border border-slate-800 shadow-sm outline-none cursor-pointer"
+            >
+              <option value="">Today (Live / Cached)</option>
+              {archivedDates.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          )}
           {lastSyncedAt && !loading && (
             <span className="text-[11px] text-slate-400 bg-slate-900/80 border border-slate-800 px-2.5 py-1.5 rounded-lg">
               Cached •{' '}
@@ -412,7 +440,7 @@ export default function DisruptionsPage() {
           <button
             onClick={() => {
               fetchSummary(true);
-              fetchExceptions(true);
+              fetchExceptions(true, selectedDate);
             }}
             disabled={loading}
             className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 shadow-sm transition cursor-pointer"

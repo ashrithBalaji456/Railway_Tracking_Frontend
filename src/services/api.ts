@@ -86,9 +86,10 @@ export const getCachedDisruptionsSummarySnapshot = (): { data: any; fetchedAt: n
   return readDisruptionsCache('rt_disruptions_summary');
 };
 
-export const getDisruptions = async (type?: string, forceRefresh = false): Promise<any> => {
+export const getDisruptions = async (type?: string, forceRefresh = false, date?: string): Promise<any> => {
   const normalizedType = type && type !== 'ALL' ? type : 'ALL';
-  const cacheKey = `rt_disruptions_${normalizedType}`;
+  const normDate = date ? date.trim() : '';
+  const cacheKey = `rt_disruptions_${normalizedType}${normDate ? `_${normDate}` : ''}`;
 
   if (!forceRefresh) {
     const cached = readDisruptionsCache(cacheKey);
@@ -98,10 +99,12 @@ export const getDisruptions = async (type?: string, forceRefresh = false): Promi
     if (existingReq) return existingReq;
   }
 
-  const url =
-    normalizedType !== 'ALL'
-      ? `/api/v1/disruptions/exceptions?type=${normalizedType}`
-      : '/api/v1/disruptions/exceptions';
+  const params = new URLSearchParams();
+  if (normalizedType !== 'ALL') params.set('type', normalizedType);
+  if (normDate) params.set('date', normDate);
+  if (forceRefresh) params.set('refresh', 'true');
+  const qs = params.toString();
+  const url = qs ? `/api/v1/disruptions/exceptions?${qs}` : '/api/v1/disruptions/exceptions';
 
   const req = api
     .get(url)
@@ -115,6 +118,16 @@ export const getDisruptions = async (type?: string, forceRefresh = false): Promi
 
   disruptionsInFlight.set(cacheKey, req);
   return req;
+};
+
+export const lookupTrainDisruption = async (trainNumber: string, date?: string): Promise<any> => {
+  const params = new URLSearchParams({ trainNumber });
+  if (date) params.set('date', date);
+  return api.get(`/api/v1/disruptions/lookup?${params.toString()}`);
+};
+
+export const getDisruptionDates = async (): Promise<any> => {
+  return api.get('/api/v1/disruptions/dates');
 };
 
 export const getDisruptionsSummary = async (forceRefresh = false): Promise<any> => {

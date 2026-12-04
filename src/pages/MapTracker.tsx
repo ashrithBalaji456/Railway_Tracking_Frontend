@@ -22,6 +22,33 @@ import {
 import api, { getViewportRadar } from '../services/api';
 import { getStationDisplayName } from '../utils/stationUtils';
 import { searchTrainsFast } from '../utils/stationSearchHelper';
+import stationCoordinates from '../data/stationCoordinates.json';
+import { isNativeApp, getNativeGpsLocation } from '../utils/nativeAlarmBridge';
+
+const findNearestStationWithinKm = (lat: number, lng: number, maxKm = 15): string | undefined => {
+  let bestCode: string | undefined;
+  let bestDist = maxKm;
+  const coordsMap = stationCoordinates as unknown as Record<string, number[]>;
+  const rad = (deg: number) => (deg * Math.PI) / 180;
+  const rLat1 = rad(lat);
+  for (const [code, pair] of Object.entries(coordsMap)) {
+    if (!Array.isArray(pair) || pair.length < 2) continue;
+    const sLat = pair[0];
+    const sLng = pair[1];
+    if (Math.abs(sLat - lat) > 0.25 || Math.abs(sLng - lng) > 0.25) continue;
+    const dLat = rad(sLat - lat);
+    const dLng = rad(sLng - lng);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(rLat1) * Math.cos(rad(sLat)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    const distKm = 6371.0 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    if (distKm <= bestDist) {
+      bestDist = distKm;
+      bestCode = code;
+    }
+  }
+  return bestCode;
+};
 
 interface RadarHub {
   stationCode: string;
@@ -810,47 +837,75 @@ const MapTracker: React.FC = () => {
     }
   };
 
-  const handleLocateMe = () => {
-    if (!navigator.geolocation) {
-      setGpsStatus('GPS is not supported by this browser.');
-      return;
-    }
+  const handleLocateMe = async () => {
     setLocatingGps(true);
     setGpsStatus(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocatingGps(false);
-        const { latitude, longitude } = pos.coords;
-        if (userLocationLayerRef.current) {
-          userLocationLayerRef.current.clearLayers();
-          L.circleMarker([latitude, longitude], {
-            radius: 8,
-            color: '#38bdf8',
-            weight: 3,
-            fillColor: '#0ea5e9',
-            fillOpacity: 0.9,
-          })
-            .bindTooltip('Your Location')
-            .addTo(userLocationLayerRef.current);
-          L.circle([latitude, longitude], {
-            radius: 18000,
-            color: '#38bdf8',
-            weight: 1,
-            fillColor: '#0ea5e9',
-            fillOpacity: 0.08,
-          }).addTo(userLocationLayerRef.current);
-        }
-        mapRef.current?.flyTo([latitude, longitude], 9, { duration: 0.9 });
-        window.setTimeout(() => {
-          executeRadarScan({ force: true });
-        }, 950);
-      },
-      () => {
-        setLocatingGps(false);
-        setGpsStatus('Location permission denied or unavailable.');
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
+
+    const applyGpsCenter = (latitude: number, longitude: number) => {
+      setLocatingGps(false);
+      if (userLocationLayerRef.current) {
+        userLocationLayerRef.current.clearLayers();
+        L.circleMarker([latitude, longitude], {
+          radius: 8,
+          color: '#38bdf8',
+          weight: 3,
+          fillColor: '#0ea5e9',
+          fillOpacity: 0.9,
+        })
+          .bindTooltip('Your Location')
+          .addTo(userLocationLayerRef.current);
+        L.circle([latitude, longitude], {
+          radius: 18000,
+          color: '#38bdf8',
+          weight: 1,
+          fillColor: '#0ea5e9',
+          fillOpacity: 0.08,
+        }).addTo(userLocationLayerRef.current);
+      }
+
+      const nearestCode = findNearestStationWithinKm(latitude, longitude, 15);
+      const map = mapRef.current;
+      if (map) {
+        let triggered = false;
+        const triggerScan = () => {
+          if (triggered) return;
+          triggered = true;
+          executeRadarScan({ force: true, explicitHub: nearestCode });
+        };
+        map.once('moveend', triggerScan);
+        map.flyTo([latitude, longitude], 10, { duration: 0.55 });
+        window.setTimeout(triggerScan, 750);
+      }
+    };
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => applyGpsCenter(pos.coords.latitude, pos.coords.longitude),
+        async () => {
+          if (isNativeApp()) {
+            const fix = await getNativeGpsLocation();
+            if (fix?.hasFix && fix.latitude != null && fix.longitude != null) {
+              applyGpsCenter(fix.latitude, fix.longitude);
+              return;
+            }
+          }
+          setLocatingGps(false);
+          setGpsStatus('Location permission denied or unavailable.');
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+      return;
+    }
+
+    if (isNativeApp()) {
+      const fix = await getNativeGpsLocation();
+      if (fix?.hasFix && fix.latitude != null && fix.longitude != null) {
+        applyGpsCenter(fix.latitude, fix.longitude);
+        return;
+      }
+    }
+    setLocatingGps(false);
+    setGpsStatus('GPS is not supported by this browser.');
   };
 
   return (
