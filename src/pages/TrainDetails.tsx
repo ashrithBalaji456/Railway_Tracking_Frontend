@@ -277,7 +277,10 @@ export default function TrainDetails() {
   const [isRefreshingLive, setIsRefreshingLive] = useState(false);
   const [refreshCooldown, setRefreshCooldown] = useState(0);
   const [bottomSheetExpanded, setBottomSheetExpanded] = useState(false);
+  const [sheetDragProgress, setSheetDragProgress] = useState<number | null>(null);
   const bottomSheetDragYRef = useRef<number | null>(null);
+  const sheetDragStartTimeRef = useRef<number>(0);
+  const sheetDidDragRef = useRef<boolean>(false);
   const [bottomTick, setBottomTick] = useState(0);
   
   const [isFavorite, setIsFavorite] = useState<boolean>(() => Boolean(initialSnap?.isFavorite));
@@ -4908,53 +4911,111 @@ export default function TrainDetails() {
       )}
 
       {/* Draggable / Expandable Live Status Bottom Sheet */}
-      {showLive && liveStatus && bottomSheetTelemetry && (
+      {showLive && liveStatus && bottomSheetTelemetry && (() => {
+        const SHEET_DRAG_PX = 180;
+        const SHEET_EXPANDED_MAX_PX = 340;
+        const activeProgress =
+          sheetDragProgress !== null ? sheetDragProgress : (bottomSheetExpanded ? 1 : 0);
+
+        const isBlockedDragTarget = (target: EventTarget | null) =>
+          target instanceof HTMLElement && Boolean(target.closest('[data-no-sheet-drag="true"]'));
+
+        const beginSheetDrag = (clientY: number, target: EventTarget | null) => {
+          if (isBlockedDragTarget(target)) return;
+          bottomSheetDragYRef.current = clientY;
+          sheetDragStartTimeRef.current = Date.now();
+          sheetDidDragRef.current = false;
+        };
+
+        const moveSheetDrag = (clientY: number) => {
+          const startY = bottomSheetDragYRef.current;
+          if (startY == null) return;
+          const deltaY = clientY - startY;
+          if (Math.abs(deltaY) > 6) {
+            sheetDidDragRef.current = true;
+          }
+          if (!sheetDidDragRef.current) return;
+          const base = bottomSheetExpanded ? 1 : 0;
+          const next = Math.max(0, Math.min(1, base + (-deltaY / SHEET_DRAG_PX)));
+          setSheetDragProgress(next);
+        };
+
+        const finishSheetDrag = (clientY?: number) => {
+          const startY = bottomSheetDragYRef.current;
+          bottomSheetDragYRef.current = null;
+          if (startY == null) {
+            setSheetDragProgress(null);
+            return;
+          }
+          if (sheetDidDragRef.current && clientY != null) {
+            const deltaY = clientY - startY;
+            const dt = Date.now() - sheetDragStartTimeRef.current;
+            const base = bottomSheetExpanded ? 1 : 0;
+            const finalProgress = Math.max(0, Math.min(1, base + (-deltaY / SHEET_DRAG_PX)));
+            if (dt < 260 && Math.abs(deltaY) > 20) {
+              setBottomSheetExpanded(deltaY < 0);
+            } else {
+              setBottomSheetExpanded(
+                bottomSheetExpanded ? finalProgress > 0.78 : finalProgress >= 0.22
+              );
+            }
+          }
+          setSheetDragProgress(null);
+          setTimeout(() => {
+            sheetDidDragRef.current = false;
+          }, 80);
+        };
+
+        const handleSheetTapToggle = () => {
+          if (sheetDidDragRef.current) return;
+          setBottomSheetExpanded((v) => !v);
+        };
+
+        return (
         <>
-          <div className={bottomSheetExpanded ? 'h-80 sm:h-72 shrink-0' : 'h-36 sm:h-28 shrink-0'} aria-hidden="true" />
+          <div
+            className={`shrink-0 transition-[height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              bottomSheetExpanded ? 'h-80 sm:h-72' : 'h-36 sm:h-28'
+            }`}
+            aria-hidden="true"
+          />
           <div
             onTouchStart={(e) => {
-              bottomSheetDragYRef.current = e.touches[0]?.clientY ?? null;
+              const y = e.touches[0]?.clientY;
+              if (y != null) beginSheetDrag(y, e.target);
             }}
-            onTouchEnd={(e) => {
-              const startY = bottomSheetDragYRef.current;
-              const endY = e.changedTouches[0]?.clientY;
-              bottomSheetDragYRef.current = null;
-              if (startY != null && endY != null) {
-                const delta = endY - startY;
-                if (delta < -24) setBottomSheetExpanded(true);
-                else if (delta > 24) setBottomSheetExpanded(false);
-              }
+            onTouchMove={(e) => {
+              const y = e.touches[0]?.clientY;
+              if (y != null) moveSheetDrag(y);
             }}
-            onMouseDown={(e) => {
-              bottomSheetDragYRef.current = e.clientY;
+            onTouchEnd={(e) => finishSheetDrag(e.changedTouches[0]?.clientY)}
+            onTouchCancel={() => finishSheetDrag()}
+            onMouseDown={(e) => beginSheetDrag(e.clientY, e.target)}
+            onMouseMove={(e) => {
+              if (bottomSheetDragYRef.current != null) moveSheetDrag(e.clientY);
             }}
-            onMouseUp={(e) => {
-              const startY = bottomSheetDragYRef.current;
-              bottomSheetDragYRef.current = null;
-              if (startY != null) {
-                const delta = e.clientY - startY;
-                if (delta < -24) setBottomSheetExpanded(true);
-                else if (delta > 24) setBottomSheetExpanded(false);
-              }
+            onMouseUp={(e) => finishSheetDrag(e.clientY)}
+            onMouseLeave={(e) => {
+              if (bottomSheetDragYRef.current != null) finishSheetDrag(e.clientY);
             }}
-            className="liquid-glass fixed bottom-[max(0.65rem,env(safe-area-inset-bottom,0.65rem))] left-1/2 -translate-x-1/2 max-w-lg w-[95%] rounded-2xl shadow-2xl border border-white/15 z-[45] overflow-hidden transition-all duration-300 animate-slide-up select-none"
+            className="liquid-glass fixed bottom-[max(0.65rem,env(safe-area-inset-bottom,0.65rem))] left-1/2 -translate-x-1/2 max-w-lg w-[95%] rounded-2xl shadow-2xl border border-white/15 z-[45] overflow-hidden select-none touch-none overscroll-contain transition-[box-shadow,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
           >
             {/* Drag Handle Pill */}
             <button
               type="button"
-              onClick={() => setBottomSheetExpanded((v) => !v)}
+              onClick={handleSheetTapToggle}
               aria-label={bottomSheetExpanded ? 'Collapse live journey drawer' : 'Expand live journey drawer'}
-              className="w-full pt-2 pb-1 flex flex-col items-center justify-center cursor-pointer hover:bg-white/5 transition"
-              title="Drag up or tap to expand journey progress"
+              className="w-full pt-2.5 pb-1.5 flex flex-col items-center justify-center cursor-grab active:cursor-grabbing hover:bg-white/5 transition"
+              title="Drag up smoothly or tap to expand journey progress"
             >
-              <span className="w-10 h-1 rounded-full bg-slate-400/70" />
+              <span className="w-14 h-1.5 rounded-full bg-slate-300/75" />
             </button>
 
             {/* Always-Visible Compact Summary Strip (with Refresh + Relative Sync Time) */}
             <div className="px-3.5 pb-3 pt-0.5 flex items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={() => setBottomSheetExpanded((v) => !v)}
+                onClick={handleSheetTapToggle}
                 className="min-w-0 flex-1 text-left cursor-pointer"
               >
                 <p
@@ -4979,7 +5040,7 @@ export default function TrainDetails() {
                     <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
                     <span>{bottomSheetTelemetry.delayBadgeText}</span>
                   </span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-900/90 border border-slate-700/80 text-sky-300">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-900/95 border border-slate-700/80 text-sky-300">
                     <Gauge className="w-3 h-3 text-sky-400" />
                     <span>{bottomSheetTelemetry.speedKmph} km/h</span>
                   </span>
@@ -4990,6 +5051,7 @@ export default function TrainDetails() {
               <div className="flex flex-col items-center shrink-0">
                 <button
                   type="button"
+                  data-no-sheet-drag="true"
                   onClick={() => {
                     if (onboardGpsActive) {
                       setOnboardGpsActive(false);
@@ -5013,9 +5075,20 @@ export default function TrainDetails() {
               </div>
             </div>
 
-            {/* Revealed Expanded Journey Progress Card (on drag up / tap) */}
-            {bottomSheetExpanded && (
-              <div className="px-3.5 pb-3.5 pt-1 space-y-2.5 border-t border-white/10 animate-fadeIn">
+            {/* Revealed Expanded Journey Progress Card (smoothly tracks drag & transitions) */}
+            <div
+              aria-hidden={activeProgress === 0}
+              style={{
+                maxHeight: `${Math.round(activeProgress * SHEET_EXPANDED_MAX_PX)}px`,
+                opacity: activeProgress,
+              }}
+              className={`overflow-hidden ${
+                sheetDragProgress !== null
+                  ? ''
+                  : 'transition-[max-height,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+              } ${activeProgress === 0 ? 'pointer-events-none' : ''}`}
+            >
+              <div className="px-3.5 pb-3.5 pt-1 space-y-2.5 border-t border-white/10">
                 <div className="bg-slate-950/80 border border-slate-800/90 rounded-2xl p-3 space-y-2.5">
                   {/* Origin & Destination Names */}
                   <div className="flex items-center justify-between gap-2 text-xs sm:text-sm font-bold text-slate-100">
@@ -5091,6 +5164,7 @@ export default function TrainDetails() {
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
+                    data-no-sheet-drag="true"
                     onClick={() => activeTrainRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
                     className="flex-1 py-1.5 px-3 rounded-xl bg-sky-950/70 hover:bg-sky-900/70 border border-sky-500/30 text-sky-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
                   >
@@ -5099,6 +5173,7 @@ export default function TrainDetails() {
                   </button>
                   <button
                     type="button"
+                    data-no-sheet-drag="true"
                     onClick={() => {
                       whatsappShareService.shareLiveTrainStatus({
                         trainNumber: trainNumber || train?.trainNumber || '',
@@ -5117,10 +5192,11 @@ export default function TrainDetails() {
                   </button>
                 </div>
               </div>
-            )}
+            </div>
           </div>
         </>
-      )}
+        );
+      })()}
 
       {/* Interactive Platform Delicacy & Halt Advisory Modal */}
       {selectedDelicacyModal && (
