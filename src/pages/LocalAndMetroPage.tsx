@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Train,
   TramFront,
@@ -9,6 +9,7 @@ import {
   IndianRupee,
   ArrowRight,
   ArrowUpDown,
+  ChevronDown,
   GitMerge,
   Ticket,
   Sparkles,
@@ -41,12 +42,9 @@ import {
   type NearestMetroStationHit,
 } from '../utils/metroRouter';
 import MetroNetworkMap, { type LiveMetroRiderMarker } from '../components/MetroNetworkMap';
+import { ACTIVE_METRO_RIDE_STORAGE_KEY } from './MetroTrackingPage';
 import alarmAudioService from '../utils/alarmAudioService';
-import {
-  isNativeApp,
-  requestNativeNotificationPermission,
-  sendPhoneNotification,
-} from '../utils/nativeAlarmBridge';
+import { sendPhoneNotification } from '../utils/nativeAlarmBridge';
 
 interface SuburbanCityItem {
   city: string;
@@ -121,7 +119,10 @@ function computeBearingDeg(lat1: number, lng1: number, lat2: number, lng2: numbe
 
 const LocalAndMetroPage: React.FC = () => {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'suburban' | 'metro'>('suburban');
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<'suburban' | 'metro'>(() =>
+    searchParams.get('tab') === 'metro' ? 'metro' : 'suburban'
+  );
   const [localScope, setLocalScope] = useState<'station' | 'city'>('station');
 
   // Mode A: Any Station in India
@@ -160,6 +161,7 @@ const LocalAndMetroPage: React.FC = () => {
   const [selectedMetroId, setSelectedMetroId] = useState<string>('hyderabad');
   const [metroSearch, setMetroSearch] = useState<string>('');
   const [selectedLineId, setSelectedLineId] = useState<string>('ALL');
+  const [expandedLineIds, setExpandedLineIds] = useState<Record<string, boolean>>({});
 
   const [metroGps, setMetroGps] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsDetecting, setGpsDetecting] = useState<boolean>(false);
@@ -478,8 +480,8 @@ const LocalAndMetroPage: React.FC = () => {
         const key = `ex_soon_${legIdx}`;
         if (!firedRideAlertsRef.current.has(key)) {
           firedRideAlertsRef.current.add(key);
-          const title = `Next Stop Interchange: ${ex.stationName}`;
-          const body = `Get ready to deboard ${leg.lineName} at ${ex.stationName} → Catch ${ex.toLine} on ${ex.toPlatform}.`;
+          const title = `Next stop: change line at ${ex.stationName}`;
+          const body = `Get ready to get down at ${ex.stationName} and change to ${ex.toLine} (${ex.toPlatform}).`;
           setRideAlertBanner({ kind: 'exchange_soon', title, body });
           dispatchRideNotification(title, body, false);
         }
@@ -487,8 +489,8 @@ const LocalAndMetroPage: React.FC = () => {
         const key = `ex_now_${legIdx}`;
         if (!firedRideAlertsRef.current.has(key)) {
           firedRideAlertsRef.current.add(key);
-          const title = `DEBOARD NOW at ${ex.stationName} (${leg.lineName})`;
-          const body = `Deboard at ${ex.stationName} → Walk ~${ex.walkMinutes} min to ${ex.toLine} ${ex.toPlatform} (Towards ${ex.toDirectionTerminal}).`;
+          const title = `Get down now at ${ex.stationName}`;
+          const body = `Get down at ${ex.stationName} and walk ~${ex.walkMinutes} mins to ${ex.toLine} (${ex.toPlatform}, towards ${ex.toDirectionTerminal}).`;
           setRideAlertBanner({ kind: 'exchange_now', title, body });
           dispatchRideNotification(title, body, true, ex.stationName, ex.toPlatform);
         }
@@ -498,8 +500,8 @@ const LocalAndMetroPage: React.FC = () => {
         const key = `dest_soon_${legIdx}`;
         if (!firedRideAlertsRef.current.has(key)) {
           firedRideAlertsRef.current.add(key);
-          const title = `Approaching Destination: ${leg.alightAt}`;
-          const body = `Next stop is ${leg.alightAt}. Prepare to deboard safely.`;
+          const title = `Next stop is ${leg.alightAt}`;
+          const body = `Your stop ${leg.alightAt} is next. Get ready to get down.`;
           setRideAlertBanner({ kind: 'dest_soon', title, body });
           dispatchRideNotification(title, body, false);
         }
@@ -507,8 +509,8 @@ const LocalAndMetroPage: React.FC = () => {
         const key = `dest_now_${legIdx}`;
         if (!firedRideAlertsRef.current.has(key)) {
           firedRideAlertsRef.current.add(key);
-          const title = `Destination Reached: ${leg.alightAt}`;
-          const body = `You have arrived at ${leg.alightAt}. Deboard safely — you can end tracking and close the app.`;
+          const title = `You reached ${leg.alightAt}`;
+          const body = `This is your last stop (${leg.alightAt}). Please get down here.`;
           setRideAlertBanner({ kind: 'dest_now', title, body });
           dispatchRideNotification(title, body, true, leg.alightAt);
         }
@@ -524,49 +526,6 @@ const LocalAndMetroPage: React.FC = () => {
     alarmAudioService.stopAlarm();
     setRideActive(false);
     setRideAlertBanner(null);
-  };
-
-  const startLiveRideTracking = async () => {
-    if (!activeMetroRoute) return;
-    firedRideAlertsRef.current.clear();
-    setRideLegIndex(0);
-    setRideStopIndex(0);
-    setRideAlertBanner(null);
-    setRideActive(true);
-    alarmAudioService.acquireWakeLock();
-
-    try {
-      if (isNativeApp()) {
-        await requestNativeNotificationPermission();
-      } else if ('Notification' in window && Notification.permission === 'default') {
-        await Notification.requestPermission();
-      }
-    } catch {
-      // ignore permission prompt errors
-    }
-
-    const firstLeg = activeMetroRoute.legs[0];
-    if (firstLeg) {
-      dispatchRideNotification(
-        `Ride Tracking Started (${firstLeg.lineName})`,
-        `Board at ${firstLeg.boardAt} on ${firstLeg.boardPlatform}. We will alert you before every interchange & arrival.`,
-        false
-      );
-    }
-
-    if (navigator.geolocation) {
-      if (rideWatchIdRef.current !== null) {
-        navigator.geolocation.clearWatch(rideWatchIdRef.current);
-      }
-      rideWatchIdRef.current = navigator.geolocation.watchPosition(
-        (pos) => {
-          const { latitude, longitude } = pos.coords;
-          setMetroGps({ lat: latitude, lng: longitude });
-        },
-        () => {},
-        { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
-      );
-    }
   };
 
   // Snap live GPS updates onto forward stops along current leg
@@ -1545,24 +1504,31 @@ const LocalAndMetroPage: React.FC = () => {
                       </span>
                       <div className="flex items-center gap-2">
                         <span className="text-emerald-400">Est. Fare ₹{activeMetroRoute.estimatedFareInr}</span>
-                        {!rideActive ? (
-                          <button
-                            type="button"
-                            onClick={startLiveRideTracking}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer shadow-md"
-                          >
-                            <Play className="w-3.5 h-3.5" />
-                            Board &amp; Track Live
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={stopLiveRideTracking}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs cursor-pointer"
-                          >
-                            <Square className="w-3 h-3" /> Stop Tracking
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const payload = {
+                              cityId: activeMetroCity.id,
+                              route: activeMetroRoute,
+                              fromStation: metroFromStation,
+                              toStation: metroToStation,
+                              startedAt: Date.now(),
+                            };
+                            try {
+                              sessionStorage.setItem(
+                                ACTIVE_METRO_RIDE_STORAGE_KEY,
+                                JSON.stringify(payload)
+                              );
+                            } catch {
+                              // Ignore storage errors
+                            }
+                            navigate('/metro/track', { state: payload });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer shadow-md shadow-emerald-500/20"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          Track My Train
+                        </button>
                       </div>
                     </div>
 
@@ -1745,79 +1711,126 @@ const LocalAndMetroPage: React.FC = () => {
             )}
           </div>
 
-          <div className="space-y-4">
-            {visibleMetroLines.map((line) => (
-              <div
-                key={line.id}
-                className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      className="w-3.5 h-8 rounded-full shrink-0"
-                      style={{ backgroundColor: line.colorHex }}
-                    />
-                    <div>
-                      <h4 className="text-base font-extrabold text-white">{line.name}</h4>
-                      <div className="text-xs text-slate-300 font-medium">{line.corridor}</div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2 text-[11px]">
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
-                      {line.lengthKm}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-emerald-300 font-semibold">
-                      Every {line.frequency}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-amber-300 font-semibold">
-                      {line.firstTrain} – {line.lastTrain}
-                    </span>
-                  </div>
-                </div>
+          <div className="space-y-3">
+            {visibleMetroLines.map((line) => {
+              const isExpanded =
+                Boolean(expandedLineIds[line.id]) || metroSearch.trim().length >= 2;
+              const startStopName = line.stops[0]?.name ?? '';
+              const endStopName = line.stops[line.stops.length - 1]?.name ?? '';
 
-                <div className="flex flex-wrap gap-2">
-                  {line.stops.map((stop, idx) => (
-                    <div
-                      key={`${line.id}-${stop.name}-${idx}`}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs ${
-                        stop.isInterchange
-                          ? 'bg-amber-500/10 border-amber-500/40 text-amber-200 font-bold'
-                          : 'bg-slate-950 border-slate-800 text-slate-200'
-                      }`}
-                    >
+              return (
+                <div
+                  key={line.id}
+                  className="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden transition-colors hover:border-slate-700"
+                >
+                  {/* Compact Summary Header with Smooth Drop-Down Arrow */}
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() =>
+                      setExpandedLineIds((prev) => ({
+                        ...prev,
+                        [line.id]: !prev[line.id],
+                      }))
+                    }
+                    className="w-full p-3.5 sm:p-4 flex items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
                       <span
-                        className="w-2 h-2 rounded-full shrink-0"
+                        className="w-2.5 h-9 rounded-full shrink-0"
                         style={{ backgroundColor: line.colorHex }}
                       />
-                      <button
-                        type="button"
-                        onClick={() => handleMapStationClick(stop.name)}
-                        className="hover:underline cursor-pointer"
-                        title="Click to select as Metro From/To station"
-                      >
-                        {stop.name}
-                      </button>
-                      {stop.isInterchange && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300">
-                          <GitMerge className="w-2.5 h-2.5" />
-                          {stop.interchangeLines?.join(' / ')}
-                        </span>
-                      )}
-                      {stop.railStationCode && (
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/stations?code=${stop.railStationCode}`)}
-                          title={`Open ${stop.railStationCode} Railway Station Board`}
-                          className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 border border-sky-500/30 cursor-pointer"
-                        >
-                          IR:{stop.railStationCode}
-                        </button>
-                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm sm:text-base font-extrabold text-white truncate">
+                            {line.name}
+                          </h4>
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-slate-300">
+                            {line.stops.length} stations
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-400 truncate mt-0.5">
+                          {startStopName} ↔ {endStopName} · Every {line.frequency}
+                        </p>
+                      </div>
                     </div>
-                  ))}
+
+                    <div className="shrink-0 w-8 h-8 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center text-slate-300">
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform duration-300 ${
+                          isExpanded ? 'rotate-180 text-emerald-400' : ''
+                        }`}
+                      />
+                    </div>
+                  </button>
+
+                  {/* Smooth Accordion Body with Full Line Info & All Stations */}
+                  <div
+                    className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                      isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                    }`}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="px-3.5 sm:px-4 pb-4 pt-2 border-t border-slate-800/80 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-300 font-medium">{line.corridor}</span>
+                          <div className="flex flex-wrap gap-1.5">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-slate-300">
+                              {line.lengthKm}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-amber-300 font-semibold">
+                              {line.firstTrain} – {line.lastTrain}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          {line.stops.map((stop, idx) => (
+                            <div
+                              key={`${line.id}-${stop.name}-${idx}`}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs ${
+                                stop.isInterchange
+                                  ? 'bg-amber-500/10 border-amber-500/40 text-amber-200 font-bold'
+                                  : 'bg-slate-950 border-slate-800 text-slate-200'
+                              }`}
+                            >
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: line.colorHex }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleMapStationClick(stop.name)}
+                                className="hover:underline cursor-pointer"
+                                title="Click to select as Metro From/To station"
+                              >
+                                {stop.name}
+                              </button>
+                              {stop.isInterchange && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300">
+                                  <GitMerge className="w-2.5 h-2.5" />
+                                  {stop.interchangeLines?.join(' / ')}
+                                </span>
+                              )}
+                              {stop.railStationCode && (
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/stations?code=${stop.railStationCode}`)}
+                                  title={`Open ${stop.railStationCode} Railway Station Board`}
+                                  className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 border border-sky-500/30 cursor-pointer"
+                                >
+                                  IR:{stop.railStationCode}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

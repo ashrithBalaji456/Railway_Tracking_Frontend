@@ -383,3 +383,127 @@ export function findMetroRoutes(
 
   return chosen;
 }
+
+export interface MetroGpsSnapResult {
+  snappedLat: number;
+  snappedLng: number;
+  segmentIndex: number;
+  segmentProgress: number; // 0..1 between stop[segmentIndex] and stop[segmentIndex + 1]
+  activeStopIndex: number;
+  bearingDeg: number;
+  distanceFromLineKm: number;
+  remainingLegKm: number;
+  totalLegKm: number;
+  legProgress: number; // 0..1 across entire leg
+}
+
+function computeMetroBearingDeg(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const r1 = (lat1 * Math.PI) / 180;
+  const r2 = (lat2 * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const y = Math.sin(dLng) * Math.cos(r2);
+  const x = Math.cos(r1) * Math.sin(r2) - Math.sin(r1) * Math.cos(r2) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/**
+ * Continuously projects a user's live GPS (lat, lng) onto the active Metro leg polyline,
+ * returning smooth segment-level progress so map arrows and timeline icons slide fluidly.
+ */
+export function snapGpsToMetroRoute(
+  coordsMap: Map<string, { lat: number; lng: number }>,
+  leg: MetroRouteLeg,
+  userLat: number,
+  userLng: number,
+  minStopIndex = 0
+): MetroGpsSnapResult | null {
+  const pts: { lat: number; lng: number }[] = [];
+  for (const name of leg.stopNames) {
+    const c = coordsMap.get(name.trim().toLowerCase());
+    if (!c) return null;
+    pts.push(c);
+  }
+  if (pts.length === 0) return null;
+
+  const segLengthsKm: number[] = [];
+  const cumKm: number[] = [0];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const len = haversineKm(pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng);
+    segLengthsKm.push(len);
+    cumKm.push(cumKm[cumKm.length - 1] + len);
+  }
+  const totalLegKm = cumKm[cumKm.length - 1];
+
+  if (pts.length === 1) {
+    return {
+      snappedLat: pts[0].lat,
+      snappedLng: pts[0].lng,
+      segmentIndex: 0,
+      segmentProgress: 0,
+      activeStopIndex: 0,
+      bearingDeg: 0,
+      distanceFromLineKm: haversineKm(userLat, userLng, pts[0].lat, pts[0].lng),
+      remainingLegKm: 0,
+      totalLegKm: 0,
+      legProgress: 1,
+    };
+  }
+
+  const startSeg = Math.max(0, Math.min(pts.length - 2, minStopIndex));
+  let bestSeg = startSeg;
+  let bestT = 0;
+  let bestDistKm = Infinity;
+  let snappedLat = pts[startSeg].lat;
+  let snappedLng = pts[startSeg].lng;
+
+  for (let i = startSeg; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const cosLat = Math.cos(((a.lat + b.lat) * 0.5 * Math.PI) / 180);
+    const ax = a.lng * cosLat;
+    const ay = a.lat;
+    const bx = b.lng * cosLat;
+    const by = b.lat;
+    const px = userLng * cosLat;
+    const py = userLat;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 1e-10 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+
+    const pLat = a.lat + t * (b.lat - a.lat);
+    const pLng = a.lng + t * (b.lng - a.lng);
+    const d = haversineKm(userLat, userLng, pLat, pLng);
+    if (d < bestDistKm) {
+      bestDistKm = d;
+      bestSeg = i;
+      bestT = t;
+      snappedLat = pLat;
+      snappedLng = pLng;
+    }
+  }
+
+  const segA = pts[bestSeg];
+  const segB = pts[bestSeg + 1];
+  const distToB = haversineKm(snappedLat, snappedLng, segB.lat, segB.lng);
+  const reachedNext = bestT >= 0.85 || distToB <= 0.18;
+  const activeStopIndex = Math.max(
+    minStopIndex,
+    Math.min(pts.length - 1, reachedNext ? bestSeg + 1 : bestSeg)
+  );
+  const coveredKm = cumKm[bestSeg] + bestT * segLengthsKm[bestSeg];
+  const remainingLegKm = Math.max(0, totalLegKm - coveredKm);
+
+  return {
+    snappedLat,
+    snappedLng,
+    segmentIndex: bestSeg,
+    segmentProgress: bestT,
+    activeStopIndex,
+    bearingDeg: computeMetroBearingDeg(segA.lat, segA.lng, segB.lat, segB.lng),
+    distanceFromLineKm: Math.round(bestDistKm * 100) / 100,
+    remainingLegKm: Math.round(remainingLegKm * 100) / 100,
+    totalLegKm: Math.round(totalLegKm * 100) / 100,
+    legProgress: totalLegKm > 0 ? Math.min(1, Math.max(0, coveredKm / totalLegKm)) : 0,
+  };
+}

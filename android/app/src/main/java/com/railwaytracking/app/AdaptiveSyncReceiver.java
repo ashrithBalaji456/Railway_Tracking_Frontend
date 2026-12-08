@@ -543,8 +543,10 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
         } catch (Exception ignored) {}
 
         Intent serviceIntent = new Intent(context, AlarmForegroundService.class);
-        serviceIntent.putExtra("title", "🔔 " + stationName + " Approaching (" + triggerMinutes + "m Warning)");
-        serviceIntent.putExtra("body", "Train " + trainNumber + " is nearing " + stationName + "! Tap to open or silence.");
+        serviceIntent.putExtra("title", triggerMinutes == 0
+                ? ("🔔 Reached " + stationName)
+                : ("🔔 " + stationName + " in " + triggerMinutes + " mins"));
+        serviceIntent.putExtra("body", "Train " + trainNumber + " is near " + stationName + ". Tap to open or stop alarm.");
         serviceIntent.putExtra("trainNumber", trainNumber);
         serviceIntent.putExtra("stationCode", stationCode);
         serviceIntent.putExtra("stationName", stationName);

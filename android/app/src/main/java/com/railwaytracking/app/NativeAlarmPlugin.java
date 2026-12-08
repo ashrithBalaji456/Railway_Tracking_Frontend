@@ -1037,4 +1037,82 @@ public class NativeAlarmPlugin extends Plugin {
         ret.put("sent", true);
         call.resolve(ret);
     }
+
+    @PluginMethod
+    public void startNativeMetroTracking(PluginCall call) {
+        Context context = getContext();
+        String routeJson = call.getString("routeJson", "");
+        if (routeJson == null || routeJson.isEmpty()) {
+            call.reject("routeJson is required");
+            return;
+        }
+
+        context.getSharedPreferences(MetroTrackingService.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("active", true)
+                .putString("routeJson", routeJson)
+                .putInt("currentIndex", call.getInt("currentIndex", 0))
+                .putString("firedKeys", "")
+                .apply();
+
+        Intent serviceIntent = new Intent(context, MetroTrackingService.class);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(serviceIntent);
+            } else {
+                context.startService(serviceIntent);
+            }
+            JSObject ret = new JSObject();
+            ret.put("started", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Could not start MetroTrackingService: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void syncNativeMetroProgress(PluginCall call) {
+        Context context = getContext();
+        int currentIndex = call.getInt("currentIndex", 0);
+        String firedKey = call.getString("firedKey", "");
+
+        android.content.SharedPreferences prefs = context.getSharedPreferences(MetroTrackingService.PREFS_NAME, Context.MODE_PRIVATE);
+        android.content.SharedPreferences.Editor editor = prefs.edit().putInt("currentIndex", currentIndex);
+        if (firedKey != null && !firedKey.trim().isEmpty()) {
+            String prev = prefs.getString("firedKeys", "");
+            if (prev == null || prev.isEmpty()) {
+                editor.putString("firedKeys", firedKey.trim());
+            } else if (!prev.contains(firedKey.trim())) {
+                editor.putString("firedKeys", prev + "," + firedKey.trim());
+            }
+        }
+        editor.apply();
+
+        JSObject ret = new JSObject();
+        ret.put("synced", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopNativeMetroTracking(PluginCall call) {
+        Context context = getContext();
+        context.getSharedPreferences(MetroTrackingService.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("active", false)
+                .apply();
+
+        try {
+            Intent stopIntent = new Intent(context, MetroTrackingService.class);
+            stopIntent.setAction(MetroTrackingService.ACTION_STOP);
+            context.startService(stopIntent);
+        } catch (Exception e) {
+            try {
+                context.stopService(new Intent(context, MetroTrackingService.class));
+            } catch (Exception ignored) {}
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("stopped", true);
+        call.resolve(ret);
+    }
 }

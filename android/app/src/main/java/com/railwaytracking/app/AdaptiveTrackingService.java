@@ -499,8 +499,10 @@ public class AdaptiveTrackingService extends Service {
         } catch (Exception ignored) {}
 
         Intent serviceIntent = new Intent(this, AlarmForegroundService.class);
-        serviceIntent.putExtra("title", "🔔 " + stationName + " Approaching (" + triggerMinutes + "m Warning)");
-        serviceIntent.putExtra("body", "Train " + trainNumber + " is nearing " + stationName + "! Tap to open or silence.");
+        serviceIntent.putExtra("title", triggerMinutes == 0
+                ? ("🔔 Reached " + stationName)
+                : ("🔔 " + stationName + " in " + triggerMinutes + " mins"));
+        serviceIntent.putExtra("body", "Train " + trainNumber + " is near " + stationName + ". Tap to open or stop alarm.");
         serviceIntent.putExtra("trainNumber", trainNumber);
         serviceIntent.putExtra("stationCode", stationCode);
         serviceIntent.putExtra("stationName", stationName);
@@ -546,10 +548,10 @@ public class AdaptiveTrackingService extends Service {
         stopIntent.setAction(StopAlarmReceiver.ACTION_STOP_ALARM);
         PendingIntent stopPi = PendingIntent.getBroadcast(this, 1004, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        String title = "🚆 Train " + trainNumber + " Night Guardian Active";
-        String body = "Monitoring live schedule to " + stationName + " (" + triggerMinutes + "m warning). Guaranteed wake-up.";
+        String title = "🚆 Train " + trainNumber + " alarm is on";
+        String body = "Watching train to " + stationName + (triggerMinutes == 0 ? " (rings at station)." : " (" + triggerMinutes + " mins before arrival).");
         if (totalAlarms > 1) {
-            body = totalAlarms + " station alarms active. Continuous live tracking enabled.";
+            body = totalAlarms + " station alarms are on. Watching your train live.";
         }
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
@@ -562,7 +564,7 @@ public class AdaptiveTrackingService extends Service {
                 .setSilent(true)
                 .setOngoing(true)
                 .setContentIntent(pi)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disarm", stopPi)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Turn Off", stopPi)
                 .build();
     }
 
@@ -573,10 +575,10 @@ public class AdaptiveTrackingService extends Service {
         SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
         String formatted = sdf.format(new Date(targetMillis));
 
-        String title = "🚆 Train " + trainNumber + " Night Guardian Active";
+        String title = "🚆 Train " + trainNumber + " alarm is on";
         String body = (triggerMinutes == 0 && remainingKm > 0)
-                ? String.format(Locale.getDefault(), "Landmark tracking %.1f km to %s (Est: ~%s).", remainingKm, stationName, formatted)
-                : ("Live delay adjusted: Alarm rings at " + formatted + " for " + stationName + ".");
+                ? String.format(Locale.getDefault(), "%.1f km left to %s (reaching ~%s).", remainingKm, stationName, formatted)
+                : ("Time changed for delay: alarm rings at " + formatted + " for " + stationName + ".");
 
         Intent mainIntent = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 1003, mainIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

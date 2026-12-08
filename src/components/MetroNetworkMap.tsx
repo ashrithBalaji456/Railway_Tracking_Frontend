@@ -20,6 +20,26 @@ interface MetroNetworkMapProps {
   selectedDest: string;
   activeRoute?: MetroRouteOption | null;
   liveRider?: LiveMetroRiderMarker | null;
+  compact?: boolean;
+  nearbyConnections?: {
+    railStations: {
+      code: string;
+      name: string;
+      lat: number;
+      lng: number;
+      distanceM: number;
+      metroStop: string;
+    }[];
+    busStops: {
+      id: string;
+      name: string;
+      lat: number;
+      lng: number;
+      distanceM: number;
+      metroStop: string;
+    }[];
+  } | null;
+  onSelectRailStation?: (stationCode: string) => void;
   onSelectStation: (stationName: string) => void;
 }
 
@@ -69,16 +89,26 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
   selectedDest,
   activeRoute,
   liveRider,
+  compact = false,
+  nearbyConnections = null,
+  onSelectRailStation,
   onSelectStation,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const connectionsLayerRef = useRef<L.LayerGroup | null>(null);
   const labelsLayerRef = useRef<L.LayerGroup | null>(null);
   const riderLayerRef = useRef<L.LayerGroup | null>(null);
+  const riderMarkerRef = useRef<L.Marker | null>(null);
+  const riderAnimRef = useRef<number | null>(null);
+  const riderPosRef = useRef<{ lat: number; lng: number; bearingDeg: number } | null>(null);
+  const hasLiveRider = Boolean(liveRider);
   const lastCityIdRef = useRef<string>('');
   const onSelectRef = useRef(onSelectStation);
   onSelectRef.current = onSelectStation;
+  const onSelectRailRef = useRef(onSelectRailStation);
+  onSelectRailRef.current = onSelectRailStation;
 
   const [showAllLabels, setShowAllLabels] = useState<boolean>(false);
 
@@ -100,19 +130,25 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
     }).addTo(map);
 
     const layer = L.layerGroup().addTo(map);
+    const connectionsLayer = L.layerGroup().addTo(map);
     const labelsLayer = L.layerGroup().addTo(map);
     const riderLayer = L.layerGroup().addTo(map);
     mapRef.current = map;
     layerRef.current = layer;
+    connectionsLayerRef.current = connectionsLayer;
     labelsLayerRef.current = labelsLayer;
     riderLayerRef.current = riderLayer;
 
     return () => {
+      if (riderAnimRef.current !== null) cancelAnimationFrame(riderAnimRef.current);
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      connectionsLayerRef.current = null;
       labelsLayerRef.current = null;
       riderLayerRef.current = null;
+      riderMarkerRef.current = null;
+      riderPosRef.current = null;
     };
   }, []);
 
@@ -507,58 +543,180 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
     return () => {
       map.off('zoomend moveend', renderLabels);
     };
-  }, [city, userGps, nearestStations, selectedSource, selectedDest, activeRoute, liveRider, showAllLabels]);
+  }, [city, userGps, nearestStations, selectedSource, selectedDest, activeRoute, hasLiveRider, showAllLabels]);
 
-  // Separate lightweight layer for luminous Liquid-Glass moving Metro Ride Arrow
+  // Render nearby Indian Railway stations & Bus Stops beside Metro stations without redrawing corridor
+  useEffect(() => {
+    const connLayer = connectionsLayerRef.current;
+    if (!connLayer) return;
+    connLayer.clearLayers();
+    if (!nearbyConnections) return;
+
+    for (const bus of nearbyConnections.busStops) {
+      const busIcon = L.divIcon({
+        className: 'metro-nearby-bus-pin',
+        iconSize: [20, 20],
+        iconAnchor: [10, 10],
+        html: `<div style="
+          width:20px;height:20px;border-radius:6px;
+          background:#f59e0b;color:#0f172a;
+          border:1.5px solid #fef3c7;
+          font-size:10px;font-weight:900;
+          display:flex;align-items:center;justify-content:center;
+          box-shadow:0 2px 6px rgba(0,0,0,0.45);
+        ">B</div>`,
+      });
+      L.marker([bus.lat, bus.lng], { icon: busIcon, zIndexOffset: 520 })
+        .bindTooltip(
+          `<div style="font-size:11px;line-height:1.35">
+            <strong>Bus Stop: ${escapeHtml(bus.name)}</strong><br/>
+            <span style="color:#fde68a">${bus.distanceM}m from ${escapeHtml(bus.metroStop)}</span>
+          </div>`,
+          { direction: 'top' }
+        )
+        .addTo(connLayer);
+    }
+
+    for (const rail of nearbyConnections.railStations) {
+      const railIcon = L.divIcon({
+        className: 'metro-nearby-rail-pin',
+        iconSize: [22, 22],
+        iconAnchor: [11, 11],
+        html: `<div style="
+          width:22px;height:22px;border-radius:7px;
+          background:#0284c7;color:#ffffff;
+          border:1.5px solid #bae6fd;
+          font-size:10px;font-weight:900;
+          display:flex;align-items:center;justify-content:center;
+          box-shadow:0 2px 8px rgba(14,165,233,0.65);
+        ">R</div>`,
+      });
+      const marker = L.marker([rail.lat, rail.lng], { icon: railIcon, zIndexOffset: 540 });
+      marker.bindTooltip(
+        `<div style="font-size:11px;line-height:1.35">
+          <strong>Railway Station: ${escapeHtml(rail.name)} (${escapeHtml(rail.code)})</strong><br/>
+          <span style="color:#bae6fd">${rail.distanceM}m from ${escapeHtml(rail.metroStop)} • Tap for trains</span>
+        </div>`,
+        { direction: 'top' }
+      );
+      marker.on('click', () => {
+        if (onSelectRailRef.current) onSelectRailRef.current(rail.code);
+      });
+      marker.addTo(connLayer);
+    }
+  }, [nearbyConnections]);
+
+  // Smoothly gliding persistent Live Metro Rider Arrow (interpolates frames without recreating marker)
   useEffect(() => {
     const map = mapRef.current;
     const riderLayer = riderLayerRef.current;
     if (!map || !riderLayer) return;
 
-    riderLayer.clearLayers();
-    if (!liveRider) return;
+    if (!liveRider) {
+      if (riderAnimRef.current !== null) {
+        cancelAnimationFrame(riderAnimRef.current);
+        riderAnimRef.current = null;
+      }
+      riderLayer.clearLayers();
+      riderMarkerRef.current = null;
+      riderPosRef.current = null;
+      return;
+    }
 
-    const arrowIcon = L.divIcon({
-      className: 'live-metro-rider-arrow',
-      iconSize: [42, 42],
-      iconAnchor: [21, 21],
-      html: `
-        <div style="
-          width:42px;height:42px;border-radius:9999px;
-          background:${hexToRgba(liveRider.colorHex, 0.34)};
-          backdrop-filter:blur(14px) saturate(185%);
-          -webkit-backdrop-filter:blur(14px) saturate(185%);
-          border:2px solid rgba(253,224,71,0.92);
+    const createRiderHtml = (bearing: number, colorHex: string) => `
+      <div style="
+        width:42px;height:42px;border-radius:9999px;
+        background:${hexToRgba(colorHex, 0.34)};
+        backdrop-filter:blur(14px) saturate(185%);
+        -webkit-backdrop-filter:blur(14px) saturate(185%);
+        border:2px solid rgba(253,224,71,0.92);
+        display:flex;align-items:center;justify-content:center;
+        box-shadow:0 0 22px ${colorHex}, inset 0 1px 0 rgba(255,255,255,0.45);
+      ">
+        <div class="metro-rider-rotator" style="
+          transform: rotate(${Math.round(bearing)}deg);
           display:flex;align-items:center;justify-content:center;
-          box-shadow:0 0 22px ${liveRider.colorHex}, inset 0 1px 0 rgba(255,255,255,0.45);
+          filter: drop-shadow(0 0 8px #fde047);
         ">
-          <div style="
-            transform: rotate(${Math.round(liveRider.bearingDeg)}deg);
-            transition: transform 0.35s ease;
-            display:flex;align-items:center;justify-content:center;
-            filter: drop-shadow(0 0 8px #fde047);
-          ">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="${liveRider.colorHex}" stroke="#ffffff" stroke-width="1.8">
-              <polygon points="12,2 21,21 12,16.5 3,21" />
-            </svg>
-          </div>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="${colorHex}" stroke="#ffffff" stroke-width="1.8">
+            <polygon points="12,2 21,21 12,16.5 3,21" />
+          </svg>
         </div>
-      `,
-    });
+      </div>
+    `;
 
-    L.marker([liveRider.lat, liveRider.lng], { icon: arrowIcon, zIndexOffset: 1000 })
-      .bindTooltip(`<strong>${escapeHtml(liveRider.label)}</strong>`, {
-        permanent: true,
-        direction: 'top',
-        offset: [0, -20],
-      })
-      .addTo(riderLayer);
+    if (!riderMarkerRef.current) {
+      const arrowIcon = L.divIcon({
+        className: 'live-metro-rider-arrow',
+        iconSize: [42, 42],
+        iconAnchor: [21, 21],
+        html: createRiderHtml(liveRider.bearingDeg, liveRider.colorHex),
+      });
+      const marker = L.marker([liveRider.lat, liveRider.lng], { icon: arrowIcon, zIndexOffset: 1000 })
+        .bindTooltip(`<strong>${escapeHtml(liveRider.label)}</strong>`, {
+          permanent: true,
+          direction: 'top',
+          offset: [0, -20],
+        })
+        .addTo(riderLayer);
+      riderMarkerRef.current = marker;
+      riderPosRef.current = { lat: liveRider.lat, lng: liveRider.lng, bearingDeg: liveRider.bearingDeg };
+      map.setView([liveRider.lat, liveRider.lng], Math.max(map.getZoom(), 14), { animate: true });
+      return;
+    }
 
-    map.panTo([liveRider.lat, liveRider.lng], { animate: true, duration: 0.6 });
+    const marker = riderMarkerRef.current;
+    marker.setTooltipContent(`<strong>${escapeHtml(liveRider.label)}</strong>`);
+
+    const startPos = riderPosRef.current || { lat: liveRider.lat, lng: liveRider.lng, bearingDeg: liveRider.bearingDeg };
+    const targetLat = liveRider.lat;
+    const targetLng = liveRider.lng;
+    const targetBearing = liveRider.bearingDeg;
+
+    let bearingDelta = ((targetBearing - startPos.bearingDeg + 540) % 360) - 180;
+    const distDelta = Math.abs(targetLat - startPos.lat) + Math.abs(targetLng - startPos.lng);
+
+    if (riderAnimRef.current !== null) {
+      cancelAnimationFrame(riderAnimRef.current);
+      riderAnimRef.current = null;
+    }
+
+    if (distDelta < 1e-6 && Math.abs(bearingDelta) < 1) {
+      marker.setLatLng([targetLat, targetLng]);
+      const el = marker.getElement()?.querySelector('.metro-rider-rotator') as HTMLElement | null;
+      if (el) el.style.transform = `rotate(${Math.round(targetBearing)}deg)`;
+      riderPosRef.current = { lat: targetLat, lng: targetLng, bearingDeg: targetBearing };
+      return;
+    }
+
+    const durationMs = 700;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const rawT = Math.min(1, (now - startTime) / durationMs);
+      const ease = 1 - Math.pow(1 - rawT, 3);
+      const curLat = startPos.lat + (targetLat - startPos.lat) * ease;
+      const curLng = startPos.lng + (targetLng - startPos.lng) * ease;
+      const curBearing = (startPos.bearingDeg + bearingDelta * ease + 360) % 360;
+
+      marker.setLatLng([curLat, curLng]);
+      const el = marker.getElement()?.querySelector('.metro-rider-rotator') as HTMLElement | null;
+      if (el) el.style.transform = `rotate(${Math.round(curBearing)}deg)`;
+      riderPosRef.current = { lat: curLat, lng: curLng, bearingDeg: curBearing };
+
+      if (rawT < 1) {
+        riderAnimRef.current = requestAnimationFrame(step);
+      } else {
+        riderAnimRef.current = null;
+      }
+    };
+
+    riderAnimRef.current = requestAnimationFrame(step);
+    map.panTo([targetLat, targetLng], { animate: true, duration: 0.7 });
   }, [liveRider]);
 
   return (
-    <div className="relative w-full h-72 sm:h-96 rounded-2xl overflow-hidden border border-white/15 bg-slate-950 shadow-2xl">
+    <div className={`relative w-full ${compact ? 'h-56 sm:h-64' : 'h-72 sm:h-96'} rounded-2xl overflow-hidden border border-white/15 bg-slate-950 shadow-2xl`}>
       <div ref={containerRef} className="radar-dark-map w-full h-full z-0" />
       <button
         type="button"

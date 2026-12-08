@@ -6,6 +6,7 @@ import Footer from './components/Footer';
 import Home from './pages/Home';
 import ExploreHub from './pages/ExploreHub';
 import LocalAndMetroPage from './pages/LocalAndMetroPage';
+import MetroTrackingPage from './pages/MetroTrackingPage';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import ForgotPassword from './pages/ForgotPassword';
@@ -38,15 +39,18 @@ function AppLayout({
   setIsGuideOpen: (open: boolean) => void;
 }) {
   const location = useLocation();
-  const isTrainTrackingPage = location.pathname.startsWith('/trains/');
+  const isMetroTrackingPage = location.pathname.startsWith('/metro/track');
+  const isTrainTrackingPage =
+    location.pathname.startsWith('/trains/') || isMetroTrackingPage;
   const isFullPageCanvas =
     location.pathname.startsWith('/map') ||
     location.pathname.startsWith('/explore') ||
-    location.pathname.startsWith('/local-metro');
+    location.pathname.startsWith('/local-metro') ||
+    isMetroTrackingPage;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 selection:bg-indigo-650 selection:text-white">
-      <Navbar />
+      {!isMetroTrackingPage && <Navbar />}
 
       <main
         className={
@@ -59,6 +63,7 @@ function AppLayout({
           <Route path="/" element={<Home />} />
           <Route path="/explore" element={<ExploreHub />} />
           <Route path="/local-metro" element={<LocalAndMetroPage />} />
+          <Route path="/metro/track" element={<MetroTrackingPage />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />

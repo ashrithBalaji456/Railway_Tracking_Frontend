@@ -186,13 +186,13 @@ class WebNotificationService {
     this.lastAlertTimes.set(alertKey, now);
 
     const displayName = trainName ? `${trainNumber} ${trainName}` : trainNumber;
-    const title = `⚠️ RailTrack Alert: ${displayName} is Delayed by ${delayMinutes} mins`;
+    const title = `⚠️ Train ${displayName} is ${delayMinutes} mins late`;
 
-    const locText = currentStation ? `Current location: Passing ${currentStation}.` : 'Current status: Running delayed.';
+    const locText = currentStation ? `Now near ${currentStation}.` : 'Running late right now.';
     const timeShiftText =
       scheduledArrival && estimatedArrival
-        ? ` Estimated arrival shifted from ${scheduledArrival} to ${estimatedArrival}.`
-        : ` Train is currently ${delayMinutes} mins behind scheduled timetable.`;
+        ? ` Arrival changed from ${scheduledArrival} to ${estimatedArrival}.`
+        : ` Running ${delayMinutes} mins behind time.`;
 
     const body = `${locText}${timeShiftText}`;
     const targetUrl = `/trains/${trainNumber}`;
@@ -234,11 +234,11 @@ class WebNotificationService {
     pnr?: string;
     bufferMinutes?: number;
   }): void {
-    const { trainNumber, trainName = '', chartType = 'Chart 1', pnr, bufferMinutes = 20 } = params;
+    const { trainNumber, trainName = '', chartType = 'Chart 1', pnr } = params;
     const displayName = trainName ? `${trainNumber} ${trainName}` : trainNumber;
-    const title = `🎫 IRCTC ${chartType} Prepared: ${displayName}`;
+    const title = `🎫 ${chartType} is ready: ${displayName}`;
     const pnrText = pnr ? ` for PNR ${pnr}` : '';
-    const body = `The reservation chart is finalized and live on IRCTC (+${bufferMinutes}m upload buffer)! Tap to check your confirmed coach & berth.${pnrText}`;
+    const body = `Seat and coach list is now ready on IRCTC${pnrText}. Tap to check your coach and berth.`;
     const url = 'https://www.irctc.co.in/online-charts/';
 
     this.sendNotification({
@@ -287,10 +287,10 @@ class WebNotificationService {
       ? 'Diverted'
       : 'Rescheduled';
 
-    const title = `🚨 Route Advisory: Train ${displayName} is ${cleanType}`;
-    const sectionText = affectedSection ? ` on ${affectedSection}.` : '.';
+    const title = `🚨 Train ${displayName} is ${cleanType}`;
+    const sectionText = affectedSection ? ` near ${affectedSection}.` : '.';
     const reasonText = reason ? ` (${reason})` : '';
-    const body = `Service exception reported${sectionText}${reasonText} Tap to view alternate routes & 100% IRCTC TDR refund guidelines.`;
+    const body = `Train schedule changed${sectionText}${reasonText} Tap to check other trains and refund help.`;
     const url = `/disruptions?train=${trainNumber}`;
 
     this.sendNotification({
@@ -344,16 +344,16 @@ class WebNotificationService {
 
     const displayName = trainName ? trainNumber + ' ' + trainName : trainNumber;
     const hours = (advanceMinutes / 60).toFixed(1).replace(/\.0$/, '');
-    const title = '🌅 Wake-Up Alert: ' + displayName + ' Departing in ' + hours + 'h!';
+    const title = '🌅 Get ready: ' + displayName + ' leaves in ' + hours + 'h';
 
     const platText = platform && platform !== 'TBA' ? ' (Platform ' + platform + ')' : '';
     const delayInfo =
       delayMinutes > 0
-        ? 'Running ' + delayMinutes + 'm late (Expected: ' + (expectedTime || 'Updated Time') + ')'
-        : 'On Time (Scheduled: ' + (scheduledTime || 'On Schedule') + ')';
+        ? 'Running ' + delayMinutes + 'm late (Expected: ' + (expectedTime || 'Soon') + ')'
+        : 'On time (' + (scheduledTime || 'As planned') + ')';
 
     const pnrText = pnr ? ' [PNR: ' + pnr + ']' : '';
-    const body = 'Boarding at ' + stationName + platText + '. ' + delayInfo + '. Time to get ready & head to station!' + pnrText;
+    const body = 'Get on at ' + stationName + platText + '. ' + delayInfo + '. Time to get ready and leave for the station.' + pnrText;
     const url = '/trains/' + trainNumber;
 
     this.sendNotification({

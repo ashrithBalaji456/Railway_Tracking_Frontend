@@ -95,6 +95,9 @@ export interface NativeAlarmPluginInterface {
   requestNotificationPermission(): Promise<{ requested: boolean }>;
   openNotificationSettings(): Promise<{ opened: boolean }>;
   sendTestNotification(options: { title?: string; body?: string; id?: number }): Promise<{ sent: boolean }>;
+  startNativeMetroTracking(options: { routeJson: string; currentIndex?: number }): Promise<{ started: boolean }>;
+  syncNativeMetroProgress(options: { currentIndex: number; firedKey?: string }): Promise<{ synced: boolean }>;
+  stopNativeMetroTracking(): Promise<{ stopped: boolean }>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -493,4 +496,38 @@ export const sendPhoneNotification = async (
     }
   }
   return false;
+};
+
+export const startNativeMetroTracking = async (routePayload: unknown, currentIndex = 0) => {
+  if (!isNativeApp()) return null;
+  try {
+    return await callNative<{ started: boolean }>('startNativeMetroTracking', {
+      routeJson: JSON.stringify(routePayload),
+      currentIndex,
+    });
+  } catch (e) {
+    console.warn('Could not start native background Metro service:', e);
+    return null;
+  }
+};
+
+export const syncNativeMetroProgress = async (currentIndex: number, firedKey?: string) => {
+  if (!isNativeApp()) return null;
+  try {
+    return await callNative<{ synced: boolean }>('syncNativeMetroProgress', {
+      currentIndex,
+      ...(firedKey ? { firedKey } : {}),
+    });
+  } catch {
+    return null;
+  }
+};
+
+export const stopNativeMetroTracking = async () => {
+  if (!isNativeApp()) return null;
+  try {
+    return await callNative<{ stopped: boolean }>('stopNativeMetroTracking');
+  } catch {
+    return null;
+  }
 };

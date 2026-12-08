@@ -44,6 +44,10 @@ const TrainRouteMiniMap: React.FC<TrainRouteMiniMapProps> = ({
   const trackLayerRef = useRef<L.LayerGroup | null>(null);
   const labelsLayerRef = useRef<L.LayerGroup | null>(null);
   const liveLayerRef = useRef<L.LayerGroup | null>(null);
+  const liveMarkerRef = useRef<L.Marker | null>(null);
+  const liveRawPinRef = useRef<L.CircleMarker | null>(null);
+  const liveAnimRef = useRef<number | null>(null);
+  const livePosRef = useRef<{ lat: number; lng: number; bearingDeg: number } | null>(null);
   const didInitialFitRef = useRef<string>('');
 
   const [expanded, setExpanded] = useState(false);
@@ -153,11 +157,15 @@ const TrainRouteMiniMap: React.FC<TrainRouteMiniMapProps> = ({
     mapRef.current = map;
 
     return () => {
+      if (liveAnimRef.current !== null) cancelAnimationFrame(liveAnimRef.current);
       map.remove();
       mapRef.current = null;
       trackLayerRef.current = null;
       labelsLayerRef.current = null;
       liveLayerRef.current = null;
+      liveMarkerRef.current = null;
+      liveRawPinRef.current = null;
+      livePosRef.current = null;
     };
   }, []);
 
@@ -451,57 +459,121 @@ const TrainRouteMiniMap: React.FC<TrainRouteMiniMapProps> = ({
     };
   }, [validStations, bubbleStationCode, gpsSnap, onboardGpsActive, armedAlarmCodes, trainNumber]);
 
-  // Render live moving directional train arrow (Server or Offline GPS)
+  // Render live moving directional train arrow smoothly without marker recreate jump
   useEffect(() => {
     const map = mapRef.current;
     const liveLayer = liveLayerRef.current;
     if (!map || !liveLayer) return;
 
-    liveLayer.clearLayers();
-    if (!trainPoint) return;
+    if (!trainPoint) {
+      if (liveAnimRef.current !== null) {
+        cancelAnimationFrame(liveAnimRef.current);
+        liveAnimRef.current = null;
+      }
+      liveLayer.clearLayers();
+      liveMarkerRef.current = null;
+      liveRawPinRef.current = null;
+      livePosRef.current = null;
+      return;
+    }
 
     const ringColor = trainPoint.isGps ? '#10b981' : '#38bdf8';
     const borderCol = trainPoint.isGps ? '#6ee7b7' : '#fde047';
 
     // Raw user GPS pin if slightly off track
     if (onboardGpsActive && gpsSnap && gpsSnap.distanceFromTrackKm > 0.25) {
-      L.circleMarker([gpsSnap.rawUserLat, gpsSnap.rawUserLng], {
-        radius: 5.5,
-        color: '#ffffff',
-        weight: 1.8,
-        fillColor: '#10b981',
-        fillOpacity: 0.95,
-      })
-        .bindTooltip(`Your Phone GPS (${gpsSnap.distanceFromTrackKm} km from track)`)
-        .addTo(liveLayer);
+      if (!liveRawPinRef.current) {
+        liveRawPinRef.current = L.circleMarker([gpsSnap.rawUserLat, gpsSnap.rawUserLng], {
+          radius: 5.5,
+          color: '#ffffff',
+          weight: 1.8,
+          fillColor: '#10b981',
+          fillOpacity: 0.95,
+        })
+          .bindTooltip(`Your Phone GPS (${gpsSnap.distanceFromTrackKm} km from track)`)
+          .addTo(liveLayer);
+      } else {
+        liveRawPinRef.current.setLatLng([gpsSnap.rawUserLat, gpsSnap.rawUserLng]);
+        liveRawPinRef.current.setTooltipContent(`Your Phone GPS (${gpsSnap.distanceFromTrackKm} km from track)`);
+      }
+    } else if (liveRawPinRef.current) {
+      liveLayer.removeLayer(liveRawPinRef.current);
+      liveRawPinRef.current = null;
     }
 
-    const icon = L.divIcon({
-      className: 'live-metro-rider-arrow',
-      iconSize: [40, 40],
-      iconAnchor: [20, 20],
-      html: `<div style="
-        width:40px;height:40px;border-radius:9999px;
-        background:rgba(15,23,42,0.52);
-        backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
-        border:2px solid ${borderCol};
-        box-shadow:0 0 20px ${ringColor}, inset 0 1px 0 rgba(255,255,255,0.4);
-        display:flex;align-items:center;justify-content:center;
-      ">
-        <div style="transform:rotate(${Math.round(trainPoint.bearingDeg)}deg);display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 0 7px ${ringColor});">
-          <svg width="21" height="21" viewBox="0 0 24 24" fill="${ringColor}" stroke="#ffffff" stroke-width="1.6">
-            <polygon points="12,2 21,21 12,16.5 3,21" />
-          </svg>
-        </div>
-      </div>`,
-    });
+    const buildArrowHtml = (bearing: number) => `<div style="
+      width:40px;height:40px;border-radius:9999px;
+      background:rgba(15,23,42,0.52);
+      backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+      border:2px solid ${borderCol};
+      box-shadow:0 0 20px ${ringColor}, inset 0 1px 0 rgba(255,255,255,0.4);
+      display:flex;align-items:center;justify-content:center;
+    ">
+      <div class="mini-map-arrow-rotator" style="transform:rotate(${Math.round(bearing)}deg);display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 0 7px ${ringColor});">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="${ringColor}" stroke="#ffffff" stroke-width="1.6">
+          <polygon points="12,2 21,21 12,16.5 3,21" />
+        </svg>
+      </div>
+    </div>`;
 
-    L.marker([trainPoint.lat, trainPoint.lng], { icon, zIndexOffset: 1000 })
-      .bindTooltip(`<strong>${escapeHtml(trainPoint.label)}</strong>`, {
-        direction: 'top',
-        offset: [0, -18],
-      })
-      .addTo(liveLayer);
+    if (!liveMarkerRef.current) {
+      const icon = L.divIcon({
+        className: 'live-metro-rider-arrow',
+        iconSize: [40, 40],
+        iconAnchor: [20, 20],
+        html: buildArrowHtml(trainPoint.bearingDeg),
+      });
+      liveMarkerRef.current = L.marker([trainPoint.lat, trainPoint.lng], { icon, zIndexOffset: 1000 })
+        .bindTooltip(`<strong>${escapeHtml(trainPoint.label)}</strong>`, {
+          direction: 'top',
+          offset: [0, -18],
+        })
+        .addTo(liveLayer);
+      livePosRef.current = { lat: trainPoint.lat, lng: trainPoint.lng, bearingDeg: trainPoint.bearingDeg };
+      return;
+    }
+
+    const marker = liveMarkerRef.current;
+    marker.setTooltipContent(`<strong>${escapeHtml(trainPoint.label)}</strong>`);
+
+    const startPos = livePosRef.current || { lat: trainPoint.lat, lng: trainPoint.lng, bearingDeg: trainPoint.bearingDeg };
+    const bearingDelta = ((trainPoint.bearingDeg - startPos.bearingDeg + 540) % 360) - 180;
+    const distDelta = Math.abs(trainPoint.lat - startPos.lat) + Math.abs(trainPoint.lng - startPos.lng);
+
+    if (liveAnimRef.current !== null) {
+      cancelAnimationFrame(liveAnimRef.current);
+      liveAnimRef.current = null;
+    }
+
+    if (distDelta < 1e-6 && Math.abs(bearingDelta) < 1) {
+      marker.setLatLng([trainPoint.lat, trainPoint.lng]);
+      const el = marker.getElement()?.querySelector('.mini-map-arrow-rotator') as HTMLElement | null;
+      if (el) el.style.transform = `rotate(${Math.round(trainPoint.bearingDeg)}deg)`;
+      livePosRef.current = { lat: trainPoint.lat, lng: trainPoint.lng, bearingDeg: trainPoint.bearingDeg };
+      return;
+    }
+
+    const startTime = performance.now();
+    const durationMs = 700;
+    const step = (now: number) => {
+      const rawT = Math.min(1, (now - startTime) / durationMs);
+      const ease = 1 - Math.pow(1 - rawT, 3);
+      const curLat = startPos.lat + (trainPoint.lat - startPos.lat) * ease;
+      const curLng = startPos.lng + (trainPoint.lng - startPos.lng) * ease;
+      const curBearing = (startPos.bearingDeg + bearingDelta * ease + 360) % 360;
+
+      marker.setLatLng([curLat, curLng]);
+      const el = marker.getElement()?.querySelector('.mini-map-arrow-rotator') as HTMLElement | null;
+      if (el) el.style.transform = `rotate(${Math.round(curBearing)}deg)`;
+      livePosRef.current = { lat: curLat, lng: curLng, bearingDeg: curBearing };
+
+      if (rawT < 1) {
+        liveAnimRef.current = requestAnimationFrame(step);
+      } else {
+        liveAnimRef.current = null;
+      }
+    };
+    liveAnimRef.current = requestAnimationFrame(step);
   }, [trainPoint, onboardGpsActive, gpsSnap]);
 
   const centerOnTrain = () => {

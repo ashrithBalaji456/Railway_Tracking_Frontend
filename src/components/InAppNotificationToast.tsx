@@ -76,7 +76,9 @@ export default function InAppNotificationToast() {
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 rounded-lg text-xs font-semibold tracking-wide transition cursor-pointer shadow-sm"
                 >
-                  <span>View Live Train Map</span>
+                  <span>
+                    {toast.url?.startsWith('/metro') ? 'Open Live Metro Map' : 'Open Live Train Map'}
+                  </span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               )}

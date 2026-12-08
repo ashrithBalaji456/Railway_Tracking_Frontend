@@ -82,7 +82,7 @@ This documentation is engineered for frontend developers, mobile engineers, UI/U
 23. [Multi-Station Clusters & Offline Nearby Discovery](#23-multi-station-clusters--offline-nearby-discovery)
 24. [24-Hour Dynamic Train Catalog Hydration & Race-Safe Search (`stationSearchHelper.ts`)](#24-24-hour-dynamic-train-catalog-hydration--race-safe-search-stationsearchhelperts)
 25. [Animated Bottom Navigation Dock, Full-Page Explorer Hub (`/explore`) & Zoom-Aware Live Radar (`/map`)](#25-animated-bottom-navigation-dock-full-page-explorer-hub-explore--zoom-aware-live-radar-map)
-26. [All-India Local/MEMU Finder & 18-City Metro Guide (`/local-metro`) & Search UX Polish](#26-all-india-localmemu-finder--18-city-metro-guide-local-metro--search-ux-polish)
+26. [All-India Local/MEMU Finder & 18-City Metro Guide (`/local-metro`), Live Metro Tracker (`/metro/track`) & Background Android Service](#26-all-india-localmemu-finder--18-city-metro-guide-local-metro--search-ux-polish)
 
 ## 1. High-Level Architecture & User Interface Flow
 
@@ -4298,6 +4298,22 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Smoothly shifts the timeline `<Train />` bubble down-track (`top-[82%]`) when `isDeparted` (`transition-all duration-700`) and expanded `snapGpsToTrainRoute` yard matching (`< 1.5 km`) so clicking **"Are you inside the train?"** at a station (e.g. `MCI`) snaps immediately to that station icon with `"Acquiring GPS lock..."` → `"GPS Lock: MCI • X km/h"`.
 - **Landmark 10s Screen-Wake Fix, Stale Past-ETA Update & Guaranteed Ring Wakeup (`AdaptiveAlarmManager.java`, `AlarmReceiver.java`, `AdaptiveSyncReceiver.java`, `AdaptiveTrackingService.java`, `AlarmForegroundService.java`, `AdaptiveAlarmLogicTest.java`):**
   - Moved `AlarmReceiver`'s physical distance guard (`triggerMinutes == 0`) ahead of `SCREEN_BRIGHT_WAKE_LOCK`, replaced 60s/55s premature alarm retry loops with realistic backup clocks (`>= 5 mins` / `estimateDynamicEtaMillis`), kept the `3s` dim screen wake in `AdaptiveSyncReceiver` strictly on true scheduled distance checks (`2m` at ~10 km, `60s` ≤5 km, `30s` ≤2 km), switched telemetry notifications to silent `IMPORTANCE_LOW` (`TELEMETRY_CHANNEL_ID`), dynamically estimates arrival when a past ETA (`02:09 AM`) is exceeded (`isClockTimeInRecentPast`), and acquires `SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP` (`15s`) inside `AlarmForegroundService.onStartCommand()` across all ring trigger paths (`AlarmReceiver`, `AdaptiveSyncReceiver`, `AdaptiveTrackingService`).
+
+### 26.11. Dedicated Live Metro Tracking UI (`/metro/track`), Smooth Mini-Map Arrows, Nearby Bus & Rail Links, Plain-English Alerts & Closed-App Android Tracking
+- **Dedicated Live Metro Tracking Screen (`App.tsx`, `LocalAndMetroPage.tsx`, `MetroTrackingPage.tsx`):**
+  - Tapping **Track My Train** on a computed route saves the trip in `sessionStorage` (`ACTIVE_METRO_RIDE_STORAGE_KEY`) and navigates to `/metro/track` (`MetroTrackingPage.tsx`), with `<Navbar />` and `<BottomNavDock />` hidden for a clean railway-style full tracking layout.
+  - Displays top **Current Station ➔ Next Station** compact cards with directional arrow and get-down instructions, a top compact interactive **Live Mini-Map** (`MetroNetworkMap` with `compact`), a vertical colored Metro line timeline covering every station from source to destination (plus interchange blocks and a **Next Stop (Tunnel)** manual fallback), and a sticky bottom bar showing live **speed (`km/h`)**, stops left, remaining distance, and **End Trip**.
+- **Smooth Continuous Map Arrows & Vertical Train Slider (`metroRouter.ts`, `MetroNetworkMap.tsx`, `TrainRouteMiniMap.tsx`):**
+  - Added `snapGpsToMetroRoute()` in `metroRouter.ts` to project GPS continuously onto active polyline segments (`segmentIndex`, `segmentProgress`, `bearingDeg`).
+  - Replaced `clearLayers()` marker recreation with persistent Leaflet markers interpolated at 60fps (`requestAnimationFrame` cubic-ease-out over 700ms) in both `MetroNetworkMap.tsx` and `TrainRouteMiniMap.tsx` so directional arrows glide smoothly instead of jumping stop-to-stop; the vertical timeline train icon similarly glides smoothly via CSS transition (`segmentIndex + segmentProgress`).
+- **Nearby Indian Railway Stations & Bus Stops Beside Metro Stations (`metroNearbyTransit.ts`, `MetroTrackingPage.tsx`, `MetroNetworkMap.tsx`):**
+  - `findNearbyRailStationsForRoute()` matches nearby Indian Railway stations offline using `railStationCode` plus `stationCoordinates.json` + `ALL_STATIONS` (`<= 950m`), while `loadNearbyConnectionsForRoute()` merges curated city bus hubs with cached OpenStreetMap Overpass bus stops (`<= 420m`), rendering clickable railway chips (`/stations?code=...`) and bus stop badges both beside every Metro stop row and as `R` / `B` pins on the mini-map.
+- **Collapsible Line Station Cards (`LocalAndMetroPage.tsx`):**
+  - Compact Metro line cards show line color, name, station count, terminal summary, and a rotating `ChevronDown` toggle (`grid-rows-[0fr]` ➔ `grid-rows-[1fr]`) that expands full line details and station chips smoothly on tap.
+- **Plain Everyday English Notifications & Closed-App Android Foreground Service (`MetroTrackingService.java`, `NativeAlarmPlugin.java`, `AndroidManifest.xml`, `webNotificationService.ts`, `InAppNotificationToast.tsx`, `AdaptiveAlarmManager.java`, `AdaptiveSyncReceiver.java`, `AdaptiveTrackingService.java`):**
+  - Triggers 1-stop pre-arrival alerts (both in-app `rail-notification` + sound/vibration and Android status-bar notifications) before line changes and final stops.
+  - Replaced technical wording (`deboard`, `telemetry`, `upload buffer`, `Night Guardian`, `Disarm`) with plain everyday English across JS and Android Java notifications.
+  - Added `MetroTrackingService.java` (`FOREGROUND_SERVICE_LOCATION`, `START_STICKY`, partial wake lock) started via `startNativeMetroTracking` / `syncNativeMetroProgress` / `stopNativeMetroTracking` so alerts still fire when the screen is off or the app is swiped closed (while device hardware power remains on).
 
 
 

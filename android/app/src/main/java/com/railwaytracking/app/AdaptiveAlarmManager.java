@@ -588,13 +588,13 @@ public class AdaptiveAlarmManager {
         String formattedTime = sdf.format(new Date(newTriggerMillis));
         String delayText = formatDelayHoursAndMinutes(delayMinutes);
 
-        String title = "🚆 Train " + trainNumber + " Schedule Update";
+        String title = "🚆 Train " + trainNumber + " time updated";
         String body;
         if (triggerMinutes == 0) {
-            String distPart = remainingKm >= 0.0 ? String.format(Locale.getDefault(), "%.1f km away", remainingKm) : "Approaching";
-            body = "Train is " + distPart + " (" + delayText + "). Expected arrival shifted to " + formattedTime + " for " + stationName + ". Alarm rings at station.";
+            String distPart = remainingKm >= 0.0 ? String.format(Locale.getDefault(), "%.1f km away", remainingKm) : "Getting close";
+            body = "Train is " + distPart + " (" + delayText + "). Expected time changed to " + formattedTime + " for " + stationName + ". Alarm rings when you reach.";
         } else {
-            body = "Train is " + delayText + ". Wake-up alarm automatically shifted to " + formattedTime + " for " + stationName + ".";
+            body = "Train is " + delayText + ". Your wake-up alarm moved to " + formattedTime + " for " + stationName + ".";
         }
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, SYNC_CHANNEL_ID)
@@ -768,20 +768,20 @@ public class AdaptiveAlarmManager {
         String summary;
         String detailNote = "";
         if (triggerMinutes == 0) {
-            String distPart = remainingKm >= 0.0 ? String.format(Locale.getDefault(), "%.1f km away", remainingKm) : "At station";
+            String distPart = remainingKm >= 0.0 ? String.format(Locale.getDefault(), "%.1f km left", remainingKm) : "At station";
             if (remainingKm > 1.0 && isClockTimeInRecentPast(expectedArrival)) {
                 String dynamicEta = timeFmt.format(new Date(System.currentTimeMillis() + estimateDynamicEtaMillis(remainingKm)));
-                summary = distPart + " • Est: ~" + dynamicEta + " (was " + cleanArrival + ")";
-                detailNote = " (schedule ETA " + cleanArrival + " passed)";
+                summary = distPart + " • Reaching ~" + dynamicEta;
+                detailNote = " (later than " + cleanArrival + ")";
             } else {
-                summary = distPart + " • Expected: " + cleanArrival;
+                summary = distPart + " • Reaching " + cleanArrival;
             }
         } else {
-            summary = "Arrival: " + cleanArrival + " • Alarm: " + alarmTimeStr;
+            summary = "Reaching " + cleanArrival + " • Alarm at " + alarmTimeStr;
         }
 
         String fullBody = summary + "\n"
-                + "Status: " + delayText + detailNote + " • Checked: " + checkedNowStr + " • Next check: " + nextSyncStr;
+                + delayText + detailNote + " • Updated " + checkedNowStr + " • Next update " + nextSyncStr;
 
         Intent showIntent = new Intent(context, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(context, 9091, showIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
