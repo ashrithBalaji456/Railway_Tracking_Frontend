@@ -399,6 +399,7 @@ public class AdaptiveAlarmManager {
             alarmManager.cancel(piAlarm);
 
             Intent preWakeIntent = new Intent(context, AlarmReceiver.class);
+            preWakeIntent.setAction(AlarmReceiver.ACTION_PREWAKE);
             PendingIntent piPreWake = PendingIntent.getBroadcast(
                     context,
                     alarmReq + 500,
@@ -426,6 +427,11 @@ public class AdaptiveAlarmManager {
         editor.putString(PREF_ALARMS_MAP, alarmsMap.toString());
 
         if (alarmsMap.length() == 0) {
+            if (alarmManager != null) {
+                Intent legacyIntent = new Intent(context, AlarmReceiver.class);
+                PendingIntent piLegacy = PendingIntent.getBroadcast(context, 8801, legacyIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                alarmManager.cancel(piLegacy);
+            }
             editor.clear();
             stopAudioAndServices(context);
         } else {
@@ -473,6 +479,7 @@ public class AdaptiveAlarmManager {
                     alarmManager.cancel(piA);
 
                     Intent pwi = new Intent(context, AlarmReceiver.class);
+                    pwi.setAction(AlarmReceiver.ACTION_PREWAKE);
                     PendingIntent piPw = PendingIntent.getBroadcast(context, alarmReq + 500, pwi, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                     alarmManager.cancel(piPw);
 
@@ -482,6 +489,10 @@ public class AdaptiveAlarmManager {
                     alarmManager.cancel(piS);
                 }
             }
+
+            Intent legacyIntent = new Intent(context, AlarmReceiver.class);
+            PendingIntent piLegacy = PendingIntent.getBroadcast(context, 8801, legacyIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            alarmManager.cancel(piLegacy);
         }
 
         prefs.edit().clear().apply();
@@ -909,6 +920,34 @@ public class AdaptiveAlarmManager {
         }
 
         return Math.max(now + 10000L, targetTrigger);
+    }
+
+    public void postAwakeConfirmationNotification(Context context, String trainNumber, String stationName, String stationCode) {
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        createSyncChannel(nm);
+
+        String targetStation = (stationName != null && !stationName.trim().isEmpty())
+                ? stationName.trim()
+                : ((stationCode != null && !stationCode.trim().isEmpty()) ? stationCode.trim() : "your station");
+        String trainPart = (trainNumber != null && !trainNumber.trim().isEmpty())
+                ? " (Train " + trainNumber.trim() + ")"
+                : "";
+
+        String title = "✅ You're Awake • Alarm Stopped";
+        String body = "Alarm turned off for " + targetStation + trainPart + ". Have a safe trip!";
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, SYNC_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true);
+
+        nm.notify(7799, builder.build());
     }
 
     public static class OfflineGpsEvalResult {

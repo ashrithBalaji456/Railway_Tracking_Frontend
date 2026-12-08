@@ -28,6 +28,8 @@ import {
   getNativeGpsLocation,
   stopNativeGpsWatch,
   setOnboardGpsAlarmState,
+  sendPhoneNotification,
+  stopNativeAlarm,
 } from '../utils/nativeAlarmBridge';
 import {
   resolveRouteStationsWithCoords,
@@ -5892,7 +5894,7 @@ export default function TrainDetails() {
                       multiAlarmManager.disarmAlarm(trainNumber || train?.trainNumber || '', a.stationCode);
                     }}
                     className="text-slate-400 hover:text-rose-400 ml-0.5"
-                    title="Disarm this station alarm"
+                    title="Turn off this station alarm"
                   >
                     ×
                   </button>
@@ -5907,7 +5909,7 @@ export default function TrainDetails() {
             }}
             className="text-[10px] text-rose-400 hover:text-rose-300 font-bold ml-1 cursor-pointer underline shrink-0"
           >
-            Disarm All
+            Turn Off All
           </button>
         </div>
       )}
@@ -6007,11 +6009,24 @@ export default function TrainDetails() {
             } catch (e) {}
 
             alarmAudioService.stopAlarm();
+            void stopNativeAlarm();
+            const awakeStation = ringingAlarmData?.stationName || ringingAlarmData?.stationCode || '';
+            const awakeTrain = String(trainNumber || train?.trainNumber || '').trim();
             if (ringingAlarmData?.stationCode) {
-              multiAlarmManager.disarmAlarm(trainNumber || train?.trainNumber || '', ringingAlarmData.stationCode);
+              multiAlarmManager.disarmAlarm(awakeTrain, ringingAlarmData.stationCode);
             } else {
               multiAlarmManager.disarmAllAlarms();
             }
+            const awakeTitle = "✅ You're Awake • Alarm Stopped";
+            const awakeBody = awakeStation
+              ? `Alarm turned off for ${awakeStation}${awakeTrain ? ` (Train ${awakeTrain})` : ''}. Have a safe trip!`
+              : 'Your train alarm has been turned off. Have a safe trip!';
+            window.dispatchEvent(
+              new CustomEvent('rail-notification', {
+                detail: { id: `awake-${Date.now()}`, title: awakeTitle, body: awakeBody },
+              })
+            );
+            void sendPhoneNotification(awakeTitle, awakeBody, 7799);
             setIsAlarmRinging(false);
             setRingingAlarmData(null);
           }}

@@ -16,7 +16,37 @@ public class AlarmReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent != null && ACTION_PREWAKE.equals(intent.getAction())) {
+        if (intent == null) {
+            Log.w(TAG, "Ignoring null intent in AlarmReceiver");
+            return;
+        }
+
+        // Re-schedule armed alarms after device reboot; NEVER ring a blank alarm on BOOT_COMPLETED
+        if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+            Log.d(TAG, "Device rebooted cleanly — verifying armed train alarms without ringing.");
+            try {
+                java.util.List<org.json.JSONObject> armed = AdaptiveAlarmManager.getInstance().getActiveAlarms(context);
+                long now = System.currentTimeMillis();
+                for (org.json.JSONObject alarm : armed) {
+                    String tn = alarm.optString("trainNumber", "");
+                    String tname = alarm.optString("trainName", "Train " + tn);
+                    String sc = alarm.optString("stationCode", "");
+                    String sn = alarm.optString("stationName", sc);
+                    String pf = alarm.optString("platform", "");
+                    int tm = alarm.optInt("triggerMinutes", 30);
+                    long targetMs = alarm.optLong("targetTriggerMillis", 0L);
+                    if (!tn.isEmpty() && !sc.isEmpty() && targetMs > now - 10 * 60 * 1000L) {
+                        AdaptiveAlarmManager.getInstance().scheduleAlarmClock(context, Math.max(now + 15000L, targetMs), tn, tname, sc, sn, pf, tm);
+                        AdaptiveAlarmManager.getInstance().scheduleNextSync(context, tn, sc, 60_000L);
+                    }
+                }
+            } catch (Exception ex) {
+                Log.w(TAG, "BOOT_COMPLETED reschedule warning: " + ex.getMessage());
+            }
+            return;
+        }
+
+        if (ACTION_PREWAKE.equals(intent.getAction())) {
             Log.d(TAG, "5-Second CPU Pre-Wakeup triggered! Warming CPU silently before alarm.");
             try {
                 android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
@@ -33,21 +63,38 @@ public class AlarmReceiver extends BroadcastReceiver {
             return;
         }
 
-        Log.d(TAG, "AlarmReceiver fired! Verifying trigger rules before waking screen...");
+        String alarmId = intent.getStringExtra("alarmId");
+        String trainNumber = intent.getStringExtra("trainNumber");
+        String stationCode = intent.getStringExtra("stationCode");
+        boolean isTestAlarm = intent.getBooleanExtra("isTestAlarm", false);
 
-        String title = intent != null ? intent.getStringExtra("title") : null;
+        // Hard guard: NEVER fire an empty/orphaned alarm when user has no alarm set
+        if (!isTestAlarm) {
+            if (trainNumber == null || trainNumber.trim().isEmpty() || stationCode == null || stationCode.trim().isEmpty()) {
+                Log.w(TAG, "Aborting phantom AlarmReceiver trigger with missing trainNumber/stationCode.");
+                return;
+            }
+            android.content.SharedPreferences prefsCheck = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
+            org.json.JSONObject alarmsMapCheck = AdaptiveAlarmManager.getAlarmsMap(prefsCheck);
+            String expectedId = (alarmId != null && !alarmId.isEmpty()) ? alarmId : AdaptiveAlarmManager.buildAlarmId(trainNumber, stationCode);
+            if (!alarmsMapCheck.has(expectedId)) {
+                Log.w(TAG, "Aborting AlarmReceiver trigger: alarm ID [" + expectedId + "] is no longer armed.");
+                return;
+            }
+        }
+
+        Log.d(TAG, "AlarmReceiver fired for Train " + trainNumber + " (" + stationCode + ")...");
+
+        String title = intent.getStringExtra("title");
         if (title == null || title.isBlank()) {
-            title = "🌅 RailTrack Wake-Up Alarm!";
+            title = "🔔 " + (stationCode != null ? stationCode : "Station") + " Train Alarm";
         }
-        String body = intent != null ? intent.getStringExtra("body") : null;
+        String body = intent.getStringExtra("body");
         if (body == null || body.isBlank()) {
-            body = "Your scheduled train departure alarm is ringing now! Tap to open or silence.";
+            body = "Train " + (trainNumber != null ? trainNumber : "") + " is near your station. Tap to open or stop alarm.";
         }
 
-        int triggerMinutes = intent != null ? intent.getIntExtra("triggerMinutes", 30) : 30;
-        String alarmId = intent != null ? intent.getStringExtra("alarmId") : null;
-        String trainNumber = intent != null ? intent.getStringExtra("trainNumber") : null;
-        String stationCode = intent != null ? intent.getStringExtra("stationCode") : null;
+        int triggerMinutes = intent.getIntExtra("triggerMinutes", 30);
 
         // Physical Distance Guard BEFORE turning screen on:
         // Landmark alarms purely consider distance! Never light up screen or ring while train is still away.

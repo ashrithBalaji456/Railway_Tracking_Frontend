@@ -83,6 +83,7 @@ This documentation is engineered for frontend developers, mobile engineers, UI/U
 24. [24-Hour Dynamic Train Catalog Hydration & Race-Safe Search (`stationSearchHelper.ts`)](#24-24-hour-dynamic-train-catalog-hydration--race-safe-search-stationsearchhelperts)
 25. [Animated Bottom Navigation Dock, Full-Page Explorer Hub (`/explore`) & Zoom-Aware Live Radar (`/map`)](#25-animated-bottom-navigation-dock-full-page-explorer-hub-explore--zoom-aware-live-radar-map)
 26. [All-India Local/MEMU Finder & 18-City Metro Guide (`/local-metro`), Live Metro Tracker (`/metro/track`) & Background Android Service](#26-all-india-localmemu-finder--18-city-metro-guide-local-metro--search-ux-polish)
+    - [26.12. 0-API Doze GPS Alarms, Plain-English Disruptions, Awake Notification, Phantom-Alarm Prevention & Lock-Screen Dismissal](#2612-0-api-doze-gps-alarms-plain-english-disruptions-awake-notification-phantom-alarm-prevention--lock-screen-dismissal)
 
 ## 1. High-Level Architecture & User Interface Flow
 
@@ -4314,6 +4315,20 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Triggers 1-stop pre-arrival alerts (both in-app `rail-notification` + sound/vibration and Android status-bar notifications) before line changes and final stops.
   - Replaced technical wording (`deboard`, `telemetry`, `upload buffer`, `Night Guardian`, `Disarm`) with plain everyday English across JS and Android Java notifications.
   - Added `MetroTrackingService.java` (`FOREGROUND_SERVICE_LOCATION`, `START_STICKY`, partial wake lock) started via `startNativeMetroTracking` / `syncNativeMetroProgress` / `stopNativeMetroTracking` so alerts still fire when the screen is off or the app is swiped closed (while device hardware power remains on).
+
+### 26.12. 0-API Doze GPS Alarms, Plain-English Disruptions, Awake Notification, Phantom-Alarm Prevention & Lock-Screen Dismissal
+- **0-API Background Doze GPS Mode (`AdaptiveAlarmManager.evaluateOfflineGpsForAlarm`, `AdaptiveSyncReceiver.java`, `AdaptiveTrackingService.java`, `NativeAlarmPlugin.java`):**
+  - When onboard GPS mode is enabled (`setOnboardGpsAlarmState` + persisted `station_distances_<trainNumber>`), background Android Doze wakeups calculate interpolated train distance and dynamic arrival ETA directly from satellite GPS (`LocationManager.GPS_PROVIDER`) with **0 backend/RailRadar API calls**.
+- **Smooth Motion, True Halt Duration, 12h Time & Plain-English Disruptions (`TrainDetails.tsx`, `DisruptionsPage.tsx`, `MetroTrackingPage.tsx`):**
+  - Smoothed train icon progress across vertical station timelines and Leaflet mini-maps, preserves original station arrival timestamps while stopped (`recordedArrivalsRef`) so actual halt durations (e.g. 5 min vs scheduled 1 min) stay accurate, formats clean 12-hour AM/PM times without duplicate suffixes, translates technical disruption notices into simple everyday English (including Partially Cancelled, Short-Originated/Terminated, and Diverted route toggle where upstream data is present), and adds a draggable Metro progress sheet with +5/+7 min interchange buffers.
+- **Awake Confirmation Notification (`StopAlarmReceiver.java`, `AdaptiveAlarmManager.postAwakeConfirmationNotification`, `ActiveAlarmBanner.tsx`, `TrainDetails.tsx`):**
+  - Stopping any ringing alarm (via the notification `STOP ALARM` button or the in-app `"I AM AWAKE • STOP ALARM"` button) cancels the finished alarm, clears `ringing_*` state, and pushes an immediate `"✅ You're Awake • Alarm Stopped"` (`"Alarm turned off for <Station> (Train <No>). Have a safe trip!"`) notification onto the phone.
+- **Phantom Blank-Alarm Prevention (`AlarmReceiver.java`, `AlarmForegroundService.java`, `AdaptiveAlarmManager.java`, `NativeAlarmPlugin.java`, `ActiveAlarmBanner.tsx`):**
+  - `AlarmReceiver` handles `Intent.ACTION_BOOT_COMPLETED` purely by rescheduling valid future alarms (never ringing) and drops intents missing a valid `trainNumber`/`stationCode` unless `isTestAlarm == true`.
+  - `AlarmForegroundService` uses `START_NOT_STICKY` and calls `stopSelf()` on null/unidentified non-test intents; `AdaptiveAlarmManager.cancelAlarm()` and `cancelAllAlarms()` include `ACTION_PREWAKE` plus legacy request code `8801` cleanup; `stopAlarm` clears all `ringing_*` `SharedPreferences` keys; and `ActiveAlarmBanner` rejects blank ringing banners without a valid train/station identity.
+- **Scoped Lock-Screen Dismissal (`MainActivity.java`, `NativeAlarmPlugin.java`, `StopAlarmReceiver.java`, `AlarmForegroundService.java`, `TrainDetails.tsx`):**
+  - `MainActivity` enables `setShowWhenLocked(true)` / `setTurnScreenOn(true)` / `FLAG_KEEP_SCREEN_ON` **only** while an alarm is actively ringing (`AlarmSoundPlayer.getInstance().isPlaying()` or active `from_alarm` + `ringing_alarm_id`), removing permanent `FLAG_DISMISS_KEYGUARD`.
+  - Stopping or snoozing an alarm invokes `MainActivity.dismissFromLockScreenIfLocked()`, which clears the lock-screen window flags and calls `moveTaskToBack(true)` whenever `KeyguardManager.isKeyguardLocked()` is true, returning immediately to the Android lock screen cleanly.
 
 
 

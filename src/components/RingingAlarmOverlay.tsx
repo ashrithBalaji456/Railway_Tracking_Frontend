@@ -40,7 +40,7 @@ export default function RingingAlarmOverlay({
       <div className="w-full max-w-xl flex items-center justify-between bg-black/60 backdrop-blur-md border border-rose-500/50 rounded-2xl px-5 py-3">
         <div className="flex items-center gap-2 text-amber-300 font-extrabold text-sm sm:text-base">
           <AlertOctagon className="w-5 h-5 animate-spin" />
-          <span>WAKE UP! STATION ARRIVAL IMMINENT</span>
+          <span>WAKE UP! YOUR STATION IS COMING</span>
         </div>
         <div className="flex items-center gap-2 bg-rose-600 px-3 py-1 rounded-full text-xs font-black tracking-widest uppercase">
           <Volume2 className="w-4 h-4 animate-bounce" />
@@ -95,11 +95,11 @@ export default function RingingAlarmOverlay({
           </div>
         </div>
 
-        {/* Deboarding Quick Checklist */}
+        {/* Quick Checklist */}
         <div className="bg-amber-950/70 border border-amber-500/40 rounded-xl p-3.5 text-left text-xs sm:text-sm text-amber-200 space-y-1">
           <div className="font-bold flex items-center gap-1.5 text-amber-300">
             <Luggage className="w-4 h-4" />
-            <span>Deboarding Checklist:</span>
+            <span>Before You Get Down:</span>
           </div>
           <p className="text-[11px] sm:text-xs text-slate-200 leading-relaxed">
             • Collect bags and chargers from under the berth.<br/>

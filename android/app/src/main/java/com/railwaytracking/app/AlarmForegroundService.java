@@ -67,24 +67,37 @@ public class AlarmForegroundService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+        if (intent == null) {
+            Log.w(TAG, "AlarmForegroundService started with null intent; stopping cleanly to prevent phantom alarm.");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_STOP.equals(intent.getAction())) {
             stopAlarm();
             return START_NOT_STICKY;
         }
 
-        String title = intent != null ? intent.getStringExtra("title") : null;
-        if (title == null || title.isBlank()) {
-            title = "🌅 RailTrack Wake-Up Alarm!";
-        }
-        String body = intent != null ? intent.getStringExtra("body") : null;
-        if (body == null || body.isBlank()) {
-            body = "Train departure alert is ringing! Tap to open or silence.";
+        String tn = intent.getStringExtra("trainNumber");
+        String sc = intent.getStringExtra("stationCode");
+        boolean isTestAlarm = intent.getBooleanExtra("isTestAlarm", false);
+        if (!isTestAlarm && (tn == null || tn.trim().isEmpty() || sc == null || sc.trim().isEmpty())) {
+            Log.w(TAG, "AlarmForegroundService invoked without valid train/station extras; stopping cleanly.");
+            stopSelf();
+            return START_NOT_STICKY;
         }
 
-        if (intent != null) {
-            String tn = intent.getStringExtra("trainNumber");
+        String title = intent.getStringExtra("title");
+        if (title == null || title.isBlank()) {
+            title = "🔔 " + (sc != null ? sc : "Station") + " Train Alarm";
+        }
+        String body = intent.getStringExtra("body");
+        if (body == null || body.isBlank()) {
+            body = "Train " + (tn != null ? tn : "") + " is near your station. Tap to open or stop alarm.";
+        }
+
+        {
             String tname = intent.getStringExtra("trainName");
-            String sc = intent.getStringExtra("stationCode");
             String sn = intent.getStringExtra("stationName");
             String pf = intent.getStringExtra("platform");
             int tm = intent.getIntExtra("triggerMinutes", 30);
@@ -166,8 +179,10 @@ public class AlarmForegroundService extends Service {
         // Attempt to bring MainActivity over lock screen only if phone is locked or screen off
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
             boolean isScreenOn = pm != null && pm.isInteractive();
-            if (!isScreenOn) {
+            boolean isLocked = km != null && km.isKeyguardLocked();
+            if (!isScreenOn || isLocked) {
                 Intent mainIntent = new Intent(this, MainActivity.class);
                 mainIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 mainIntent.putExtra("from_alarm", true);
@@ -177,7 +192,7 @@ public class AlarmForegroundService extends Service {
             Log.w(TAG, "Could not start MainActivity from foreground service: " + ex.getMessage());
         }
 
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private Notification buildForegroundNotification(String title, String body) {

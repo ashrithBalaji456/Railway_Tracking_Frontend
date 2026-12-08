@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { VolumeX, Clock, ShieldAlert } from 'lucide-react';
 import alarmAudioService, { type ActiveAlarmInfo } from '../utils/alarmAudioService';
-import { stopNativeAlarm, checkNativeAlarmRinging } from '../utils/nativeAlarmBridge';
+import { stopNativeAlarm, checkNativeAlarmRinging, sendPhoneNotification } from '../utils/nativeAlarmBridge';
 import multiAlarmManager from '../utils/multiAlarmManager';
 import RingingAlarmOverlay from './RingingAlarmOverlay';
 import api from '../services/api';
@@ -37,6 +37,14 @@ export default function ActiveAlarmBanner() {
           const fallback = !matched ? multiAlarmManager.getArmedAlarms()[0] : null;
           const config = matched || fallback;
 
+          // Reject blank phantom ring state when no real train/station or armed alarm exists
+          const hasValidIdentity = Boolean((res.trainNumber && res.stationCode) || config);
+          if (!hasValidIdentity) {
+            await stopNativeAlarm();
+            setAlarmInfo(null);
+            return;
+          }
+
           setAlarmInfo({
             isPlaying: true,
             trainNumber: res.trainNumber || config?.trainNumber || '',
@@ -46,7 +54,7 @@ export default function ActiveAlarmBanner() {
             platform: (res.platform && res.platform !== 'null') ? res.platform : ((config?.platform && config?.platform !== 'null') ? config.platform : ''),
             toneType: config?.toneType === 'custom' ? undefined : (config?.toneType || 'digital_clock'),
             customSoundName: config?.customSoundName,
-            etaMinutes: res.triggerMinutes || config?.triggerMinutes || 5
+            etaMinutes: res.triggerMinutes ?? config?.triggerMinutes ?? 5
           });
         }
       } catch (err) {
@@ -100,6 +108,8 @@ export default function ActiveAlarmBanner() {
 
   const handleTurnOff = async () => {
     sendAlarmActionEmail('AWAKE');
+    const stName = alarmInfo.stationName || alarmInfo.stationCode || '';
+    const trNum = alarmInfo.trainNumber || '';
     alarmAudioService.stopAlarm();
     await stopNativeAlarm();
     if (alarmInfo.trainNumber && alarmInfo.stationCode) {
@@ -108,6 +118,17 @@ export default function ActiveAlarmBanner() {
       await multiAlarmManager.disarmAllAlarms();
     }
     setAlarmInfo(null);
+
+    const awakeTitle = "✅ You're Awake • Alarm Stopped";
+    const awakeBody = stName
+      ? `Alarm turned off for ${stName}${trNum ? ` (Train ${trNum})` : ''}. Have a safe trip!`
+      : 'Your train alarm has been turned off. Have a safe trip!';
+    window.dispatchEvent(
+      new CustomEvent('rail-notification', {
+        detail: { id: `awake-${Date.now()}`, title: awakeTitle, body: awakeBody },
+      })
+    );
+    void sendPhoneNotification(awakeTitle, awakeBody, 7799);
   };
 
   const handleSnooze = async () => {

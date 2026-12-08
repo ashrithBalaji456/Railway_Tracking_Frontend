@@ -13,7 +13,15 @@ public class StopAlarmReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         Log.d("StopAlarmReceiver", "STOP ALARM triggered from notification action!");
 
-        // 1. Stop Foreground Service
+        // 1. Read station context before clearing & stop Foreground Service
+        android.content.SharedPreferences prefsRead = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
+        final String tn = prefsRead.getString("ringing_train_number", prefsRead.getString("trainNumber", ""));
+        final String tname = prefsRead.getString("ringing_train_name", prefsRead.getString("trainName", "Express"));
+        final String sc = prefsRead.getString("ringing_station_code", prefsRead.getString("stationCode", ""));
+        final String sn = prefsRead.getString("ringing_station_name", prefsRead.getString("stationName", sc));
+        final String pf = prefsRead.getString("ringing_platform", prefsRead.getString("platform", ""));
+        final String backupEmail = prefsRead.getString("backupEmail", "");
+
         try {
             Intent stopService = new Intent(context, AlarmForegroundService.class);
             context.stopService(stopService);
@@ -22,24 +30,31 @@ public class StopAlarmReceiver extends BroadcastReceiver {
         // 2. Stop native ringing audio & vibration
         AlarmSoundPlayer.getInstance().stopAlarm(context);
 
-        // 3. Dismiss the persistent alarm notification
+        // 3. Dismiss ringing notifications and disarm finished alarm
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.cancel(AlarmReceiver.NOTIFICATION_ID);
             nm.cancel(AlarmForegroundService.NOTIFICATION_ID);
         }
+        if (tn != null && !tn.isEmpty() && sc != null && !sc.isEmpty()) {
+            AdaptiveAlarmManager.getInstance().cancelAlarm(context, tn, sc);
+        } else {
+            AdaptiveAlarmManager.getInstance().cancelAllAlarms(context);
+        }
 
-        // 4. Dispatch Awake Email asynchronously if email was configured
+        // 4. Push friendly confirmation notification onto the user's phone
+        AdaptiveAlarmManager.getInstance().postAwakeConfirmationNotification(context, tn, sn, sc);
+        MainActivity.dismissFromLockScreenIfLocked();
+
+        // 5. Dispatch Awake Email asynchronously if email was configured
         try {
-            android.content.SharedPreferences prefs = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
-            String backupEmail = prefs.getString("backupEmail", "");
             if (backupEmail.contains("@")) {
                 final String email = backupEmail;
-                final String trainNumber = prefs.getString("trainNumber", "");
-                final String trainName = prefs.getString("trainName", "Express");
-                final String stationCode = prefs.getString("stationCode", "");
-                final String stationName = prefs.getString("stationName", stationCode);
-                final String platform = prefs.getString("platform", "");
+                final String trainNumber = tn;
+                final String trainName = tname;
+                final String stationCode = sc;
+                final String stationName = sn;
+                final String platform = pf;
 
                 new Thread(() -> {
                     try {

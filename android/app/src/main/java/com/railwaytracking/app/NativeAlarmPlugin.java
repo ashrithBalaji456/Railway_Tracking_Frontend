@@ -104,6 +104,7 @@ public class NativeAlarmPlugin extends Plugin {
         intent.putExtra("stationCode", stationCode);
         intent.putExtra("platform", platform);
         intent.putExtra("triggerMinutes", Math.max(1, (int)(seconds / 60)));
+        intent.putExtra("isTestAlarm", true);
 
         PendingIntent pendingIntent = PendingIntent.getBroadcast(
             context,
@@ -485,6 +486,19 @@ public class NativeAlarmPlugin extends Plugin {
             nm.cancel(7701);
         }
 
+        context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove("ringing_alarm_id")
+                .remove("ringing_train_number")
+                .remove("ringing_train_name")
+                .remove("ringing_station_code")
+                .remove("ringing_station_name")
+                .remove("ringing_platform")
+                .remove("ringing_trigger_minutes")
+                .apply();
+
+        MainActivity.dismissFromLockScreenIfLocked();
+
         JSObject ret = new JSObject();
         ret.put("stopped", true);
         call.resolve(ret);
@@ -554,6 +568,18 @@ public class NativeAlarmPlugin extends Plugin {
         }
         String stationName = prefs.getString("ringing_station_name", prefs.getString("stationName", "Station"));
         String trainName = prefs.getString("trainName", "Train " + trainNumber);
+
+        prefs.edit()
+                .remove("ringing_alarm_id")
+                .remove("ringing_train_number")
+                .remove("ringing_train_name")
+                .remove("ringing_station_code")
+                .remove("ringing_station_name")
+                .remove("ringing_platform")
+                .remove("ringing_trigger_minutes")
+                .apply();
+
+        MainActivity.dismissFromLockScreenIfLocked();
 
         // 2. Schedule re-trigger in snoozeMinutes minutes
         long nextTriggerMillis = System.currentTimeMillis() + (snoozeMinutes * 60 * 1000L);
