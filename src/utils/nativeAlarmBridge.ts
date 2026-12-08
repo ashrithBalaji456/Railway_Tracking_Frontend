@@ -98,6 +98,7 @@ export interface NativeAlarmPluginInterface {
   startNativeMetroTracking(options: { routeJson: string; currentIndex?: number }): Promise<{ started: boolean }>;
   syncNativeMetroProgress(options: { currentIndex: number; firedKey?: string }): Promise<{ synced: boolean }>;
   stopNativeMetroTracking(): Promise<{ stopped: boolean }>;
+  setOnboardGpsAlarmState(options: { trainNumber: string; active: boolean; stationsJson?: string }): Promise<{ updated: boolean }>;
 }
 
 const NativeAlarm = registerPlugin<NativeAlarmPluginInterface>('NativeAlarm');
@@ -527,6 +528,23 @@ export const stopNativeMetroTracking = async () => {
   if (!isNativeApp()) return null;
   try {
     return await callNative<{ stopped: boolean }>('stopNativeMetroTracking');
+  } catch {
+    return null;
+  }
+};
+
+export const setOnboardGpsAlarmState = async (
+  trainNumber: string,
+  active: boolean,
+  stations?: Array<{ code: string; name: string; lat: number; lng: number; distanceKm: number }>
+) => {
+  if (!isNativeApp() || !trainNumber) return null;
+  try {
+    return await callNative<{ updated: boolean }>('setOnboardGpsAlarmState', {
+      trainNumber,
+      active,
+      ...(stations && stations.length > 0 ? { stationsJson: JSON.stringify(stations) } : {}),
+    });
   } catch {
     return null;
   }

@@ -7,11 +7,14 @@ import {
   BellOff,
   Bus,
   CheckCircle2,
+  Clock,
   Compass,
   Gauge,
   LocateFixed,
   MapPin,
   Navigation,
+  Pause,
+  Play,
   Repeat,
   SkipForward,
   Square,
@@ -19,6 +22,7 @@ import {
   TrainFront,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { METRO_SYSTEMS } from '../data/metroSystemsData';
 import type { MetroRouteOption } from '../utils/metroRouter';
@@ -49,10 +53,11 @@ export interface ActiveMetroRidePayload {
   fromStation: string;
   toStation: string;
   startedAt?: number;
+  simulate?: boolean;
 }
 
-const STATION_ROW_HEIGHT_BASE_PX = 76;
-const STATION_ROW_HEIGHT_WITH_NEARBY_PX = 104;
+const STATION_ROW_HEIGHT_BASE_PX = 82;
+const STATION_ROW_HEIGHT_WITH_NEARBY_PX = 114;
 
 function playMetroAlertChime(urgent = false) {
   try {
@@ -141,21 +146,33 @@ export default function MetroTrackingPage() {
   const [rawGps, setRawGps] = useState<{ lat: number; lng: number } | null>(null);
   const [snappedPos, setSnappedPos] = useState<{ lat: number; lng: number; bearingDeg: number } | null>(null);
   const [speedKmph, setSpeedKmph] = useState<number>(0);
-  const [gpsStatus, setGpsStatus] = useState<'searching' | 'live' | 'manual'>('searching');
+  const [gpsStatus, setGpsStatus] = useState<'searching' | 'live' | 'away' | 'manual'>('searching');
+  const [distanceAwayKm, setDistanceAwayKm] = useState<number | null>(null);
+  const [isSimulating, setIsSimulating] = useState<boolean>(() => Boolean(trip?.simulate));
   const [remainingLegKm, setRemainingLegKm] = useState<number | null>(null);
 
   const [soundMuted, setSoundMuted] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(true);
   const [showNearbyTransit, setShowNearbyTransit] = useState(true);
   const [nearbyConnections, setNearbyConnections] = useState<RouteNearbyConnections | null>(null);
+  const [bottomSheetExpanded, setBottomSheetExpanded] = useState(false);
+  const [sheetDragProgress, setSheetDragProgress] = useState<number | null>(null);
+  const [clockTickMs, setClockTickMs] = useState(() => Date.now());
   const [alertBanner, setAlertBanner] = useState<{
     title: string;
     message: string;
     tone: 'amber' | 'emerald' | 'sky';
   } | null>(null);
 
+  const bottomSheetDragYRef = useRef<number | null>(null);
+  const sheetDragStartTimeRef = useRef<number>(0);
+  const sheetDidDragRef = useRef<boolean>(false);
+  const activeMetroStopRef = useRef<HTMLDivElement | null>(null);
   const firedAlertKeysRef = useRef<Set<string>>(new Set());
   const prevGpsSampleRef = useRef<{ lat: number; lng: number; timeMs: number } | null>(null);
+  const nativeBgStartedRef = useRef(false);
+  const isSimulatingRef = useRef(isSimulating);
+  isSimulatingRef.current = isSimulating;
   const legIndexRef = useRef(0);
   const stopIndexRef = useRef(0);
   legIndexRef.current = legIndex;
@@ -214,7 +231,7 @@ export default function MetroTrackingPage() {
     [alertsEnabled, route, soundMuted]
   );
 
-  // Initialize starting marker coordinate from first boarding stop + send start confirmation
+  // Initialize starting marker coordinate from first boarding stop
   useEffect(() => {
     if (!route || !activeLeg || !trip) return;
     const firstCoord = coordsMap.get(activeLeg.stopNames[0].trim().toLowerCase());
@@ -230,13 +247,15 @@ export default function MetroTrackingPage() {
       setSnappedPos({ lat: firstCoord.lat, lng: firstCoord.lng, bearingDeg: bearing });
     }
 
-    notifyPassenger(
-      'ride-started',
-      'Metro tracking started',
-      `On ${activeLeg.lineName} to ${trip.toStation}. We will remind you 1 stop before you need to get down.`,
-      'sky',
-      false
-    );
+    if (trip.simulate) {
+      notifyPassenger(
+        'ride-started',
+        'Demo ride simulation started',
+        `Simulating ${activeLeg.lineName} from ${trip.fromStation} to ${trip.toStation}. Alerts will pop 1 stop before line changes & arrival.`,
+        'sky',
+        false
+      );
+    }
     // Only run once when page loads with trip
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -305,41 +324,117 @@ export default function MetroTrackingPage() {
     [alertsEnabled, notifyPassenger, route]
   );
 
+  // Helper to launch native Android background location service only when actually near this Metro city
+  const startAndroidBgService = useCallback(async () => {
+    if (!route || !city || !trip || !isNativeApp() || nativeBgStartedRef.current) return;
+    await requestNativeNotificationPermission();
+    const locGranted = await ensureNativeLocationPermission();
+    if (!locGranted) return;
+    nativeBgStartedRef.current = true;
+
+    const flatStops: Array<Record<string, unknown>> = [];
+    route.legs.forEach((leg, lIdx) => {
+      const isLastLeg = lIdx >= route.legs.length - 1;
+      leg.stopNames.forEach((name, sIdx) => {
+        const coord = coordsMap.get(name.trim().toLowerCase());
+        const isOneBeforeInterchange =
+          Boolean(leg.interchangeNext) && sIdx === leg.stopNames.length - 2;
+        const isAtInterchange =
+          Boolean(leg.interchangeNext) && sIdx >= leg.stopNames.length - 1;
+        const isOneBeforeDest = isLastLeg && sIdx === leg.stopNames.length - 2;
+        const isFinalStop = isLastLeg && sIdx >= leg.stopNames.length - 1;
+        flatStops.push({
+          name,
+          lat: coord?.lat,
+          lng: coord?.lng,
+          isOneBeforeInterchange,
+          isAtInterchange,
+          isOneBeforeDest,
+          isFinalStop,
+          nextStopName: leg.alightAt,
+          interchangeToLine: leg.interchangeNext?.toLine ?? '',
+          interchangeToPlatform: leg.interchangeNext?.toPlatform ?? '',
+          walkMinutes: leg.interchangeNext?.walkMinutes ?? 3,
+        });
+      });
+    });
+
+    let flatIdx = stopIndexRef.current;
+    for (let i = 0; i < legIndexRef.current && i < route.legs.length; i++) {
+      flatIdx += route.legs[i].stopNames.length;
+    }
+
+    void startNativeMetroTracking(
+      {
+        city: city.city,
+        fromStation: trip.fromStation,
+        toStation: trip.toStation,
+        stops: flatStops,
+      },
+      flatIdx
+    );
+  }, [city, coordsMap, route, trip]);
+
   // Process any fresh GPS reading continuously along the active route polyline
   const handleGpsSample = useCallback(
     (lat: number, lng: number, reportedSpeedMs: number | null | undefined, timestampMs: number) => {
-      if (!route) return;
+      if (!route || !city || !trip) return;
+      if (isSimulatingRef.current) return;
       const currLegIdx = legIndexRef.current;
       const leg = route.legs[currLegIdx];
       if (!leg) return;
 
       setRawGps({ lat, lng });
-      setGpsStatus('live');
-
-      // Compute smooth speed in km/h (prefer GPS chip speed, fallback to haversine delta)
-      if (typeof reportedSpeedMs === 'number' && !Number.isNaN(reportedSpeedMs) && reportedSpeedMs >= 0) {
-        const kmh = Math.round(reportedSpeedMs * 3.6);
-        setSpeedKmph((prev) => Math.round(prev * 0.35 + Math.min(110, kmh) * 0.65));
-      } else if (prevGpsSampleRef.current) {
-        const dtHours = (timestampMs - prevGpsSampleRef.current.timeMs) / 3600000;
-        if (dtHours > 0.00025) {
-          const distKm = haversineKm(
-            prevGpsSampleRef.current.lat,
-            prevGpsSampleRef.current.lng,
-            lat,
-            lng
-          );
-          const derived = distKm / dtHours;
-          if (derived <= 115) {
-            setSpeedKmph((prev) => Math.round(prev * 0.4 + Math.max(0, derived) * 0.6));
-          }
-        }
-      }
-      prevGpsSampleRef.current = { lat, lng, timeMs: timestampMs };
 
       // Snap continuously onto current leg segments
       const snap = snapGpsToMetroRoute(coordsMap, leg, lat, lng, stopIndexRef.current);
       if (snap) {
+        // Guard: if passenger is > 2 km away from this Metro line (e.g. checking Hyd Metro from Mancherial)
+        if (snap.distanceFromLineKm > 2.0) {
+          setGpsStatus('away');
+          setDistanceAwayKm(Math.round(snap.distanceFromLineKm));
+          setSpeedKmph(0);
+          prevGpsSampleRef.current = { lat, lng, timeMs: timestampMs };
+          return;
+        }
+
+        setDistanceAwayKm(null);
+        setGpsStatus('live');
+
+        // Start native background service once user is genuinely within Metro corridor
+        if (isNativeApp() && !nativeBgStartedRef.current) {
+          void startAndroidBgService();
+        }
+
+        notifyPassenger(
+          'ride-started',
+          'Metro tracking started',
+          `On ${leg.lineName} to ${trip.toStation}. We will remind you 1 stop before you need to get down.`,
+          'sky',
+          false
+        );
+
+        // Compute smooth speed in km/h (prefer GPS chip speed, fallback to haversine delta)
+        if (typeof reportedSpeedMs === 'number' && !Number.isNaN(reportedSpeedMs) && reportedSpeedMs >= 0) {
+          const kmh = Math.round(reportedSpeedMs * 3.6);
+          setSpeedKmph((prev) => Math.round(prev * 0.35 + Math.min(110, kmh) * 0.65));
+        } else if (prevGpsSampleRef.current) {
+          const dtHours = (timestampMs - prevGpsSampleRef.current.timeMs) / 3600000;
+          if (dtHours > 0.00025) {
+            const distKm = haversineKm(
+              prevGpsSampleRef.current.lat,
+              prevGpsSampleRef.current.lng,
+              lat,
+              lng
+            );
+            const derived = distKm / dtHours;
+            if (derived <= 115) {
+              setSpeedKmph((prev) => Math.round(prev * 0.4 + Math.max(0, derived) * 0.6));
+            }
+          }
+        }
+        prevGpsSampleRef.current = { lat, lng, timeMs: timestampMs };
+
         setSnappedPos({
           lat: snap.snappedLat,
           lng: snap.snappedLng,
@@ -377,7 +472,7 @@ export default function MetroTrackingPage() {
         }
       }
     },
-    [coordsMap, evaluateStationAlerts, route]
+    [city, coordsMap, evaluateStationAlerts, notifyPassenger, route, startAndroidBgService, trip]
   );
 
   // Compute flat index across all legs to sync with background MetroTrackingService
@@ -393,59 +488,99 @@ export default function MetroTrackingPage() {
     [route]
   );
 
-  // Start persistent native Android Foreground Location service once for background/closed-app alerts
+  // Smooth Simulation / Preview loop (lets riders far from city test smooth animation & alerts anytime)
+  const simProgressRef = useRef(0);
   useEffect(() => {
-    if (!route || !city || !trip || !isNativeApp()) return;
-    let active = true;
+    if (!isSimulating || !route) return;
+    simProgressRef.current = segmentProgress;
 
-    const bootService = async () => {
-      await requestNativeNotificationPermission();
-      const locGranted = await ensureNativeLocationPermission();
-      if (!active || !locGranted) return;
+    const timer = window.setInterval(() => {
+      const currLegIdx = legIndexRef.current;
+      const leg = route.legs[currLegIdx];
+      if (!leg) {
+        setIsSimulating(false);
+        return;
+      }
 
-      const flatStops: Array<Record<string, unknown>> = [];
-      route.legs.forEach((leg, lIdx) => {
-        const isLastLeg = lIdx >= route.legs.length - 1;
-        leg.stopNames.forEach((name, sIdx) => {
-          const coord = coordsMap.get(name.trim().toLowerCase());
-          const isOneBeforeInterchange =
-            Boolean(leg.interchangeNext) && sIdx === leg.stopNames.length - 2;
-          const isAtInterchange =
-            Boolean(leg.interchangeNext) && sIdx >= leg.stopNames.length - 1;
-          const isOneBeforeDest = isLastLeg && sIdx === leg.stopNames.length - 2;
-          const isFinalStop = isLastLeg && sIdx >= leg.stopNames.length - 1;
-          flatStops.push({
-            name,
-            lat: coord?.lat,
-            lng: coord?.lng,
-            isOneBeforeInterchange,
-            isAtInterchange,
-            isOneBeforeDest,
-            isFinalStop,
-            nextStopName: leg.alightAt,
-            interchangeToLine: leg.interchangeNext?.toLine ?? '',
-            interchangeToPlatform: leg.interchangeNext?.toPlatform ?? '',
-            walkMinutes: leg.interchangeNext?.walkMinutes ?? 3,
+      const currStopIdx = stopIndexRef.current;
+      if (currStopIdx >= leg.stopNames.length - 1) {
+        if (currLegIdx < route.legs.length - 1) {
+          const nextLegIdx = currLegIdx + 1;
+          const nextLeg = route.legs[nextLegIdx];
+          setLegIndex(nextLegIdx);
+          setStopIndex(0);
+          setSegmentIndex(0);
+          simProgressRef.current = 0;
+          setSegmentProgress(0);
+          const sc = coordsMap.get(nextLeg.stopNames[0].trim().toLowerCase());
+          if (sc) {
+            setSnappedPos((prev) => ({
+              lat: sc.lat,
+              lng: sc.lng,
+              bearingDeg: prev?.bearingDeg ?? 0,
+            }));
+          }
+          notifyPassenger(
+            `boarded-leg-${nextLegIdx}`,
+            `Changed to ${nextLeg.lineName}`,
+            `Now on ${nextLeg.lineName} towards ${nextLeg.directionTerminal}.`,
+            'sky',
+            false
+          );
+          evaluateStationAlerts(nextLegIdx, 0);
+        } else {
+          setSpeedKmph(0);
+          setIsSimulating(false);
+        }
+        return;
+      }
+
+      simProgressRef.current = Math.min(1, simProgressRef.current + 0.065);
+      const t = simProgressRef.current;
+      const aName = leg.stopNames[currStopIdx];
+      const bName = leg.stopNames[currStopIdx + 1];
+      const aCoord = coordsMap.get(aName.trim().toLowerCase());
+      const bCoord = coordsMap.get(bName.trim().toLowerCase());
+
+      if (aCoord && bCoord) {
+        const iLat = aCoord.lat + t * (bCoord.lat - aCoord.lat);
+        const iLng = aCoord.lng + t * (bCoord.lng - aCoord.lng);
+        const snap = snapGpsToMetroRoute(coordsMap, leg, iLat, iLng, currStopIdx);
+        if (snap) {
+          setSnappedPos({
+            lat: snap.snappedLat,
+            lng: snap.snappedLng,
+            bearingDeg: snap.bearingDeg,
           });
-        });
-      });
+          setRemainingLegKm(snap.remainingLegKm);
+        } else {
+          setSnappedPos((prev) => ({
+            lat: iLat,
+            lng: iLng,
+            bearingDeg: prev?.bearingDeg ?? 0,
+          }));
+        }
+      }
 
-      void startNativeMetroTracking(
-        {
-          city: city.city,
-          fromStation: trip.fromStation,
-          toStation: trip.toStation,
-          stops: flatStops,
-        },
-        getFlatStopIndex(legIndexRef.current, stopIndexRef.current)
-      );
-    };
+      // Realistic Metro cruise speed curve (slower departing/stopping, 38 km/h mid-segment)
+      const curveSpeed = Math.round(14 + Math.sin(t * Math.PI) * 26);
+      setSpeedKmph(curveSpeed);
+      setSegmentIndex(currStopIdx);
+      setSegmentProgress(t);
 
-    void bootService();
-    return () => {
-      active = false;
-    };
-  }, [city, coordsMap, getFlatStopIndex, route, trip]);
+      if (t >= 0.99) {
+        const arrivedStop = currStopIdx + 1;
+        setStopIndex(arrivedStop);
+        setSegmentIndex(arrivedStop);
+        simProgressRef.current = 0;
+        setSegmentProgress(0);
+        evaluateStationAlerts(currLegIdx, arrivedStop);
+      }
+    }, 180);
+
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSimulating, route, coordsMap]);
 
   // High-frequency live GPS listener for smooth in-app map & timeline updates
   useEffect(() => {
@@ -602,6 +737,18 @@ export default function MetroTrackingPage() {
     return rem;
   }, [legIndex, route, stopIndex]);
 
+  const totalTripStops = useMemo(() => {
+    if (!route) return 0;
+    return route.legs.reduce((sum, leg) => sum + Math.max(0, leg.stopNames.length - 1), 0);
+  }, [route]);
+
+  const progressPct = useMemo(() => {
+    if (totalTripStops <= 0) return 100;
+    const partial = hasNextStopInLeg ? segmentProgress : 0;
+    const covered = Math.max(0, totalTripStops - stopsRemainingTotal + partial);
+    return Math.min(100, Math.max(0, (covered / totalTripStops) * 100));
+  }, [hasNextStopInLeg, segmentProgress, stopsRemainingTotal, totalTripStops]);
+
   const totalRemainingKm = useMemo(() => {
     if (!route) return 0;
     let total = remainingLegKm ?? Math.max(0, (totalStopsInActiveLeg - 1 - stopIndex) * 1.15);
@@ -611,10 +758,83 @@ export default function MetroTrackingPage() {
     return Math.round(total * 10) / 10;
   }, [legIndex, remainingLegKm, route, stopIndex, totalStopsInActiveLeg]);
 
-  const estimatedMinutesLeft = Math.max(
-    0,
-    stopsRemainingTotal === 0 ? 0 : Math.round(stopsRemainingTotal * 2.2)
-  );
+  const totalTripKm = useMemo(() => {
+    if (!route) return 0;
+    let sum = 0;
+    for (let l = 0; l < route.legs.length; l++) {
+      const leg = route.legs[l];
+      let legDist = 0;
+      for (let i = 0; i < leg.stopNames.length - 1; i++) {
+        const a = coordsMap.get(leg.stopNames[i].trim().toLowerCase());
+        const b = coordsMap.get(leg.stopNames[i + 1].trim().toLowerCase());
+        legDist += a && b ? haversineKm(a.lat, a.lng, b.lat, b.lng) : 1.15;
+      }
+      sum += legDist;
+    }
+    return Math.max(totalRemainingKm, Math.round(sum * 10) / 10);
+  }, [coordsMap, route, totalRemainingKm]);
+
+  const coveredKm = Math.max(0, Math.round((totalTripKm - totalRemainingKm) * 10) / 10);
+
+  // Remaining interchanges along the user's trip (+5 to +7 min walk & next-train wait per transfer)
+  const upcomingInterchanges = useMemo(() => {
+    if (!route) return [] as { station: string; penaltyMins: number }[];
+    const items: { station: string; penaltyMins: number }[] = [];
+    for (let i = legIndex; i < route.legs.length - 1; i++) {
+      const ex = route.legs[i]?.interchangeNext;
+      if (ex) {
+        const clampedPenalty = Math.max(5, Math.min(7, Math.round((ex.walkMinutes || 3) + 3)));
+        items.push({ station: ex.stationName, penaltyMins: clampedPenalty });
+      }
+    }
+    return items;
+  }, [legIndex, route]);
+
+  const interchangeExtraMinutes = upcomingInterchanges.reduce((sum, x) => sum + x.penaltyMins, 0);
+
+  // Dynamic travel ETA factoring live speed (when moving) + stop dwells + +5..7 min per interchange
+  const dynamicMinutesLeft = useMemo(() => {
+    if (stopsRemainingTotal === 0 && upcomingInterchanges.length === 0) return 0;
+    const effectiveSpeedKmph =
+      speedKmph >= 15 ? Math.max(24, Math.min(52, speedKmph)) : 31;
+    const travelMins = totalRemainingKm > 0 ? (totalRemainingKm / effectiveSpeedKmph) * 60 : 0;
+    const dwellMins = stopsRemainingTotal * 0.45;
+    const rawRide = travelMins > 0 ? Math.max(travelMins + dwellMins, stopsRemainingTotal * 1.4) : stopsRemainingTotal * 2.1;
+    return Math.max(1, Math.round(rawRide + interchangeExtraMinutes));
+  }, [interchangeExtraMinutes, speedKmph, stopsRemainingTotal, totalRemainingKm, upcomingInterchanges.length]);
+
+  const estimatedArrivalTimeStr = useMemo(() => {
+    const target = new Date(clockTickMs + dynamicMinutesLeft * 60000);
+    return target.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+  }, [clockTickMs, dynamicMinutesLeft]);
+
+  // Keep clock ETA fresh every 15s & inform RailAiWidget of expanded/collapsed bottom sheet state
+  useEffect(() => {
+    const t = window.setInterval(() => setClockTickMs(Date.now()), 15000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('train-live-bar:state', {
+        detail: {
+          visible: true,
+          mode: bottomSheetExpanded ? 'expanded' : 'collapsed',
+        },
+      })
+    );
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent('train-live-bar:state', {
+          detail: { visible: false, mode: 'hidden' },
+        })
+      );
+    };
+  }, [bottomSheetExpanded]);
 
   const liveRiderMarker: LiveMetroRiderMarker | null = useMemo(() => {
     if (!snappedPos || !activeLeg) return null;
@@ -650,9 +870,9 @@ export default function MetroTrackingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#060a13] text-slate-100 pb-36">
-      {/* Top Fixed App Header */}
-      <header className="sticky top-0 z-40 bg-[#080e1c]/95 backdrop-blur-md border-b border-slate-800/90 px-3 sm:px-5 py-2.5">
+    <div className="min-h-screen bg-[#060a13] text-slate-100 pb-48">
+      {/* Top Fixed App Header (with status-bar safe padding on Android edge-to-edge) */}
+      <header className="sticky top-0 z-40 bg-[#080e1c] border-b border-slate-800/90 px-3 sm:px-5 pb-2.5 pt-[max(0.75rem,env(safe-area-inset-top,0px))]">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -682,16 +902,49 @@ export default function MetroTrackingPage() {
           <div className="flex items-center gap-1.5 shrink-0">
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                gpsStatus === 'live'
-                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                  : gpsStatus === 'searching'
-                    ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-                    : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                isSimulating
+                  ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
+                  : gpsStatus === 'live'
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : gpsStatus === 'away'
+                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                      : gpsStatus === 'searching'
+                        ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+                        : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
               }`}
             >
-              <LocateFixed className={`w-3 h-3 ${gpsStatus === 'live' ? 'animate-pulse' : ''}`} />
-              {gpsStatus === 'live' ? 'Live GPS' : gpsStatus === 'searching' ? 'Finding GPS' : 'Manual'}
+              <LocateFixed className={`w-3 h-3 ${gpsStatus === 'live' || isSimulating ? 'animate-pulse' : ''}`} />
+              {isSimulating
+                ? 'Demo Sim'
+                : gpsStatus === 'live'
+                  ? 'Live GPS'
+                  : gpsStatus === 'away' && distanceAwayKm !== null
+                    ? `${distanceAwayKm} km away`
+                    : gpsStatus === 'searching'
+                      ? 'Finding GPS'
+                      : 'Manual'}
             </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!isSimulating && gpsStatus === 'away') {
+                  setLegIndex(0);
+                  setStopIndex(0);
+                  setSegmentIndex(0);
+                  setSegmentProgress(0);
+                }
+                setIsSimulating((v) => !v);
+              }}
+              title={isSimulating ? 'Pause test ride' : 'Simulate moving train'}
+              className={`p-2 rounded-xl border cursor-pointer ${
+                isSimulating
+                  ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                  : 'bg-slate-900 border-slate-700/80 text-cyan-300 hover:text-white'
+              }`}
+            >
+              {isSimulating ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+            </button>
 
             <button
               type="button"
@@ -719,6 +972,41 @@ export default function MetroTrackingPage() {
       </header>
 
       <main className="max-w-4xl mx-auto px-3 sm:px-5 pt-3 space-y-3.5">
+        {/* Honest Far-From-City GPS Explanation + Instant Demo Ride Button */}
+        {gpsStatus === 'away' && distanceAwayKm !== null && !isSimulating && (
+          <div className="rounded-2xl border border-amber-500/45 bg-amber-950/35 p-3.5 space-y-2.5 shadow-lg">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-sm font-extrabold text-amber-200">
+                  You are ~{distanceAwayKm} km away from {city.city} Metro
+                </div>
+                <p className="text-xs text-amber-100/85 mt-1 leading-relaxed">
+                  Unlike Indian Railways, Metro trains do not have a public live GPS feed — live tracking follows your phone GPS once you board inside {city.city} (within 2 km of the line).
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLegIndex(0);
+                  setStopIndex(0);
+                  setSegmentIndex(0);
+                  setSegmentProgress(0);
+                  setIsSimulating(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs cursor-pointer shadow-md"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Simulate Moving Ride (Preview)
+              </button>
+              <span className="text-[11px] text-amber-200/80">
+                Or tap Next Stop below to step through stations manually.
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Alert Banner for 1-Stop Before Interchange / Destination & Arrival */}
         {alertBanner && (
           <div
@@ -832,7 +1120,7 @@ export default function MetroTrackingPage() {
               Live Route Map
             </span>
             <span className="text-[11px] text-slate-400">
-              {totalRemainingKm > 0 ? `${totalRemainingKm} km left` : 'Arrived'} · ~{estimatedMinutesLeft} min
+              {totalRemainingKm > 0 ? `${totalRemainingKm} km left` : 'Arrived'} · ~{dynamicMinutesLeft} min
             </span>
           </div>
           <MetroNetworkMap
@@ -951,12 +1239,12 @@ export default function MetroTrackingPage() {
                   </div>
                 </div>
 
-                {/* Vertical Station List with Continuous Line + Sliding Train Marker */}
-                <div className="relative pl-12 pr-1">
-                  {/* Continuous Background Vertical Line */}
+                {/* Vertical Station List with Exact-Center Line, Dots & Sliding Train Marker */}
+                <div className="relative">
+                  {/* Continuous Background Vertical Line (Exact center at x=24px) */}
                   {totalStopsInLeg > 1 && (
                     <div
-                      className="absolute left-[22px] w-1.5 rounded-full opacity-30"
+                      className="absolute left-[24px] -translate-x-1/2 w-[5px] rounded-full opacity-30 pointer-events-none"
                       style={{
                         top: `${rowHeightPx / 2}px`,
                         height: `${(totalStopsInLeg - 1) * rowHeightPx}px`,
@@ -968,7 +1256,7 @@ export default function MetroTrackingPage() {
                   {/* Completed Track Glow Fill (Smoothly grows as train moves) */}
                   {totalStopsInLeg > 1 && (isPastLeg || isCurrentLeg) && (
                     <div
-                      className="absolute left-[22px] w-1.5 rounded-full shadow-[0_0_10px_rgba(34,211,238,0.5)]"
+                      className="absolute left-[24px] -translate-x-1/2 w-[5px] rounded-full shadow-[0_0_12px_rgba(34,211,238,0.55)] pointer-events-none"
                       style={{
                         top: `${rowHeightPx / 2}px`,
                         height: `${Math.max(0, continuousStopPos) * rowHeightPx}px`,
@@ -978,10 +1266,10 @@ export default function MetroTrackingPage() {
                     />
                   )}
 
-                  {/* Smoothly Gliding Railway-Style Metro Train Bubble */}
+                  {/* Smoothly Gliding Railway-Style Metro Train Bubble (Exact center at x=24px) */}
                   {isCurrentLeg && (
                     <div
-                      className="absolute left-[5px] z-20 w-9 h-9 rounded-full flex items-center justify-center shadow-[0_0_18px_rgba(34,211,238,0.75)] border-2 border-white pointer-events-none"
+                      className="absolute left-[24px] -translate-x-1/2 z-20 w-9 h-9 rounded-full flex items-center justify-center shadow-[0_0_18px_rgba(34,211,238,0.75)] border-2 border-white pointer-events-none"
                       style={{
                         top: `${trainTopPx}px`,
                         backgroundColor: leg.colorHex,
@@ -1012,24 +1300,27 @@ export default function MetroTrackingPage() {
                     return (
                       <div
                         key={`${stopName}-${sIdx}`}
-                        className="relative flex items-center justify-between gap-2 border-b border-slate-800/40 last:border-b-0"
+                        ref={isCurrentStop ? activeMetroStopRef : undefined}
+                        className="relative flex items-center gap-1.5 border-b border-slate-800/40 last:border-b-0 pr-1"
                         style={{ height: `${rowHeightPx}px` }}
                       >
-                        {/* Station Dot on Vertical Line */}
-                        <div
-                          className={`absolute -left-[33px] z-10 flex items-center justify-center rounded-full border-2 transition-all ${
-                            isCurrentStop
-                              ? 'w-4 h-4 bg-white border-cyan-400 scale-110'
-                              : isPassed
-                                ? 'w-3.5 h-3.5 bg-emerald-400 border-slate-950'
-                                : isFinalStop || isInterchangeStop
-                                  ? 'w-4 h-4 bg-amber-400 border-slate-950'
-                                  : 'w-3 h-3 bg-slate-900 border-slate-400'
-                          }`}
-                        />
+                        {/* Dedicated 48px Track Column: Dots sit strictly dead-center at x=24px */}
+                        <div className="w-[48px] shrink-0 h-full flex items-center justify-center relative z-10">
+                          <div
+                            className={`rounded-full border-2 transition-all ${
+                              isCurrentStop
+                                ? 'w-4 h-4 bg-white border-cyan-400 scale-110'
+                                : isPassed
+                                  ? 'w-3.5 h-3.5 bg-emerald-400 border-slate-950'
+                                  : isFinalStop || isInterchangeStop
+                                    ? 'w-4 h-4 bg-amber-400 border-slate-950'
+                                    : 'w-3 h-3 bg-slate-900 border-slate-300'
+                            }`}
+                          />
+                        </div>
 
                         {/* Station Name + Helper Tag + Nearby Bus & Railway Pills */}
-                        <div className="min-w-0 flex-1 pr-2">
+                        <div className="min-w-0 flex-1 pr-1">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span
                               className={`text-sm font-bold truncate ${
@@ -1083,17 +1374,17 @@ export default function MetroTrackingPage() {
 
                           {stopConn &&
                             (stopConn.railStations.length > 0 || stopConn.busStops.length > 0) && (
-                              <div className="flex items-center gap-1.5 mt-1.5 overflow-x-auto no-scrollbar">
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                                 {stopConn.railStations.slice(0, 1).map((rail) => (
                                   <button
                                     key={rail.code}
                                     type="button"
                                     onClick={() => navigate(`/stations?code=${rail.code}`)}
                                     title={`View ${rail.name} (${rail.code}) trains`}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/30 border border-sky-500/35 text-sky-300 text-[10px] font-bold shrink-0 cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/30 border border-sky-500/35 text-sky-300 text-[10px] font-bold cursor-pointer max-w-full"
                                   >
-                                    <Train className="w-2.5 h-2.5" />
-                                    <span>
+                                    <Train className="w-2.5 h-2.5 shrink-0" />
+                                    <span className="truncate">
                                       {rail.name} ({rail.code}) · {rail.distanceM}m
                                     </span>
                                   </button>
@@ -1101,10 +1392,10 @@ export default function MetroTrackingPage() {
                                 {stopConn.busStops.slice(0, 1).map((bus) => (
                                   <span
                                     key={bus.id}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[10px] font-semibold shrink-0"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[10px] font-semibold max-w-full"
                                   >
-                                    <Bus className="w-2.5 h-2.5 text-amber-400" />
-                                    <span className="truncate max-w-[175px]">
+                                    <Bus className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+                                    <span className="truncate">
                                       {bus.name} · {bus.distanceM}m
                                     </span>
                                   </span>
@@ -1167,41 +1458,275 @@ export default function MetroTrackingPage() {
         </section>
       </main>
 
-      {/* Bottom Sticky Speed & Journey Dock (styled after Railway TrainDetails bottom bar) */}
-      <footer className="fixed bottom-0 inset-x-0 z-40 bg-[#080d19]/95 backdrop-blur-lg border-t border-slate-800/90 px-3 sm:px-5 py-2.5 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]">
-        <div className="max-w-4xl mx-auto flex items-center justify-between gap-2.5">
-          {/* Speed & Remaining Info */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 shrink-0">
-              <Gauge className="w-4 h-4" />
-              <span className="text-sm font-extrabold tabular-nums">{speedKmph}</span>
-              <span className="text-[10px] font-bold uppercase text-cyan-200/80">km/h</span>
+      {/* Larger Railway-Style Draggable Bottom Sheet with Progress, Dynamic ETA & Interchange Buffer */}
+      {(() => {
+        const SHEET_DRAG_PX = 180;
+        const SHEET_EXPANDED_MAX_PX = 350;
+        const activeProgress =
+          sheetDragProgress !== null ? sheetDragProgress : bottomSheetExpanded ? 1 : 0;
+
+        const isBlockedDragTarget = (target: EventTarget | null) =>
+          target instanceof HTMLElement && Boolean(target.closest('[data-no-sheet-drag="true"]'));
+
+        const beginSheetDrag = (clientY: number, target: EventTarget | null) => {
+          if (isBlockedDragTarget(target)) return;
+          bottomSheetDragYRef.current = clientY;
+          sheetDragStartTimeRef.current = Date.now();
+          sheetDidDragRef.current = false;
+        };
+
+        const moveSheetDrag = (clientY: number) => {
+          const startY = bottomSheetDragYRef.current;
+          if (startY == null) return;
+          const deltaY = clientY - startY;
+          if (Math.abs(deltaY) > 6) {
+            sheetDidDragRef.current = true;
+          }
+          if (!sheetDidDragRef.current) return;
+          const base = bottomSheetExpanded ? 1 : 0;
+          const next = Math.max(0, Math.min(1, base + -deltaY / SHEET_DRAG_PX));
+          setSheetDragProgress(next);
+        };
+
+        const finishSheetDrag = (clientY?: number) => {
+          const startY = bottomSheetDragYRef.current;
+          bottomSheetDragYRef.current = null;
+          if (startY == null) {
+            setSheetDragProgress(null);
+            return;
+          }
+          if (sheetDidDragRef.current && clientY != null) {
+            const deltaY = clientY - startY;
+            const dt = Date.now() - sheetDragStartTimeRef.current;
+            const base = bottomSheetExpanded ? 1 : 0;
+            const finalProgress = Math.max(0, Math.min(1, base + -deltaY / SHEET_DRAG_PX));
+            if (dt < 260 && Math.abs(deltaY) > 20) {
+              setBottomSheetExpanded(deltaY < 0);
+            } else {
+              setBottomSheetExpanded(
+                bottomSheetExpanded ? finalProgress > 0.78 : finalProgress >= 0.22
+              );
+            }
+          }
+          setSheetDragProgress(null);
+          setTimeout(() => {
+            sheetDidDragRef.current = false;
+          }, 80);
+        };
+
+        const handleSheetTapToggle = () => {
+          if (sheetDidDragRef.current) return;
+          setBottomSheetExpanded((v) => !v);
+        };
+
+        return (
+          <div
+            onTouchStart={(e) => {
+              const y = e.touches[0]?.clientY;
+              if (y != null) beginSheetDrag(y, e.target);
+            }}
+            onTouchMove={(e) => {
+              const y = e.touches[0]?.clientY;
+              if (y != null) moveSheetDrag(y);
+            }}
+            onTouchEnd={(e) => finishSheetDrag(e.changedTouches[0]?.clientY)}
+            onTouchCancel={() => finishSheetDrag()}
+            onMouseDown={(e) => beginSheetDrag(e.clientY, e.target)}
+            onMouseMove={(e) => {
+              if (bottomSheetDragYRef.current != null) moveSheetDrag(e.clientY);
+            }}
+            onMouseUp={(e) => finishSheetDrag(e.clientY)}
+            onMouseLeave={(e) => {
+              if (bottomSheetDragYRef.current != null) finishSheetDrag(e.clientY);
+            }}
+            className="liquid-glass fixed bottom-[max(0.65rem,env(safe-area-inset-bottom,0.65rem))] left-1/2 -translate-x-1/2 max-w-lg w-[95%] rounded-2xl shadow-2xl border border-white/15 z-[45] overflow-hidden select-none touch-none overscroll-contain transition-[box-shadow,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          >
+            {/* Drag Handle Pill */}
+            <button
+              type="button"
+              onClick={handleSheetTapToggle}
+              aria-label={bottomSheetExpanded ? 'Collapse trip progress' : 'Expand trip progress'}
+              className="w-full pt-2.5 pb-1.5 flex flex-col items-center justify-center cursor-grab active:cursor-grabbing hover:bg-white/5 transition"
+              title="Drag up or tap to see live Metro progress"
+            >
+              <span className="w-14 h-1.5 rounded-full bg-slate-300/75" />
+            </button>
+
+            {/* Larger Always-Visible Collapsed Bar */}
+            <div className="px-4 pb-3.5 pt-0.5 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={handleSheetTapToggle}
+                className="min-w-0 flex-1 text-left cursor-pointer"
+              >
+                <div className="text-base sm:text-lg font-extrabold text-emerald-300 truncate leading-snug">
+                  {stopsRemainingTotal === 0
+                    ? `Reached ${trip.toStation}`
+                    : `${stopsRemainingTotal} stop${stopsRemainingTotal === 1 ? '' : 's'} left · Reach ~${estimatedArrivalTimeStr}`}
+                </div>
+
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900/95 border border-cyan-500/40 text-cyan-300 text-xs font-extrabold tabular-nums">
+                    <Gauge className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>{speedKmph} km/h</span>
+                  </span>
+
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-extrabold ${
+                      interchangeExtraMinutes > 0
+                        ? 'bg-amber-500/20 border border-amber-400/40 text-amber-200'
+                        : 'bg-emerald-600/90 text-white'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>
+                      {dynamicMinutesLeft > 0 ? `~${dynamicMinutesLeft}m` : 'Here'}
+                      {interchangeExtraMinutes > 0 ? ` (+${interchangeExtraMinutes}m change)` : ''}
+                    </span>
+                  </span>
+
+                  {totalRemainingKm > 0 && (
+                    <span className="inline-flex items-center px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80 text-slate-200 text-xs font-bold">
+                      {totalRemainingKm} km
+                    </span>
+                  )}
+                </div>
+              </button>
+
+              {/* End Trip Button */}
+              <button
+                type="button"
+                data-no-sheet-drag="true"
+                onClick={handleEndTrip}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs sm:text-sm cursor-pointer shrink-0 shadow-lg"
+              >
+                <Square className="w-3.5 h-3.5" />
+                End Trip
+              </button>
             </div>
 
-            <div className="min-w-0">
-              <div className="text-xs sm:text-sm font-extrabold text-white truncate">
-                {stopsRemainingTotal === 0
-                  ? 'Reached Destination'
-                  : `${stopsRemainingTotal} stop${stopsRemainingTotal === 1 ? '' : 's'} left`}
-              </div>
-              <div className="text-[11px] text-slate-400 truncate">
-                {totalRemainingKm > 0 ? `${totalRemainingKm} km · ` : ''}
-                {estimatedMinutesLeft > 0 ? `~${estimatedMinutesLeft} min` : 'Get down here'}
+            {/* Revealed Expanded Journey Progress Card (mirrors Railway TrainDetails drawer) */}
+            <div
+              aria-hidden={activeProgress === 0}
+              style={{
+                maxHeight: `${Math.round(activeProgress * SHEET_EXPANDED_MAX_PX)}px`,
+                opacity: activeProgress,
+              }}
+              className={`overflow-hidden ${
+                sheetDragProgress !== null
+                  ? ''
+                  : 'transition-[max-height,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+              } ${activeProgress === 0 ? 'pointer-events-none' : ''}`}
+            >
+              <div className="px-4 pb-4 pt-1 space-y-2.5 border-t border-white/10">
+                <div className="bg-slate-950/85 border border-slate-800/90 rounded-2xl p-3 space-y-2.5">
+                  {/* Origin & Destination Names */}
+                  <div className="flex items-center justify-between gap-2 text-xs sm:text-sm font-bold text-slate-100">
+                    <span className="truncate">{trip.fromStation}</span>
+                    <span className="truncate text-right">{trip.toStation}</span>
+                  </div>
+
+                  {/* Glowing Progress Track + Train Marker */}
+                  <div className="relative h-5 flex items-center">
+                    <div className="w-full h-2 rounded-full bg-rose-950/70 border border-white/10 overflow-visible relative">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-rose-500 via-amber-400 to-cyan-400 shadow-[0_0_14px_rgba(34,211,238,0.8)] transition-all duration-500"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                      <span className="w-2.5 h-2.5 rounded-full bg-white border border-slate-900 absolute left-0 top-1/2 -translate-y-1/2" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-white border border-slate-900 absolute right-0 top-1/2 -translate-y-1/2" />
+                    </div>
+                    <div
+                      className="w-6 h-6 rounded-full bg-cyan-500 border-2 border-white shadow-[0_0_14px_rgba(34,211,238,0.9)] flex items-center justify-center absolute top-1/2 -translate-y-1/2 -translate-x-1/2 transition-all duration-500 z-10"
+                      style={{ left: `${Math.min(96, Math.max(4, progressPct))}%` }}
+                    >
+                      <TrainFront className="w-3.5 h-3.5 text-white" />
+                    </div>
+                  </div>
+
+                  {/* Distance Covered / Speed / Progress % / Distance Left & ETA Clock */}
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                    <div className="text-left">
+                      <div className="text-slate-100 font-extrabold">Now · {currentStationName}</div>
+                      <div className="text-[10px] text-cyan-300 font-semibold">
+                        {coveredKm} km covered
+                      </div>
+                    </div>
+
+                    <div className="px-2.5 py-1 rounded-full bg-slate-900 border border-cyan-500/40 text-cyan-300 text-[11px] font-extrabold flex items-center gap-1 whitespace-nowrap">
+                      <Zap className="w-3 h-3 text-amber-400" />
+                      <span>{speedKmph} km/h</span>
+                      <span className="text-slate-500">•</span>
+                      <span>{Math.round(progressPct)}%</span>
+                    </div>
+
+                    <div className="text-right">
+                      <div className="text-emerald-300 font-extrabold">
+                        Reach ~{estimatedArrivalTimeStr}
+                      </div>
+                      <div className="text-[10px] text-amber-300 font-semibold">
+                        {totalRemainingKm} km left ({dynamicMinutesLeft}m)
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Dynamic Interchange Penalty Breakdown (+5 to +7 min per line change remaining) */}
+                  {upcomingInterchanges.length > 0 && (
+                    <div className="rounded-xl bg-amber-500/15 border border-amber-500/35 px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-amber-200 font-bold">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Repeat className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>
+                          Includes +{interchangeExtraMinutes} min for {upcomingInterchanges.length} line change
+                          {upcomingInterchanges.length > 1 ? 's' : ''} (walk &amp; train wait)
+                        </span>
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Next Stop Card */}
+                  <div className="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Next Stop
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-slate-100 truncate mt-0.5">
+                        {nextStationName}
+                      </div>
+                    </div>
+                    <div className="text-xs sm:text-sm font-extrabold text-amber-300 shrink-0">
+                      {stopsRemainingTotal} stop{stopsRemainingTotal === 1 ? '' : 's'} left
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick Utility Actions */}
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    data-no-sheet-drag="true"
+                    onClick={() =>
+                      activeMetroStopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                    }
+                    className="flex-1 py-2 px-3 rounded-xl bg-cyan-950/70 hover:bg-cyan-900/70 border border-cyan-500/30 text-cyan-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                  >
+                    <TrainFront className="w-3.5 h-3.5" />
+                    <span>Center on Train</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-no-sheet-drag="true"
+                    onClick={handleManualNextStop}
+                    className="flex-1 py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                  >
+                    <SkipForward className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>{hasNextStopInLeg ? 'Next Stop' : 'Board Next Line'}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-
-          {/* End Ride Button */}
-          <button
-            type="button"
-            onClick={handleEndTrip}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs cursor-pointer shrink-0 shadow-md"
-          >
-            <Square className="w-3.5 h-3.5" />
-            End Trip
-          </button>
-        </div>
-      </footer>
+        );
+      })()}
     </div>
   );
 }

@@ -1502,17 +1502,26 @@ const LocalAndMetroPage: React.FC = () => {
                       <span>
                         Turn-by-Turn Journey ({activeMetroRoute.badge} • ~{activeMetroRoute.totalMinutes} min)
                       </span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-emerald-400">Est. Fare ₹{activeMetroRoute.estimatedFareInr}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
+                        {(() => {
+                          const boardCoord = activeCityCoordsMap.get(metroFromStation.toLowerCase());
+                          const cityRefLat = boardCoord?.lat ?? activeMetroCity.centerLat;
+                          const cityRefLng = boardCoord?.lng ?? activeMetroCity.centerLng;
+                          const awayKm =
+                            metroGps && typeof cityRefLat === 'number' && typeof cityRefLng === 'number'
+                              ? Math.round(haversineKm(metroGps.lat, metroGps.lng, cityRefLat, cityRefLng))
+                              : null;
+                          const isFarAway = awayKm !== null && awayKm > 15;
+
+                          const launchTracker = (simulate: boolean) => {
                             const payload = {
                               cityId: activeMetroCity.id,
                               route: activeMetroRoute,
                               fromStation: metroFromStation,
                               toStation: metroToStation,
                               startedAt: Date.now(),
+                              simulate,
                             };
                             try {
                               sessionStorage.setItem(
@@ -1523,12 +1532,49 @@ const LocalAndMetroPage: React.FC = () => {
                               // Ignore storage errors
                             }
                             navigate('/metro/track', { state: payload });
-                          }}
-                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer shadow-md shadow-emerald-500/20"
-                        >
-                          <Play className="w-3.5 h-3.5" />
-                          Track My Train
-                        </button>
+                          };
+
+                          return (
+                            <>
+                              {isFarAway && (
+                                <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-bold">
+                                  ~{awayKm} km away
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => launchTracker(isFarAway)}
+                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-extrabold text-xs cursor-pointer shadow-md ${
+                                  isFarAway
+                                    ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-cyan-500/20'
+                                    : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-emerald-500/20'
+                                }`}
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                                {isFarAway ? 'Preview & Simulate' : 'Track My Train'}
+                              </button>
+                              {!isFarAway && (
+                                <button
+                                  type="button"
+                                  onClick={() => launchTracker(true)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 font-bold text-xs cursor-pointer"
+                                  title="Test moving Metro train without boarding"
+                                >
+                                  Simulate
+                                </button>
+                              )}
+                              {isFarAway && (
+                                <button
+                                  type="button"
+                                  onClick={() => launchTracker(false)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-xs cursor-pointer"
+                                >
+                                  Open Live View
+                                </button>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
 

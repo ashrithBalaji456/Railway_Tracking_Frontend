@@ -59,7 +59,7 @@
         <!-- Foreground Service for continuous live train telemetry & auto delay adjustment -->
         <service
             android:name=".AdaptiveTrackingService"
-            android:foregroundServiceType="dataSync"
+            android:foregroundServiceType="dataSync|location"
             android:exported="false" />
 
         <!-- Foreground Location Service for live Metro alerts when screen is off or app is closed -->

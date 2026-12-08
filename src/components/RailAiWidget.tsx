@@ -384,7 +384,9 @@ export default function RailAiWidget() {
     return null;
   }
 
-  const isTrainPage = location.pathname.startsWith('/trains/');
+  const isTrainPage =
+    location.pathname.startsWith('/trains/') ||
+    location.pathname.startsWith('/metro/track');
   const trainBottomPositionClass = isOpen
     ? 'bottom-[max(1rem,env(safe-area-inset-bottom,1rem))] sm:bottom-6'
     : trainLiveBarMode === 'collapsed'

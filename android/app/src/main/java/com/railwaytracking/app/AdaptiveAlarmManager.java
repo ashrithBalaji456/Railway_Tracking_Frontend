@@ -1,5 +1,6 @@
 package com.railwaytracking.app;
 
+import android.Manifest;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -8,9 +9,13 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationManager;
 import android.os.Build;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -904,5 +909,168 @@ public class AdaptiveAlarmManager {
         }
 
         return Math.max(now + 10000L, targetTrigger);
+    }
+
+    public static class OfflineGpsEvalResult {
+        public boolean handled = false;
+        public boolean shouldRingNow = false;
+        public double remainingKm = -1.0;
+        public double interpolatedDistKm = -1.0;
+        public double speedKmph = 0.0;
+        public long newTargetMillis = 0L;
+        public long nextPollMs = 180_000L;
+        public String etaClockStr = "";
+    }
+
+    private static double haversineKmJava(double lat1, double lng1, double lat2, double lng2) {
+        final double R = 6371.0;
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLng = Math.toRadians(lng2 - lng1);
+        double a = Math.sin(dLat / 2.0) * Math.sin(dLat / 2.0)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLng / 2.0) * Math.sin(dLng / 2.0);
+        return R * 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1.0 - a));
+    }
+
+    /**
+     * Evaluates an active train alarm purely using phone GPS + cached train route geometry (0 backend API calls),
+     * designed to work even in Android Doze mode via AlarmManager/ForegroundService when "I am in train" is active.
+     */
+    public OfflineGpsEvalResult evaluateOfflineGpsForAlarm(
+            Context context,
+            String trainNumber,
+            String targetStationCode,
+            int triggerMinutes,
+            long currentTargetMillis
+    ) {
+        OfflineGpsEvalResult res = new OfflineGpsEvalResult();
+        if (context == null || trainNumber == null || targetStationCode == null) return res;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean("onboard_gps_mode_" + trainNumber.trim(), false)) {
+            return res;
+        }
+
+        boolean hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (!hasFine && !hasCoarse) {
+            return res;
+        }
+
+        String routeJson = prefs.getString("route_coords_" + trainNumber.trim(), "");
+        if (routeJson == null || routeJson.isEmpty()) {
+            return res;
+        }
+
+        Location bestLoc = null;
+        try {
+            LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null) {
+                for (String prov : new String[]{ LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER }) {
+                    try {
+                        Location cand = lm.getLastKnownLocation(prov);
+                        if (cand != null) {
+                            if (bestLoc == null || cand.getTime() > bestLoc.getTime()) {
+                                bestLoc = cand;
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+        } catch (Exception ignored) {}
+
+        long now = System.currentTimeMillis();
+        // If GPS fix is missing or older than 12 minutes, fall back cleanly so alarms never stall silently
+        if (bestLoc == null || (now - bestLoc.getTime()) > 12 * 60 * 1000L) {
+            return res;
+        }
+
+        try {
+            JSONArray arr = new JSONArray(routeJson);
+            if (arr.length() < 2) return res;
+
+            double userLat = bestLoc.getLatitude();
+            double userLng = bestLoc.getLongitude();
+            double targetDistKm = -1.0;
+
+            int bestSegIdx = 0;
+            double bestT = 0.0;
+            double bestDistFromTrackKm = Double.MAX_VALUE;
+
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject st = arr.optJSONObject(i);
+                if (st == null) continue;
+                if (targetStationCode.equalsIgnoreCase(st.optString("code", ""))) {
+                    targetDistKm = st.optDouble("distanceKm", -1.0);
+                }
+            }
+            if (targetDistKm <= 0) return res;
+
+            for (int i = 0; i < arr.length() - 1; i++) {
+                JSONObject a = arr.optJSONObject(i);
+                JSONObject b = arr.optJSONObject(i + 1);
+                if (a == null || b == null) continue;
+                double latA = a.optDouble("lat", Double.NaN);
+                double lngA = a.optDouble("lng", Double.NaN);
+                double latB = b.optDouble("lat", Double.NaN);
+                double lngB = b.optDouble("lng", Double.NaN);
+                if (Double.isNaN(latA) || Double.isNaN(lngA) || Double.isNaN(latB) || Double.isNaN(lngB)) continue;
+
+                double cosLat = Math.cos(Math.toRadians((latA + latB) * 0.5));
+                double ax = lngA * cosLat;
+                double ay = latA;
+                double bx = lngB * cosLat;
+                double by = latB;
+                double px = userLng * cosLat;
+                double py = userLat;
+                double dx = bx - ax;
+                double dy = by - ay;
+                double len2 = dx * dx + dy * dy;
+                double t = len2 > 1e-10 ? Math.max(0.0, Math.min(1.0, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0.0;
+
+                double pLat = latA + t * (latB - latA);
+                double pLng = lngA + t * (lngB - lngA);
+                double dKm = haversineKmJava(userLat, userLng, pLat, pLng);
+                if (dKm < bestDistFromTrackKm) {
+                    bestDistFromTrackKm = dKm;
+                    bestSegIdx = i;
+                    bestT = t;
+                }
+            }
+
+            // If user GPS is > 35 km off the railway track, don't override server tracking
+            if (bestDistFromTrackKm > 35.0) {
+                return res;
+            }
+
+            JSONObject segA = arr.optJSONObject(bestSegIdx);
+            JSONObject segB = arr.optJSONObject(Math.min(arr.length() - 1, bestSegIdx + 1));
+            double dA = segA != null ? segA.optDouble("distanceKm", 0.0) : 0.0;
+            double dB = segB != null ? segB.optDouble("distanceKm", dA) : dA;
+            double interpDistKm = dA + bestT * Math.max(0.0, dB - dA);
+            double remainingKm = Math.max(0.0, targetDistKm - interpDistKm);
+            double speedKmph = bestLoc.hasSpeed() ? (bestLoc.getSpeed() * 3.6) : 0.0;
+            double effSpeed = speedKmph >= 12.0 ? Math.min(130.0, speedKmph) : 45.0;
+
+            long etaMs = Math.round((remainingKm / effSpeed) * 3600_000.0);
+            long newTargetMillis = now + etaMs - (triggerMinutes * 60_000L);
+            boolean shouldRing = remainingKm <= 1.2
+                    || (triggerMinutes == 0 && remainingKm <= 2.2)
+                    || (triggerMinutes > 0 && etaMs <= (triggerMinutes * 60_000L));
+
+            SimpleDateFormat tf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+            res.handled = true;
+            res.shouldRingNow = shouldRing;
+            res.remainingKm = remainingKm;
+            res.interpolatedDistKm = interpDistKm;
+            res.speedKmph = speedKmph;
+            res.newTargetMillis = newTargetMillis > 0 ? newTargetMillis : currentTargetMillis;
+            res.nextPollMs = computeAdaptivePollIntervalMillis(Math.max(0L, res.newTargetMillis - now), remainingKm, triggerMinutes == 0);
+            res.etaClockStr = tf.format(new Date(now + etaMs));
+            return res;
+        } catch (Exception e) {
+            Log.w(TAG, "Offline GPS evaluation error: " + e.getMessage());
+            return res;
+        }
     }
 }

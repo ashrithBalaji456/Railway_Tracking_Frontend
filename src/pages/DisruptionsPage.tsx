@@ -278,7 +278,7 @@ export default function DisruptionsPage() {
 
     bodyText = formatStationTokensInText(bodyText);
     if (fromChip && toChip && isDivert && !/via\s+/i.test(bodyText)) {
-      bodyText = 'Train operates via an alternate diverted path across this sector.';
+      bodyText = `Train runs on a changed route between ${fromChip.name} and ${toChip.name}.`;
     } else if (bodyText.length > 0) {
       bodyText = bodyText.charAt(0).toUpperCase() + bodyText.slice(1);
     }
@@ -294,11 +294,11 @@ export default function DisruptionsPage() {
             : 'OTHER';
 
     const titleMap = {
-      CANCELLED: 'Service Cancellation Alert',
-      PARTIAL: 'Partial Cancellation Advisory',
-      DIVERTED: 'Route Diversion Advisory',
-      RESCHEDULED: 'Revised Departure Schedule',
-      OTHER: 'Railway Traffic Advisory',
+      CANCELLED: 'Train is Cancelled',
+      PARTIAL: 'Part of Route Cancelled',
+      DIVERTED: 'Train Route Changed',
+      RESCHEDULED: 'Departure Time Changed',
+      OTHER: 'Train Notice',
     };
 
     return {
@@ -316,9 +316,9 @@ export default function DisruptionsPage() {
     const cls = getExceptionClassification(ex);
     if (cls.isPartial) {
       const label = cls.isShortOriginated && !cls.isShortTerminated
-        ? 'Short-Originated'
+        ? 'Starts Late'
         : cls.isShortTerminated && !cls.isShortOriginated
-          ? 'Short-Terminated'
+          ? 'Ends Early'
           : 'Partially Cancelled';
       return (
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-orange-500/20 text-orange-300 border border-orange-500/40 shadow-sm shadow-orange-950/40">
@@ -643,7 +643,7 @@ export default function DisruptionsPage() {
           </div>
           {useSummary && ((summary?.partialSource ?? 0) > 0 || (summary?.partialDestination ?? 0) > 0) && (
             <div className="text-[10px] text-orange-300/75 font-semibold mt-0.5">
-              {summary?.partialSource ?? 0} Short-Orig • {summary?.partialDestination ?? 0} Short-Term
+              {summary?.partialSource ?? 0} Starts Late • {summary?.partialDestination ?? 0} Ends Early
             </div>
           )}
         </button>
@@ -717,8 +717,8 @@ export default function DisruptionsPage() {
       {loading ? (
         <div className="flex flex-col items-center justify-center py-24 text-center">
           <RefreshCw className="w-9 h-9 text-rose-500 animate-spin mb-3.5" />
-          <p className="text-slate-300 font-semibold text-base">Loading railway disruption telemetry...</p>
-          <p className="text-xs text-slate-500 mt-1">Connecting to official RailRadar feeds & local database</p>
+          <p className="text-slate-300 font-semibold text-base">Loading cancelled and delayed trains...</p>
+          <p className="text-xs text-slate-500 mt-1">Checking official Indian Railways updates</p>
         </div>
       ) : error ? (
         <div className="p-8 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-center">
@@ -942,7 +942,7 @@ export default function DisruptionsPage() {
                               )}
                               {adv.tentative && (
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800/90 border border-slate-600/60 text-slate-300">
-                                  Tentative
+                                  May Change
                                 </span>
                               )}
                               <span className={`h-2 w-2 rounded-full animate-pulse ${styles.dot}`} />
@@ -1013,7 +1013,7 @@ export default function DisruptionsPage() {
                     className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-750 transition"
                   >
                     <TrainIcon className="w-3.5 h-3.5 text-slate-400" />
-                    Live Telemetry & Route
+                    Live Train &amp; Route
                   </button>
 
                   <button

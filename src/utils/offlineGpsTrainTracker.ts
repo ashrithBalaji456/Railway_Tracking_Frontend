@@ -25,6 +25,13 @@ export interface EnrichedRouteStation {
   [key: string]: any;
 }
 
+export interface ObservedStationTiming {
+  arrivedAtMs?: number;
+  arrivedAtTime?: string; // "HH:mm"
+  departedAtMs?: number;
+  departedAtTime?: string; // "HH:mm"
+}
+
 export interface GpsRouteSnapResult {
   latitude: number;
   longitude: number;
@@ -38,6 +45,10 @@ export interface GpsRouteSnapResult {
   speedKmph: number;
   interpolatedDistanceKm: number;
   routeProgress: number;
+  segmentIndex: number;
+  segmentProgress: number;
+  segmentStartCode: string;
+  segmentEndCode: string;
   currentStation: EnrichedRouteStation;
   nextStation: EnrichedRouteStation;
   isAtStation: boolean;
@@ -223,9 +234,16 @@ function formatOffsetTime(hhmm?: string | null, addMin = 0): string | undefined 
   return `${hh}:${mm}`;
 }
 
+function toHhMm24(d: Date): string {
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 /**
  * Snaps raw phone GPS coordinates onto the nearest route segment and synthesizes
  * full offline LiveTrainStatus + ETA/delay estimates with ZERO network calls.
+ * Preserves actual observed station arrival/departure times so halt durations stay exact (e.g. 5m halt even if schedule is 1m).
  */
 export function snapGpsToTrainRoute(
   stationsInput: EnrichedRouteStation[],
@@ -233,7 +251,8 @@ export function snapGpsToTrainRoute(
   userLng: number,
   speedMps?: number | null,
   headingDeg?: number | null,
-  nowDate: Date = new Date()
+  nowDate: Date = new Date(),
+  observedTimings?: Record<string, ObservedStationTiming>
 ): GpsRouteSnapResult | null {
   const stations = stationsInput.filter((s) => hasValidCoord(s.latitude, s.longitude));
   if (stations.length === 0) return null;
@@ -335,12 +354,48 @@ export function snapGpsToTrainRoute(
 
   const kmToNext = Math.max(0, Math.round(distToB * 10) / 10);
   const lastLocationInfo = isAtStation
-    ? `GPS Lock: At ${currentStation.stationName} (${currentStation.stationCode})`
-    : `GPS Lock: Between ${segA.stationCode} & ${segB.stationCode} (${kmToNext} km to ${segB.stationCode})`;
+    ? `At ${currentStation.stationName} (${currentStation.stationCode})`
+    : `Between ${segA.stationCode} & ${segB.stationCode} (${kmToNext} km to ${segB.stationCode})`;
+
+  // Record & preserve exact observed GPS arrival/departure times at stations
+  const nowMs = nowDate.getTime();
+  const nowHhMm = toHhMm24(nowDate);
+  if (observedTimings) {
+    const curCode = currentStation.stationCode?.toUpperCase();
+    if (isAtStation && curCode) {
+      const existing = observedTimings[curCode] || {};
+      if (!existing.arrivedAtMs) {
+        observedTimings[curCode] = {
+          ...existing,
+          arrivedAtMs: nowMs,
+          arrivedAtTime: nowHhMm,
+        };
+      }
+    }
+
+    const segACode = segA.stationCode?.toUpperCase();
+    const movedPastSegA =
+      segACode &&
+      !isAtStation &&
+      (distToA > 0.85 || (speedKmph >= 10 && bestT > 0.14));
+    if (movedPastSegA && segACode) {
+      const existingA = observedTimings[segACode] || {};
+      if (!existingA.departedAtMs) {
+        observedTimings[segACode] = {
+          ...existingA,
+          departedAtMs: nowMs,
+          departedAtTime: nowHhMm,
+        };
+      }
+    }
+  }
 
   const synthStations = stationsInput.map((st, idx) => {
     const seqMatch = st.sequenceNumber <= currentStation.sequenceNumber;
     const isCur = st.stationCode === currentStation.stationCode;
+    const codeKey = (st.stationCode || '').toUpperCase();
+    const obs = observedTimings ? observedTimings[codeKey] : undefined;
+
     let status = 'UPCOMING';
     if (isCur) {
       status = isAtStation ? 'AT_STATION' : 'DEPARTED';
@@ -349,6 +404,21 @@ export function snapGpsToTrainRoute(
     }
     const baseArr = st.arrivalTime || st.departureTime;
     const baseDep = st.departureTime || st.arrivalTime;
+
+    const actualArrival =
+      obs?.arrivedAtTime ||
+      (isCur && isAtStation ? formatOffsetTime(baseArr, estimatedDelayMinutes) : undefined);
+    const actualDeparture =
+      obs?.departedAtTime ||
+      (isCur && !isAtStation ? formatOffsetTime(baseDep, estimatedDelayMinutes) : undefined);
+
+    let observedHaltMinutes: number | undefined;
+    if (obs?.arrivedAtMs && obs?.departedAtMs) {
+      observedHaltMinutes = Math.max(0, Math.round((obs.departedAtMs - obs.arrivedAtMs) / 60000));
+    } else if (obs?.arrivedAtMs && isCur && isAtStation) {
+      observedHaltMinutes = Math.max(0, Math.round((nowMs - obs.arrivedAtMs) / 60000));
+    }
+
     return {
       stationCode: st.stationCode,
       stationName: st.stationName,
@@ -357,8 +427,9 @@ export function snapGpsToTrainRoute(
       isPredicted: status === 'UPCOMING',
       expectedArrival: status === 'UPCOMING' ? formatOffsetTime(baseArr, estimatedDelayMinutes) : undefined,
       expectedDeparture: status === 'UPCOMING' ? formatOffsetTime(baseDep, estimatedDelayMinutes) : undefined,
-      actualArrival: isCur && isAtStation ? formatOffsetTime(baseArr, estimatedDelayMinutes) : undefined,
-      actualDeparture: isCur && !isAtStation ? formatOffsetTime(baseDep, estimatedDelayMinutes) : undefined,
+      actualArrival,
+      actualDeparture,
+      observedHaltMinutes,
       distance: st.distance,
     };
   });
@@ -394,6 +465,10 @@ export function snapGpsToTrainRoute(
     speedKmph,
     interpolatedDistanceKm,
     routeProgress,
+    segmentIndex: bestSegIdx,
+    segmentProgress: bestT,
+    segmentStartCode: (segA.stationCode || '').toUpperCase(),
+    segmentEndCode: (segB.stationCode || '').toUpperCase(),
     currentStation,
     nextStation,
     isAtStation,

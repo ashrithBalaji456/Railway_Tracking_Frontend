@@ -1,5 +1,6 @@
 package com.railwaytracking.app;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -8,6 +9,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Handler;
@@ -17,6 +19,7 @@ import android.os.PowerManager;
 import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -106,6 +109,11 @@ public class AdaptiveTrackingService extends Service {
             int serviceType = 0;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+                boolean hasLoc = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                if (hasLoc) {
+                    serviceType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
+                }
             }
             try {
                 startForeground(NOTIFICATION_ID, notification, serviceType);
@@ -155,6 +163,40 @@ public class AdaptiveTrackingService extends Service {
                     String platform = alarm.optString("platform", "");
 
                     if (trainNumber.isEmpty() || stationCode.isEmpty()) continue;
+
+                    // 0-API-call Offline GPS path when user switched ON "I am in train"
+                    AdaptiveAlarmManager.OfflineGpsEvalResult gpsRes =
+                            AdaptiveAlarmManager.getInstance().evaluateOfflineGpsForAlarm(
+                                    this, trainNumber, stationCode, triggerMinutes, currentTargetMillis);
+                    if (gpsRes.handled) {
+                        Log.d(TAG, String.format(Locale.US,
+                                "Service offline GPS check for %s (%s): %.1f km left, %.0f km/h (0 API calls)",
+                                trainNumber, stationCode, gpsRes.remainingKm, gpsRes.speedKmph));
+                        if (gpsRes.shouldRingNow) {
+                            triggerAlarmNow(stationName, trainNumber, stationCode, platform, triggerMinutes);
+                            return;
+                        }
+                        long nowMs = System.currentTimeMillis();
+                        long effTarget = gpsRes.newTargetMillis > nowMs + 10_000L ? gpsRes.newTargetMillis : currentTargetMillis;
+                        if (gpsRes.newTargetMillis > nowMs + 10_000L && Math.abs(gpsRes.newTargetMillis - currentTargetMillis) >= 120_000L) {
+                            alarm.put("targetTriggerMillis", gpsRes.newTargetMillis);
+                            alarm.put("lastSyncMillis", nowMs);
+                            alarmsMap.put(alarmId, alarm);
+                            prefs.edit()
+                                    .putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, alarmsMap.toString())
+                                    .putFloat("lastKnownDistanceKm", (float) gpsRes.interpolatedDistKm)
+                                    .apply();
+                            AdaptiveAlarmManager.getInstance().scheduleAlarmClock(
+                                    this, gpsRes.newTargetMillis, trainNumber, trainName, stationCode, stationName, platform, triggerMinutes);
+                        } else {
+                            prefs.edit().putFloat("lastKnownDistanceKm", (float) gpsRes.interpolatedDistKm).apply();
+                        }
+                        AdaptiveAlarmManager.getInstance().postTelemetryStatusNotification(
+                                this, trainNumber, stationName, stationCode, 0, gpsRes.etaClockStr, effTarget, nowMs + gpsRes.nextPollMs, gpsRes.remainingKm, triggerMinutes);
+                        updateNotification(trainNumber, stationName, triggerMinutes, effTarget, gpsRes.remainingKm);
+                        minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, gpsRes.nextPollMs);
+                        continue;
+                    }
 
                     StringBuilder urlBuilder = new StringBuilder(backendUrl)
                             .append("/api/v1/trains/")

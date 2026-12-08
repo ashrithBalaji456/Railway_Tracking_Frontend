@@ -1094,6 +1094,39 @@ public class NativeAlarmPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setOnboardGpsAlarmState(PluginCall call) {
+        Context context = getContext();
+        String trainNumber = call.getString("trainNumber", "");
+        Boolean active = call.getBoolean("active", false);
+        String stationsJson = call.getString("stationsJson", "");
+
+        if (trainNumber != null && !trainNumber.trim().isEmpty()) {
+            android.content.SharedPreferences prefs = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
+            android.content.SharedPreferences.Editor editor = prefs.edit()
+                    .putBoolean("onboard_gps_mode_" + trainNumber.trim(), Boolean.TRUE.equals(active));
+            if (stationsJson != null && !stationsJson.isEmpty()) {
+                editor.putString("route_coords_" + trainNumber.trim(), stationsJson);
+            }
+            editor.apply();
+
+            if (Boolean.TRUE.equals(active) && !AdaptiveAlarmManager.getInstance().getActiveAlarms(context).isEmpty()) {
+                try {
+                    Intent svc = new Intent(context, AdaptiveTrackingService.class);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(svc);
+                    } else {
+                        context.startService(svc);
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("updated", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void stopNativeMetroTracking(PluginCall call) {
         Context context = getContext();
         context.getSharedPreferences(MetroTrackingService.PREFS_NAME, Context.MODE_PRIVATE)

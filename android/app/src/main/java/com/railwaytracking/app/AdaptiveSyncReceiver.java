@@ -101,6 +101,47 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
         final long lastSyncMillis = targetAlarm.optLong("lastSyncMillis", 0L);
         long now = System.currentTimeMillis();
 
+        // Zero-API Offline GPS evaluation when user enabled "I am in train" (works even in Doze mode)
+        if (!isFixedSnooze) {
+            AdaptiveAlarmManager.OfflineGpsEvalResult gpsRes =
+                    AdaptiveAlarmManager.getInstance().evaluateOfflineGpsForAlarm(
+                            context, trainNumber, stationCode, triggerMinutes, currentTargetMillis);
+            if (gpsRes.handled) {
+                Log.d(TAG, String.format(java.util.Locale.US,
+                        "Offline GPS background check for %s (%s): %.1f km left, %.0f km/h (0 API calls)",
+                        trainNumber, stationCode, gpsRes.remainingKm, gpsRes.speedKmph));
+                if (gpsRes.shouldRingNow) {
+                    triggerAlarmNow(context, stationName, trainNumber, stationCode, platform, triggerMinutes);
+                    releaseLocks(wakeLock, screenLock);
+                    return;
+                }
+                long effectiveTarget = gpsRes.newTargetMillis > now + 10_000L ? gpsRes.newTargetMillis : currentTargetMillis;
+                if (gpsRes.newTargetMillis > now + 10_000L && Math.abs(gpsRes.newTargetMillis - currentTargetMillis) >= 120_000L) {
+                    try {
+                        targetAlarm.put("targetTriggerMillis", gpsRes.newTargetMillis);
+                        targetAlarm.put("lastSyncMillis", now);
+                        alarmsMap.put(finalAlarmId, targetAlarm);
+                        prefs.edit()
+                                .putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, alarmsMap.toString())
+                                .putLong("targetTriggerMillis", gpsRes.newTargetMillis)
+                                .putFloat("lastKnownDistanceKm", (float) gpsRes.interpolatedDistKm)
+                                .apply();
+                        AdaptiveAlarmManager.getInstance().scheduleAlarmClock(
+                                context, gpsRes.newTargetMillis, trainNumber, trainName, stationCode, stationName, platform, triggerMinutes);
+                    } catch (Exception ignored) {}
+                } else {
+                    prefs.edit().putFloat("lastKnownDistanceKm", (float) gpsRes.interpolatedDistKm).apply();
+                }
+
+                long nextAt = now + gpsRes.nextPollMs;
+                AdaptiveAlarmManager.getInstance().postTelemetryStatusNotification(
+                        context, trainNumber, stationName, stationCode, 0, gpsRes.etaClockStr, effectiveTarget, nextAt, gpsRes.remainingKm, triggerMinutes);
+                AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, gpsRes.nextPollMs);
+                releaseLocks(wakeLock, screenLock);
+                return;
+            }
+        }
+
         // Guard against duplicate background wakes within the backend's 2-minute cache window
         if (lastSyncMillis > 0 && (now - lastSyncMillis) < 90_000L) {
             long deferMs = Math.max(30_000L, 120_000L - (now - lastSyncMillis));
