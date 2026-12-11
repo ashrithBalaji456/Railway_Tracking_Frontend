@@ -3,6 +3,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { MetroCitySystem } from '../data/metroSystemsData';
 import type { MetroRouteOption, NearestMetroStationHit } from '../utils/metroRouter';
+import { buildGoogleMapsDirectionsUrl } from '../utils/googleMapsLinks';
 
 export interface LiveMetroRiderMarker {
   lat: number;
@@ -358,6 +359,17 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
 
         const safeStop = escapeHtml(stop.name);
         const nearHit = nearestStations.find((n) => n.stop.name.toLowerCase() === stopLower);
+        const nearMapsUrl = nearHit
+          ? escapeHtml(
+              buildGoogleMapsDirectionsUrl({
+                originLat: userGps?.lat,
+                originLng: userGps?.lng,
+                destLat: stop.lat,
+                destLng: stop.lng,
+                destLabel: `${stop.name} Metro Station, ${city.city}`,
+              })
+            )
+          : '';
         marker.bindTooltip(
           `<div style="font-size:11px;line-height:1.35">
             <strong>${safeStop}</strong> <span style="opacity:0.75">(${escapeHtml(line.name)})</span>
@@ -368,6 +380,15 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
           </div>`,
           { direction: 'top' }
         );
+        if (nearHit) {
+          marker.bindPopup(
+            `<div style="font-size:12px;line-height:1.45;min-width:165px">
+              <strong>${safeStop}</strong><br/>
+              <span style="color:#059669;font-weight:700">${nearHit.distanceKm} km away (~${nearHit.walkMinutes} min walk)</span><br/>
+              <a href="${nearMapsUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:6px;padding:4px 8px;border-radius:6px;background:#059669;color:#ffffff;font-weight:700;text-decoration:none;font-size:11px">Open in Google Maps</a>
+            </div>`
+          );
+        }
 
         marker.on('click', () => {
           onSelectRef.current(stop.name);
@@ -566,13 +587,29 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
           box-shadow:0 2px 6px rgba(0,0,0,0.45);
         ">B</div>`,
       });
+      const busMapsUrl = escapeHtml(
+        buildGoogleMapsDirectionsUrl({
+          originLat: userGps?.lat,
+          originLng: userGps?.lng,
+          destLat: bus.lat,
+          destLng: bus.lng,
+          destLabel: `${bus.name} Bus Stop, ${city.city}`,
+        })
+      );
       L.marker([bus.lat, bus.lng], { icon: busIcon, zIndexOffset: 520 })
         .bindTooltip(
           `<div style="font-size:11px;line-height:1.35">
             <strong>Bus Stop: ${escapeHtml(bus.name)}</strong><br/>
-            <span style="color:#fde68a">${bus.distanceM}m from ${escapeHtml(bus.metroStop)}</span>
+            <span style="color:#fde68a">${bus.distanceM}m from ${escapeHtml(bus.metroStop)} • Tap for Maps</span>
           </div>`,
           { direction: 'top' }
+        )
+        .bindPopup(
+          `<div style="font-size:12px;line-height:1.45;min-width:165px">
+            <strong>Bus Stop: ${escapeHtml(bus.name)}</strong><br/>
+            <span style="color:#475569">${bus.distanceM}m from ${escapeHtml(bus.metroStop)}</span><br/>
+            <a href="${busMapsUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:6px;padding:4px 8px;border-radius:6px;background:#d97706;color:#ffffff;font-weight:700;text-decoration:none;font-size:11px">Directions in Google Maps</a>
+          </div>`
         )
         .addTo(connLayer);
     }
@@ -591,20 +628,44 @@ const MetroNetworkMap: React.FC<MetroNetworkMapProps> = ({
           box-shadow:0 2px 8px rgba(14,165,233,0.65);
         ">R</div>`,
       });
+      const railMapsUrl = escapeHtml(
+        buildGoogleMapsDirectionsUrl({
+          originLat: userGps?.lat,
+          originLng: userGps?.lng,
+          destLat: rail.lat,
+          destLng: rail.lng,
+          destLabel: `${rail.name} Railway Station (${rail.code})`,
+        })
+      );
       const marker = L.marker([rail.lat, rail.lng], { icon: railIcon, zIndexOffset: 540 });
       marker.bindTooltip(
         `<div style="font-size:11px;line-height:1.35">
           <strong>Railway Station: ${escapeHtml(rail.name)} (${escapeHtml(rail.code)})</strong><br/>
-          <span style="color:#bae6fd">${rail.distanceM}m from ${escapeHtml(rail.metroStop)} • Tap for trains</span>
+          <span style="color:#bae6fd">${rail.distanceM}m from ${escapeHtml(rail.metroStop)} • Tap for Maps &amp; Trains</span>
         </div>`,
         { direction: 'top' }
       );
-      marker.on('click', () => {
-        if (onSelectRailRef.current) onSelectRailRef.current(rail.code);
+      marker.bindPopup(
+        `<div style="font-size:12px;line-height:1.45;min-width:175px">
+          <strong>${escapeHtml(rail.name)} (${escapeHtml(rail.code)})</strong><br/>
+          <span style="color:#475569">${rail.distanceM}m from ${escapeHtml(rail.metroStop)}</span><br/>
+          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+            <a href="${railMapsUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:4px 8px;border-radius:6px;background:#059669;color:#ffffff;font-weight:700;text-decoration:none;font-size:11px">Google Maps</a>
+            <button type="button" data-rail-code="${escapeHtml(rail.code)}" style="padding:4px 8px;border-radius:6px;background:#0284c7;color:#ffffff;font-weight:700;border:none;cursor:pointer;font-size:11px">View Trains</button>
+          </div>
+        </div>`
+      );
+      marker.on('popupopen', (e) => {
+        const el = e.popup.getElement()?.querySelector('[data-rail-code]') as HTMLButtonElement | null;
+        if (el) {
+          el.onclick = () => {
+            if (onSelectRailRef.current) onSelectRailRef.current(rail.code);
+          };
+        }
       });
       marker.addTo(connLayer);
     }
-  }, [nearbyConnections]);
+  }, [nearbyConnections, userGps, city.city]);
 
   // Smoothly gliding persistent Live Metro Rider Arrow (interpolates frames without recreating marker)
   useEffect(() => {

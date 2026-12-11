@@ -26,11 +26,10 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import {
+import api, {
   getLocalTrainCities,
   getLocalTrainsByCity,
   getLocalTrainsByStation,
-  searchPanIndiaLocalCatalog,
 } from '../services/api';
 import { searchStationsFast, TOTAL_STATIONS_COUNT } from '../utils/stationSearchHelper';
 import { METRO_SYSTEMS, type MetroCitySystem } from '../data/metroSystemsData';
@@ -43,6 +42,7 @@ import {
 } from '../utils/metroRouter';
 import MetroNetworkMap, { type LiveMetroRiderMarker } from '../components/MetroNetworkMap';
 import { ACTIVE_METRO_RIDE_STORAGE_KEY } from './MetroTrackingPage';
+import { openGoogleMapsDirections, setCachedUserGps } from '../utils/googleMapsLinks';
 import alarmAudioService from '../utils/alarmAudioService';
 import { sendPhoneNotification } from '../utils/nativeAlarmBridge';
 
@@ -125,7 +125,7 @@ const LocalAndMetroPage: React.FC = () => {
   );
   const [localScope, setLocalScope] = useState<'station' | 'city'>('station');
 
-  // Mode A: Any Station in India
+  // Mode A: 1) Single-Station Timetable Search + 2) Source <-> Destination Route Search
   const [stationSearchInput, setStationSearchInput] = useState<string>('');
   const [stationDropdownList, setStationDropdownList] = useState<any[]>([]);
   const [showStationDropdown, setShowStationDropdown] = useState<boolean>(false);
@@ -133,8 +133,20 @@ const LocalAndMetroPage: React.FC = () => {
     stationCode: 'SC',
     stationName: 'Secunderabad Jn',
   });
-  const [panIndiaFilterQuery, setPanIndiaFilterQuery] = useState<string>('');
   const stationPickerRef = useRef<HTMLDivElement>(null);
+
+  const [betweenFromInput, setBetweenFromInput] = useState<string>('');
+  const [betweenFromList, setBetweenFromList] = useState<any[]>([]);
+  const [showBetweenFromDrop, setShowBetweenFromDrop] = useState<boolean>(false);
+  const [betweenFromStation, setBetweenFromStation] = useState<{ stationCode: string; stationName: string } | null>(null);
+  const betweenFromRef = useRef<HTMLDivElement>(null);
+
+  const [betweenToInput, setBetweenToInput] = useState<string>('');
+  const [betweenToList, setBetweenToList] = useState<any[]>([]);
+  const [showBetweenToDrop, setShowBetweenToDrop] = useState<boolean>(false);
+  const [betweenToStation, setBetweenToStation] = useState<{ stationCode: string; stationName: string } | null>(null);
+  const betweenToRef = useRef<HTMLDivElement>(null);
+  const [betweenOnlyLocal, setBetweenOnlyLocal] = useState<boolean>(false);
 
   // Mode B: Dedicated 4-City Suburban Directory
   const [cities, setCities] = useState<SuburbanCityItem[]>([
@@ -153,9 +165,6 @@ const LocalAndMetroPage: React.FC = () => {
   const [localLoading, setLocalLoading] = useState<boolean>(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const nextUpcomingRef = useRef<HTMLButtonElement | null>(null);
-
-  // Global Pan-India Catalog Search
-  const [catalogSearchQuery, setCatalogSearchQuery] = useState<string>('');
 
   // Metro Guide + Route Planner + GPS State
   const [selectedMetroId, setSelectedMetroId] = useState<string>('hyderabad');
@@ -193,6 +202,12 @@ const LocalAndMetroPage: React.FC = () => {
       if (stationPickerRef.current && !stationPickerRef.current.contains(e.target as Node)) {
         setShowStationDropdown(false);
       }
+      if (betweenFromRef.current && !betweenFromRef.current.contains(e.target as Node)) {
+        setShowBetweenFromDrop(false);
+      }
+      if (betweenToRef.current && !betweenToRef.current.contains(e.target as Node)) {
+        setShowBetweenToDrop(false);
+      }
       if (metroFromRef.current && !metroFromRef.current.contains(e.target as Node)) {
         setMetroFromDropOpen(false);
       }
@@ -214,6 +229,24 @@ const LocalAndMetroPage: React.FC = () => {
   }, [stationSearchInput]);
 
   useEffect(() => {
+    const q = betweenFromInput.trim();
+    if (!q) {
+      setBetweenFromList([]);
+      return;
+    }
+    setBetweenFromList(searchStationsFast(q, 35));
+  }, [betweenFromInput]);
+
+  useEffect(() => {
+    const q = betweenToInput.trim();
+    if (!q) {
+      setBetweenToList([]);
+      return;
+    }
+    setBetweenToList(searchStationsFast(q, 35));
+  }, [betweenToInput]);
+
+  useEffect(() => {
     let active = true;
     getLocalTrainCities()
       .then((res) => {
@@ -227,7 +260,9 @@ const LocalAndMetroPage: React.FC = () => {
     };
   }, []);
 
-  // Load Local / MEMU / DEMU / Passenger trains
+  const isBetweenActive = Boolean(localScope === 'station' && betweenFromStation && betweenToStation);
+
+  // Load Local / MEMU / DEMU / Passenger trains (either Between Source->Dest OR Single Station Timetable OR 4-City Directory)
   useEffect(() => {
     if (activeTab !== 'suburban') return;
     let cancelled = false;
@@ -236,29 +271,65 @@ const LocalAndMetroPage: React.FC = () => {
       setLocalLoading(true);
       setLocalError(null);
       try {
-        let res: any;
-        if (localScope === 'station') {
-          if (catalogSearchQuery.trim().length >= 2) {
-            res = await searchPanIndiaLocalCatalog(catalogSearchQuery.trim(), 120);
-          } else {
+        if (localScope === 'station' && betweenFromStation && betweenToStation) {
+          const resp: any = await api.get(
+            `/api/v1/journey/plan?source=${encodeURIComponent(betweenFromStation.stationCode)}&destination=${encodeURIComponent(betweenToStation.stationCode)}&nearby=false`
+          );
+          if (cancelled) return;
+          const rawList = resp?.data || (Array.isArray(resp) ? resp : []);
+          const directOnly = (Array.isArray(rawList) ? rawList : []).filter((j: any) => j.direct !== false && j.firstTrainNumber);
+          const seenNums = new Set<string>();
+          const mapped: SuburbanTrainItem[] = [];
+          for (const j of directOnly) {
+            const num = String(j.firstTrainNumber).trim();
+            if (!num || seenNums.has(num)) continue;
+            seenNums.add(num);
+            const tName = String(j.firstTrainName || num).trim();
+            const upperName = tName.toUpperCase();
+            let tag = 'DIRECT';
+            if (upperName.includes('MEMU') || num.startsWith('6')) tag = 'MEMU';
+            else if (upperName.includes('DEMU') || num.startsWith('7')) tag = 'DEMU';
+            else if (upperName.includes('MMTS')) tag = 'MMTS';
+            else if (upperName.includes('EMU') || num.startsWith('4') || num.startsWith('9')) tag = 'LOCAL / EMU';
+            else if (upperName.includes('PASS') || upperName.includes('EXP') && num.startsWith('5') || num.startsWith('5')) tag = 'PASSENGER';
+
+            const dep = String(j.originDepartureTime || '').trim();
+            const arr = String(j.destinationArrivalTime || '').trim();
+            mapped.push({
+              trainNumber: num,
+              trainName: tName,
+              city: `${betweenFromStation.stationCode} → ${betweenToStation.stationCode}`,
+              lineTag: arr ? `${tag} • Arr ${arr}` : tag,
+              sourceStation: `${j.originStationName || j.originStationCode} (${j.originStationCode})`,
+              destinationStation: `${j.destinationStationName || j.destinationStationCode} (${j.destinationStationCode})`,
+              scheduledTime: dep,
+            });
+          }
+          mapped.sort((a, b) => (parseHhMmToMinutes(a.scheduledTime) ?? 9999) - (parseHhMmToMinutes(b.scheduledTime) ?? 9999));
+          setLocalTrains(mapped);
+          setLocalTotalCount(mapped.length);
+          setLocalCacheHit(false);
+        } else {
+          let res: any;
+          if (localScope === 'station') {
             res = await getLocalTrainsByStation(
               selectedStation.stationCode,
-              panIndiaFilterQuery,
+              '',
               250
             );
+          } else {
+            res = await getLocalTrainsByCity(selectedLocalCity, cityFilterQuery, 200);
           }
-        } else {
-          res = await getLocalTrainsByCity(selectedLocalCity, cityFilterQuery, 200);
-        }
 
-        if (cancelled) return;
-        const data = res?.data;
-        setLocalTrains(Array.isArray(data?.trains) ? data.trains : []);
-        setLocalTotalCount(Number(data?.totalCount || 0));
-        setLocalCacheHit(Boolean(data?.cacheHit));
+          if (cancelled) return;
+          const data = res?.data;
+          setLocalTrains(Array.isArray(data?.trains) ? data.trains : []);
+          setLocalTotalCount(Number(data?.totalCount || 0));
+          setLocalCacheHit(Boolean(data?.cacheHit));
+        }
       } catch (err: any) {
         if (cancelled) return;
-        setLocalError(err?.message || 'Unable to load local trains right now.');
+        setLocalError(err?.message || 'Unable to load trains right now.');
       } finally {
         if (!cancelled) setLocalLoading(false);
       }
@@ -272,17 +343,24 @@ const LocalAndMetroPage: React.FC = () => {
     activeTab,
     localScope,
     selectedStation.stationCode,
-    panIndiaFilterQuery,
-    catalogSearchQuery,
+    betweenFromStation,
+    betweenToStation,
     selectedLocalCity,
     cityFilterQuery,
   ]);
+
+  const displayedLocalTrains = useMemo(() => {
+    if (!isBetweenActive || !betweenOnlyLocal) return localTrains;
+    return localTrains.filter((tr) =>
+      /\b(MEMU|DEMU|EMU|MMTS|LOCAL|PASSENGER)\b/i.test(`${tr.lineTag} ${tr.trainName}`)
+    );
+  }, [isBetweenActive, betweenOnlyLocal, localTrains]);
 
   // Identify index of the NEXT upcoming train based on current IST time
   const nowMinutes = getNowIstMinutes();
   const nextUpcomingTrainNumber = useMemo(() => {
     let firstUpcoming: string | null = null;
-    for (const tr of localTrains) {
+    for (const tr of displayedLocalTrains) {
       const m = parseHhMmToMinutes(tr.scheduledTime);
       if (m !== null && m >= nowMinutes) {
         firstUpcoming = tr.trainNumber;
@@ -290,7 +368,7 @@ const LocalAndMetroPage: React.FC = () => {
       }
     }
     return firstUpcoming;
-  }, [localTrains, nowMinutes]);
+  }, [displayedLocalTrains, nowMinutes]);
 
   // Smooth auto-scroll to current time position when timed trains finish loading
   useEffect(() => {
@@ -357,6 +435,7 @@ const LocalAndMetroPage: React.FC = () => {
         setGpsDetecting(false);
         const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
         setMetroGps(coords);
+        setCachedUserGps(coords.lat, coords.lng);
         const hits = findNearestMetroStations(METRO_SYSTEMS, coords.lat, coords.lng, 60, 4);
         setNearestMetros(hits);
         if (hits.length > 0) {
@@ -755,121 +834,309 @@ const LocalAndMetroPage: React.FC = () => {
 
           {localScope === 'station' ? (
             <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {/* Pick Any Station in India */}
-                <div ref={stationPickerRef} className="relative">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-1.5">
-                    Pick Any Station (Auto-Scrolls to Next Upcoming Time)
-                  </label>
-                  <div className="relative flex items-center bg-slate-950 border border-slate-800 focus-within:border-sky-500 rounded-xl px-3.5 py-2.5">
-                    <MapPin className="w-4 h-4 text-sky-400 shrink-0 mr-2.5" />
-                    <input
-                      type="text"
-                      value={stationSearchInput}
-                      onChange={(e) => {
-                        setStationSearchInput(e.target.value);
-                        setShowStationDropdown(e.target.value.trim().length > 0);
+              {/* Section 1: 2 Search Bars for Source <-> Destination */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                    Find Trains Between Stations (Source ⇅ Destination)
+                  </span>
+                  {(betweenFromStation || betweenToStation) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBetweenFromStation(null);
+                        setBetweenToStation(null);
+                        setBetweenFromInput('');
+                        setBetweenToInput('');
+                        setBetweenOnlyLocal(false);
                       }}
-                      onFocus={() => {
-                        if (stationSearchInput.trim().length > 0) setShowStationDropdown(true);
-                      }}
-                      placeholder={`Current: ${selectedStation.stationName} (${selectedStation.stationCode}) — type to change...`}
-                      className="w-full bg-transparent text-xs sm:text-sm text-white placeholder-slate-400 outline-none"
-                    />
-                    {stationSearchInput && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStationSearchInput('');
-                          setShowStationDropdown(false);
-                        }}
-                        className="text-slate-400 hover:text-white ml-1"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-
-                  {showStationDropdown && stationDropdownList.length > 0 && (
-                    <div className="absolute left-0 right-0 mt-1.5 bg-[#151c2c] border border-slate-700 rounded-xl shadow-2xl max-h-60 overflow-y-auto z-40 divide-y divide-white/5">
-                      <div className="px-3.5 py-1.5 text-[10px] font-bold text-slate-400 bg-slate-950/90 sticky top-0 flex justify-between uppercase">
-                        <span>Matching Stations</span>
-                        <span className="text-sky-400 font-mono">
-                          {stationDropdownList.length} / {TOTAL_STATIONS_COUNT.toLocaleString()}
-                        </span>
-                      </div>
-                      {stationDropdownList.map((st) => (
-                        <button
-                          key={st.stationCode}
-                          type="button"
-                          onClick={() => {
-                            setSelectedStation({
-                              stationCode: st.stationCode,
-                              stationName: st.stationName,
-                            });
-                            setStationSearchInput('');
-                            setCatalogSearchQuery('');
-                            setShowStationDropdown(false);
-                          }}
-                          className="w-full text-left px-3.5 py-2.5 hover:bg-white/10 flex items-center justify-between text-xs cursor-pointer"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono font-bold text-[10px] shrink-0">
-                              {st.stationCode}
-                            </span>
-                            <span className="font-semibold text-white truncate">{st.stationName}</span>
-                          </div>
-                          {(st.district || st.state) && (
-                            <span className="text-[10px] text-slate-400 shrink-0 ml-2">
-                              {[st.district, st.state].filter(Boolean).filter((x) => x !== '-').join(', ')}
-                            </span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
+                      className="text-[11px] font-bold text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Clear Route
+                    </button>
                   )}
                 </div>
 
-                {/* Direct Pan-India Local Catalog Search */}
-                <div>
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-1.5">
-                    Or Search All-India Local / MEMU Catalog (0 API Calls)
-                  </label>
-                  <div className="relative flex items-center bg-slate-950 border border-slate-800 focus-within:border-emerald-500 rounded-xl px-3.5 py-2.5">
-                    <Search className="w-4 h-4 text-emerald-400 shrink-0 mr-2.5" />
-                    <input
-                      type="text"
-                      value={catalogSearchQuery}
-                      onChange={(e) => setCatalogSearchQuery(e.target.value)}
-                      placeholder="e.g. Lingampalli, Balharshah, Kazipet, MEMU..."
-                      className="w-full bg-transparent text-xs sm:text-sm text-white placeholder-slate-500 outline-none"
-                    />
-                    {catalogSearchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setCatalogSearchQuery('')}
-                        className="text-slate-400 hover:text-white ml-1"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                <div className="flex flex-col md:flex-row md:items-center gap-2.5">
+                  {/* Bar 1: Source */}
+                  <div ref={betweenFromRef} className="relative flex-1">
+                    <div className="relative flex items-center bg-slate-950 border border-slate-800 focus-within:border-emerald-500 rounded-xl px-3.5 py-2.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0 mr-2.5" />
+                      <input
+                        type="text"
+                        value={
+                          betweenFromStation
+                            ? `${betweenFromStation.stationName} (${betweenFromStation.stationCode})`
+                            : betweenFromInput
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setBetweenFromStation(null);
+                          setBetweenFromInput(val);
+                          setShowBetweenFromDrop(val.trim().length > 0);
+                        }}
+                        onFocus={() => {
+                          if (betweenFromStation) {
+                            setBetweenFromStation(null);
+                            setBetweenFromInput('');
+                            setShowBetweenFromDrop(false);
+                          } else if (betweenFromInput.trim().length > 0) {
+                            setShowBetweenFromDrop(true);
+                          }
+                        }}
+                        placeholder="From Station (Source, e.g. KZJ, SC)..."
+                        className="w-full bg-transparent text-xs sm:text-sm text-white placeholder-slate-500 outline-none"
+                      />
+                      {(betweenFromStation || betweenFromInput) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBetweenFromStation(null);
+                            setBetweenFromInput('');
+                            setBetweenFromList([]);
+                            setShowBetweenFromDrop(false);
+                          }}
+                          className="text-slate-400 hover:text-white ml-1 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {showBetweenFromDrop && betweenFromList.length > 0 && !betweenFromStation && (
+                      <div className="absolute left-0 right-0 mt-1.5 bg-[#151c2c] border border-slate-700 rounded-xl shadow-2xl max-h-60 overflow-y-auto z-40 divide-y divide-white/5">
+                        <div className="px-3.5 py-1.5 text-[10px] font-bold text-slate-400 bg-slate-950/90 sticky top-0 flex justify-between uppercase">
+                          <span>Select From Station</span>
+                          <span className="text-emerald-400 font-mono">
+                            {betweenFromList.length} / {TOTAL_STATIONS_COUNT.toLocaleString()}
+                          </span>
+                        </div>
+                        {betweenFromList.map((st) => (
+                          <button
+                            key={st.stationCode}
+                            type="button"
+                            onClick={() => {
+                              setBetweenFromStation({
+                                stationCode: st.stationCode,
+                                stationName: st.stationName,
+                              });
+                              setBetweenFromInput('');
+                              setShowBetweenFromDrop(false);
+                            }}
+                            className="w-full text-left px-3.5 py-2.5 hover:bg-white/10 flex items-center justify-between text-xs cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono font-bold text-[10px] shrink-0">
+                                {st.stationCode}
+                              </span>
+                              <span className="font-semibold text-white truncate">{st.stationName}</span>
+                            </div>
+                            {(st.district || st.state) && (
+                              <span className="text-[10px] text-slate-400 shrink-0 ml-2">
+                                {[st.district, st.state].filter(Boolean).filter((x) => x !== '-').join(', ')}
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Swap From <-> To */}
+                  <button
+                    type="button"
+                    disabled={!betweenFromStation && !betweenToStation}
+                    onClick={() => {
+                      const prevF = betweenFromStation;
+                      const prevT = betweenToStation;
+                      setBetweenFromStation(prevT);
+                      setBetweenToStation(prevF);
+                      setBetweenFromInput('');
+                      setBetweenToInput('');
+                    }}
+                    title="Swap From & To stations"
+                    className="self-center w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-700 text-sky-300 flex items-center justify-center shrink-0 cursor-pointer transition"
+                  >
+                    <ArrowUpDown className="w-4 h-4" />
+                  </button>
+
+                  {/* Bar 2: Destination */}
+                  <div ref={betweenToRef} className="relative flex-1">
+                    <div className="relative flex items-center bg-slate-950 border border-slate-800 focus-within:border-sky-500 rounded-xl px-3.5 py-2.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0 mr-2.5" />
+                      <input
+                        type="text"
+                        value={
+                          betweenToStation
+                            ? `${betweenToStation.stationName} (${betweenToStation.stationCode})`
+                            : betweenToInput
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setBetweenToStation(null);
+                          setBetweenToInput(val);
+                          setShowBetweenToDrop(val.trim().length > 0);
+                        }}
+                        onFocus={() => {
+                          if (betweenToStation) {
+                            setBetweenToStation(null);
+                            setBetweenToInput('');
+                            setShowBetweenToDrop(false);
+                          } else if (betweenToInput.trim().length > 0) {
+                            setShowBetweenToDrop(true);
+                          }
+                        }}
+                        placeholder="To Station (Destination, e.g. MCI, BPQ)..."
+                        className="w-full bg-transparent text-xs sm:text-sm text-white placeholder-slate-500 outline-none"
+                      />
+                      {(betweenToStation || betweenToInput) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBetweenToStation(null);
+                            setBetweenToInput('');
+                            setBetweenToList([]);
+                            setShowBetweenToDrop(false);
+                          }}
+                          className="text-slate-400 hover:text-white ml-1 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {showBetweenToDrop && betweenToList.length > 0 && !betweenToStation && (
+                      <div className="absolute left-0 right-0 mt-1.5 bg-[#151c2c] border border-slate-700 rounded-xl shadow-2xl max-h-60 overflow-y-auto z-40 divide-y divide-white/5">
+                        <div className="px-3.5 py-1.5 text-[10px] font-bold text-slate-400 bg-slate-950/90 sticky top-0 flex justify-between uppercase">
+                          <span>Select To Station</span>
+                          <span className="text-sky-400 font-mono">
+                            {betweenToList.length} / {TOTAL_STATIONS_COUNT.toLocaleString()}
+                          </span>
+                        </div>
+                        {betweenToList.map((st) => (
+                          <button
+                            key={st.stationCode}
+                            type="button"
+                            onClick={() => {
+                              setBetweenToStation({
+                                stationCode: st.stationCode,
+                                stationName: st.stationName,
+                              });
+                              setBetweenToInput('');
+                              setShowBetweenToDrop(false);
+                            }}
+                            className="w-full text-left px-3.5 py-2.5 hover:bg-white/10 flex items-center justify-between text-xs cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono font-bold text-[10px] shrink-0">
+                                {st.stationCode}
+                              </span>
+                              <span className="font-semibold text-white truncate">{st.stationName}</span>
+                            </div>
+                            {(st.district || st.state) && (
+                              <span className="text-[10px] text-slate-400 shrink-0 ml-2">
+                                {[st.district, st.state].filter(Boolean).filter((x) => x !== '-').join(', ')}
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </div>
                 </div>
               </div>
 
+              {/* Section 2: Bar 3 — Single-Station Local Timetable Search */}
+              <div ref={stationPickerRef} className="relative pt-3 border-t border-slate-800/80 space-y-2">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
+                  Or Search Single Station Timetable (Auto-Scrolls to Next Upcoming Time)
+                </label>
+                <div className="relative flex items-center bg-slate-950 border border-slate-800 focus-within:border-sky-500 rounded-xl px-3.5 py-2.5">
+                  <MapPin className="w-4 h-4 text-sky-400 shrink-0 mr-2.5" />
+                  <input
+                    type="text"
+                    value={stationSearchInput}
+                    onChange={(e) => {
+                      setStationSearchInput(e.target.value);
+                      setShowStationDropdown(e.target.value.trim().length > 0);
+                    }}
+                    onFocus={() => {
+                      if (stationSearchInput.trim().length > 0) setShowStationDropdown(true);
+                    }}
+                    placeholder={`Station Timetable: ${selectedStation.stationName} (${selectedStation.stationCode}) — type to change...`}
+                    className="w-full bg-transparent text-xs sm:text-sm text-white placeholder-slate-400 outline-none"
+                  />
+                  {stationSearchInput && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStationSearchInput('');
+                        setShowStationDropdown(false);
+                      }}
+                      className="text-slate-400 hover:text-white ml-1 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                {showStationDropdown && stationDropdownList.length > 0 && (
+                  <div className="absolute left-0 right-0 mt-1.5 bg-[#151c2c] border border-slate-700 rounded-xl shadow-2xl max-h-60 overflow-y-auto z-40 divide-y divide-white/5">
+                    <div className="px-3.5 py-1.5 text-[10px] font-bold text-slate-400 bg-slate-950/90 sticky top-0 flex justify-between uppercase">
+                      <span>Matching Timetable Stations</span>
+                      <span className="text-sky-400 font-mono">
+                        {stationDropdownList.length} / {TOTAL_STATIONS_COUNT.toLocaleString()}
+                      </span>
+                    </div>
+                    {stationDropdownList.map((st) => (
+                      <button
+                        key={st.stationCode}
+                        type="button"
+                        onClick={() => {
+                          setSelectedStation({
+                            stationCode: st.stationCode,
+                            stationName: st.stationName,
+                          });
+                          setBetweenFromStation(null);
+                          setBetweenToStation(null);
+                          setBetweenFromInput('');
+                          setBetweenToInput('');
+                          setStationSearchInput('');
+                          setShowStationDropdown(false);
+                        }}
+                        className="w-full text-left px-3.5 py-2.5 hover:bg-white/10 flex items-center justify-between text-xs cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono font-bold text-[10px] shrink-0">
+                            {st.stationCode}
+                          </span>
+                          <span className="font-semibold text-white truncate">{st.stationName}</span>
+                        </div>
+                        {(st.district || st.state) && (
+                          <span className="text-[10px] text-slate-400 shrink-0 ml-2">
+                            {[st.district, st.state].filter(Boolean).filter((x) => x !== '-').join(', ')}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Quick Commuter Hub Pills */}
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
                 {PAN_INDIA_STATION_PICKS.map((p) => {
-                  const isSelected =
-                    !catalogSearchQuery.trim() && selectedStation.stationCode === p.code;
+                  const isSelected = !isBetweenActive && selectedStation.stationCode === p.code;
                   return (
                     <button
                       key={p.code}
                       type="button"
                       onClick={() => {
+                        setBetweenFromStation(null);
+                        setBetweenToStation(null);
+                        setBetweenFromInput('');
+                        setBetweenToInput('');
                         setSelectedStation({ stationCode: p.code, stationName: p.name });
-                        setCatalogSearchQuery('');
-                        setPanIndiaFilterQuery('');
                       }}
                       className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition cursor-pointer ${
                         isSelected
@@ -883,40 +1150,56 @@ const LocalAndMetroPage: React.FC = () => {
                 })}
               </div>
 
-              {!catalogSearchQuery.trim() && (
-                <div className="flex flex-col sm:flex-row gap-2.5 pt-1 border-t border-slate-800/80">
-                  <div className="relative flex-1">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={panIndiaFilterQuery}
-                      onChange={(e) => setPanIndiaFilterQuery(e.target.value)}
-                      placeholder={`Filter local trains at ${selectedStation.stationName} (${selectedStation.stationCode})...`}
-                      className="w-full bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 outline-none"
-                    />
-                  </div>
-                  {nextUpcomingTrainNumber && (
+              <div className="flex flex-wrap items-center gap-2.5 pt-1 border-t border-slate-800/80">
+                {nextUpcomingTrainNumber && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      nextUpcomingRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                    }
+                    className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 cursor-pointer"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    Jump to Next Now
+                  </button>
+                )}
+                {isBetweenActive ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setBetweenOnlyLocal((v) => !v)}
+                      className={`flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                        betweenOnlyLocal
+                          ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                          : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {betweenOnlyLocal ? 'Showing Local / MEMU Only' : 'Filter Local / MEMU Only'}
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
-                        nextUpcomingRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                        navigate(
+                          `/trains-between?source=${betweenFromStation!.stationCode}&destination=${betweenToStation!.stationCode}&nearby=true`
+                        )
                       }
-                      className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 shrink-0 cursor-pointer"
+                      className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600/25 hover:bg-blue-600/40 border border-blue-400/50 text-xs font-bold text-blue-200 cursor-pointer"
                     >
-                      <Clock className="w-3.5 h-3.5" />
-                      Jump to Next Now
+                      <ArrowRight className="w-3.5 h-3.5" />
+                      Open Full {betweenFromStation!.stationCode} → {betweenToStation!.stationCode} Planner
                     </button>
-                  )}
+                  </>
+                ) : (
                   <button
                     type="button"
                     onClick={() => navigate(`/stations?code=${selectedStation.stationCode}`)}
-                    className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-sky-300 shrink-0 cursor-pointer"
+                    className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-sky-300 cursor-pointer"
                   >
                     <Radio className="w-3.5 h-3.5" />
                     Full {selectedStation.stationCode} Board
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           ) : (
             <div className="space-y-4">
@@ -962,7 +1245,6 @@ const LocalAndMetroPage: React.FC = () => {
                     onClick={() => {
                       const hub = CITY_TERMINALS[selectedLocalCity];
                       setSelectedStation({ stationCode: hub.code, stationName: hub.name });
-                      setCatalogSearchQuery('');
                       setLocalScope('station');
                     }}
                     className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold whitespace-nowrap cursor-pointer shrink-0"
@@ -990,10 +1272,10 @@ const LocalAndMetroPage: React.FC = () => {
           {/* Status Strip */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 px-1">
             <span>
-              Showing <strong className="text-slate-100">{localTrains.length}</strong> of{' '}
+              Showing <strong className="text-slate-100">{displayedLocalTrains.length}</strong> of{' '}
               <strong className="text-slate-100">{localTotalCount.toLocaleString()}</strong>{' '}
-              {catalogSearchQuery.trim()
-                ? `catalog matches for "${catalogSearchQuery.trim()}"`
+              {isBetweenActive
+                ? `direct trains ${betweenFromStation!.stationCode} → ${betweenToStation!.stationCode}`
                 : localScope === 'station'
                 ? `local / MEMU / passenger trains at ${selectedStation.stationName} (${selectedStation.stationCode})`
                 : `${selectedLocalCity} suburban locals`}
@@ -1019,9 +1301,9 @@ const LocalAndMetroPage: React.FC = () => {
           )}
 
           {/* Local Trains Cards with Upcoming Time Auto-Scroll & Badges */}
-          {localTrains.length > 0 ? (
+          {displayedLocalTrains.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {localTrains.map((tr) => {
+              {displayedLocalTrains.map((tr) => {
                 const mins = parseHhMmToMinutes(tr.scheduledTime);
                 const isNextNow = tr.trainNumber === nextUpcomingTrainNumber;
                 const isPast = mins !== null && mins < nowMinutes;
@@ -1081,16 +1363,43 @@ const LocalAndMetroPage: React.FC = () => {
           ) : !localLoading ? (
             <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 text-center space-y-2.5">
               <p className="text-sm font-bold text-slate-200">
-                No dedicated MEMU / DEMU / Local trains found for this filter.
+                {isBetweenActive
+                  ? `No trains matched ${betweenFromStation!.stationCode} → ${betweenToStation!.stationCode}${betweenOnlyLocal ? ' (Local/MEMU filter ON)' : ''}.`
+                  : 'No dedicated MEMU / DEMU / Local trains found for this station.'}
               </p>
               {localScope === 'station' && (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/stations?code=${selectedStation.stationCode}`)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
-                >
-                  Open {selectedStation.stationName} ({selectedStation.stationCode}) Live Timetable →
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {isBetweenActive && betweenOnlyLocal && (
+                    <button
+                      type="button"
+                      onClick={() => setBetweenOnlyLocal(false)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+                    >
+                      Show All {localTrains.length} Direct Trains
+                    </button>
+                  )}
+                  {isBetweenActive ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `/trains-between?source=${betweenFromStation!.stationCode}&destination=${betweenToStation!.stationCode}&nearby=true`
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+                    >
+                      Check With Nearby Corridor Stations ({betweenFromStation!.stationCode} → {betweenToStation!.stationCode}) →
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/stations?code=${selectedStation.stationCode}`)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
+                    >
+                      Open {selectedStation.stationName} ({selectedStation.stationCode}) Live Timetable →
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           ) : null}
@@ -1139,36 +1448,70 @@ const LocalAndMetroPage: React.FC = () => {
                   {nearestMetros.map((hit) => {
                     const isSource = metroFromStation.toLowerCase() === hit.stop.name.toLowerCase();
                     return (
-                      <button
+                      <div
                         key={`${hit.lineId}-${hit.stop.name}`}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           setSelectedMetroId(hit.cityId);
                           setMetroFromStation(hit.stop.name);
                         }}
-                        className={`text-left p-3 rounded-xl border transition cursor-pointer ${
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedMetroId(hit.cityId);
+                            setMetroFromStation(hit.stop.name);
+                          }
+                        }}
+                        className={`text-left p-3 rounded-xl border transition cursor-pointer flex flex-col justify-between gap-2 ${
                           isSource
                             ? 'bg-emerald-950/60 border-emerald-400 ring-1 ring-emerald-400/50'
                             : 'bg-slate-950 border-slate-800 hover:border-emerald-500/50'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white truncate">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: hit.colorHex }}
-                            />
-                            {hit.stop.name}
-                          </span>
-                          <span className="text-[10px] font-bold text-emerald-300 shrink-0">
-                            {hit.distanceKm} km
-                          </span>
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white truncate">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: hit.colorHex }}
+                              />
+                              {hit.stop.name}
+                            </span>
+                            <span className="text-[10px] font-bold text-emerald-300 shrink-0">
+                              {hit.distanceKm} km
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-1 flex items-center justify-between">
+                            <span>{hit.lineName}</span>
+                            <span>~{hit.walkMinutes} min walk</span>
+                          </div>
                         </div>
-                        <div className="text-[10px] text-slate-400 mt-1 flex items-center justify-between">
-                          <span>{hit.lineName}</span>
-                          <span>~{hit.walkMinutes} min walk</span>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+                          <span className="text-[10px] font-semibold text-slate-400">
+                            {isSource ? 'Selected From' : 'Tap to set From'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openGoogleMapsDirections({
+                                originLat: metroGps?.lat,
+                                originLng: metroGps?.lng,
+                                destLat: hit.stop.lat,
+                                destLng: hit.stop.lng,
+                                destLabel: `${hit.stop.name} Metro Station, ${hit.cityName}`,
+                              });
+                            }}
+                            title={`Open Google Maps directions to ${hit.stop.name}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold cursor-pointer"
+                          >
+                            <Navigation className="w-2.5 h-2.5" />
+                            <span>Maps</span>
+                          </button>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>

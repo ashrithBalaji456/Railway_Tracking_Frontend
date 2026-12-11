@@ -10,6 +10,9 @@ import api, { getJourneyOverlay, emailJourneyItinerary } from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 import { translateName } from '../utils/transliteration';
 import { searchHistoryService } from '../services/searchHistoryService';
+import { getStationCoords } from '../utils/stationClusters';
+import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
+import NearbyStationsPanel from '../components/NearbyStationsPanel';
 
 // Bholu Elephant Mascot SVG Illustration
 function ElephantMascot() {
@@ -911,7 +914,10 @@ export default function JourneyPlanner() {
             <input
               type="checkbox"
               checked={includeNearby}
-              onChange={(e) => setIncludeNearby(e.target.checked)}
+              onChange={(e) => {
+                setIncludeNearby(e.target.checked);
+                if (e.target.checked) primeUserGpsLocation();
+              }}
               className="rounded bg-slate-950 border-slate-700 text-blue-600 focus:ring-0 focus:ring-offset-0 h-4 w-4 cursor-pointer"
             />
             <span className="text-xs text-slate-400 font-medium">Include nearby city stations</span>
@@ -1033,6 +1039,16 @@ export default function JourneyPlanner() {
             </div>
           </div>
 
+          <NearbyStationsPanel
+            nearbyActive={includeNearby}
+            sourceCode={selectedSource?.stationCode}
+            sourceName={selectedSource?.stationName}
+            destCode={selectedDest?.stationCode}
+            destName={selectedDest?.stationName}
+            journeys={journeys}
+            translateStation={(n) => translateName(n, language)}
+          />
+
           {sortedJourneys.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {sortedJourneys.map((j, idx) => {
@@ -1078,7 +1094,27 @@ export default function JourneyPlanner() {
                           <div className="flex items-center justify-between gap-2 pt-1 text-xs">
                             <div className="text-left min-w-[70px]">
                               <div className="font-bold text-white text-xs sm:text-sm">{formatTimeToAMPM(j.originDepartureTime)}</div>
-                              <div className="font-semibold text-slate-300 text-xs">{j.originStationCode}</div>
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <span className="font-semibold text-slate-300 text-xs">{j.originStationCode}</span>
+                                {selectedSource?.stationCode && j.originStationCode !== selectedSource.stationCode && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const c = getStationCoords(j.originStationCode);
+                                      openGoogleMapsDirections({
+                                        destLat: c?.lat,
+                                        destLng: c?.lng,
+                                        destLabel: `${j.originStationName || j.originStationCode} Railway Station (${j.originStationCode}), India`,
+                                      });
+                                    }}
+                                    title={`Open Google Maps directions to ${j.originStationCode}`}
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/60 text-sky-200 text-[9px] font-bold cursor-pointer"
+                                  >
+                                    <Navigation className="w-2.5 h-2.5" />
+                                    Nearby
+                                  </button>
+                                )}
+                              </div>
                               <div className="text-[11px] text-slate-400 truncate max-w-[100px]">{translateName(j.originStationName, language)}</div>
                             </div>
 
@@ -1100,8 +1136,28 @@ export default function JourneyPlanner() {
                               <div className="font-bold text-white text-xs sm:text-sm">
                                 {formatTimeToAMPM(j.direct ? j.destinationArrivalTime : j.transferArrivalTime)}
                               </div>
-                              <div className="font-semibold text-slate-300 text-xs">
-                                {j.direct ? j.destinationStationCode : j.transferStationCode}
+                              <div className="flex items-center justify-end gap-1 flex-wrap">
+                                {j.direct && selectedDest?.stationCode && j.destinationStationCode !== selectedDest.stationCode && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const c = getStationCoords(j.destinationStationCode);
+                                      openGoogleMapsDirections({
+                                        destLat: c?.lat,
+                                        destLng: c?.lng,
+                                        destLabel: `${j.destinationStationName || j.destinationStationCode} Railway Station (${j.destinationStationCode}), India`,
+                                      });
+                                    }}
+                                    title={`Open Google Maps directions to ${j.destinationStationCode}`}
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-500/25 hover:bg-purple-500/40 border border-purple-400/60 text-purple-200 text-[9px] font-bold cursor-pointer"
+                                  >
+                                    <Navigation className="w-2.5 h-2.5" />
+                                    Nearby
+                                  </button>
+                                )}
+                                <span className="font-semibold text-slate-300 text-xs">
+                                  {j.direct ? j.destinationStationCode : j.transferStationCode}
+                                </span>
                               </div>
                               <div className="text-[11px] text-slate-400 truncate max-w-[100px] text-right">
                                 {translateName(j.direct ? j.destinationStationName : j.transferStationName, language)}
@@ -1165,7 +1221,27 @@ export default function JourneyPlanner() {
 
                               <div className="text-right min-w-[70px]">
                                 <div className="font-bold text-white text-xs sm:text-sm">{formatTimeToAMPM(j.destinationArrivalTime)}</div>
-                                <div className="font-semibold text-slate-300 text-xs">{j.destinationStationCode}</div>
+                                <div className="flex items-center justify-end gap-1 flex-wrap">
+                                  {selectedDest?.stationCode && j.destinationStationCode !== selectedDest.stationCode && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const c = getStationCoords(j.destinationStationCode);
+                                        openGoogleMapsDirections({
+                                          destLat: c?.lat,
+                                          destLng: c?.lng,
+                                          destLabel: `${j.destinationStationName || j.destinationStationCode} Railway Station (${j.destinationStationCode}), India`,
+                                        });
+                                      }}
+                                      title={`Open Google Maps directions to ${j.destinationStationCode}`}
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-500/25 hover:bg-purple-500/40 border border-purple-400/60 text-purple-200 text-[9px] font-bold cursor-pointer"
+                                    >
+                                      <Navigation className="w-2.5 h-2.5" />
+                                      Nearby
+                                    </button>
+                                  )}
+                                  <span className="font-semibold text-slate-300 text-xs">{j.destinationStationCode}</span>
+                                </div>
                                 <div className="text-[11px] text-slate-400 truncate max-w-[100px] text-right">{translateName(j.destinationStationName, language)}</div>
                               </div>
                             </div>

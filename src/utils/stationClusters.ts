@@ -383,7 +383,7 @@ export function getStationCluster(stationCode?: string, maxRadiusKm = 55): strin
         const meta = metaMap[candCode];
         // Only include recognized passenger stations
         if (!meta) continue;
-        const cat = meta[3] || 'UNKNOWN';
+        const cat = (meta[3] || 'UNKNOWN').trim().toUpperCase().replace('-', '');
         const weight = CATEGORY_WEIGHTS[cat] ?? 15;
         nearbyCandidates.push({ code: candCode, distance: dist, weight });
       }
@@ -407,6 +407,76 @@ export function getStationCluster(stationCode?: string, maxRadiusKm = 55): strin
 /**
  * Returns great-circle distance in kilometers between two stations by code.
  */
+export function getStationCoords(stationCode?: string): { lat: number; lng: number } | null {
+  if (!stationCode) return null;
+  const c = coordsMap[stationCode.trim().toUpperCase()];
+  if (!c || c.length < 2) return null;
+  return { lat: c[0], lng: c[1] };
+}
+
+/**
+ * Returns the canonical normalized station category (e.g. "NSG3", "NSG4", "NSG1")
+ * prioritizing our updated local meta registry when present, and stripping stray hyphens.
+ */
+export function getStationCategory(stationCode?: string, fallbackCategory?: string): string | undefined {
+  const upCode = stationCode?.trim().toUpperCase();
+  if (upCode) {
+    const meta = metaMap[upCode];
+    const localCat = meta?.[3]?.trim().toUpperCase().replace('-', '');
+    if (localCat && /^(NSG|SG|HG)[1-6]$/.test(localCat)) {
+      return localCat;
+    }
+  }
+  const fb = fallbackCategory?.trim().toUpperCase().replace('-', '');
+  return fb && fb !== '' ? fb : undefined;
+}
+
+export interface NearbyStationMeta {
+  code: string;
+  name: string;
+  lat: number | null;
+  lng: number | null;
+  distanceKm: number | null;
+}
+
+/**
+ * Resolves metadata, coordinates, and distance from the anchor station
+ * for every nearby station code in its cluster (excluding anchor itself).
+ */
+export function getNearbyClusterStationsMeta(
+  anchorCode?: string,
+  extraCodes: string[] = []
+): NearbyStationMeta[] {
+  if (!anchorCode && extraCodes.length === 0) return [];
+  const anchorUpper = anchorCode?.trim().toUpperCase() || '';
+  const clusterCodes = anchorUpper ? getStationCluster(anchorUpper) : [];
+  const combined = new Set<string>();
+
+  for (const c of clusterCodes) {
+    if (c !== anchorUpper) combined.add(c);
+  }
+  for (const c of extraCodes) {
+    const up = c?.trim().toUpperCase();
+    if (up && up !== anchorUpper) combined.add(up);
+  }
+
+  const out: NearbyStationMeta[] = [];
+  for (const code of combined) {
+    const coords = coordsMap[code];
+    const meta = metaMap[code];
+    const dist = anchorUpper ? getStationDistanceKm(anchorUpper, code) : null;
+    out.push({
+      code,
+      name: meta?.[0] || code,
+      lat: coords ? coords[0] : null,
+      lng: coords ? coords[1] : null,
+      distanceKm: dist !== null ? Math.round(dist * 10) / 10 : null,
+    });
+  }
+
+  return out.sort((a, b) => (a.distanceKm ?? 999) - (b.distanceKm ?? 999));
+}
+
 export function getStationDistanceKm(code1?: string, code2?: string): number | null {
   if (!code1 || !code2) return null;
   const c1 = coordsMap[code1.trim().toUpperCase()];

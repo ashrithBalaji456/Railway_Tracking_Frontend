@@ -4936,14 +4936,14 @@ export default function TrainDetails() {
                           ref={!isExpanded && isTrainInBlock ? activeTrainRowRef : undefined}
                           className="flex items-center py-1.5 relative hover:bg-slate-850/20 rounded-lg transition-colors"
                         >
-                          <div className="w-14 sm:w-20 text-right pr-1 sm:pr-2 shrink-0">
+                          <div className="w-16 sm:w-24 text-right pr-1 sm:pr-2 shrink-0">
                             <span className="text-[9px] sm:text-[10px] text-slate-500 font-bold font-mono">
                               +{item.stations.length}
                             </span>
                           </div>
 
                           <div className="w-7 sm:w-10 relative flex items-center justify-center shrink-0 self-stretch min-h-[32px]">
-                            <div className="absolute top-0 bottom-0 w-0.5 border-r-2 border-dashed border-sky-600/70 left-1/2 -translate-x-1/2" />
+                            <div className="absolute top-0 bottom-0 w-0 border-l-2 border-dashed border-sky-600/70 left-1/2 -translate-x-1/2" />
 
                             {!isExpanded && isTrainInBlock && (() => {
                               const idxInBlock = Math.max(
@@ -4987,9 +4987,9 @@ export default function TrainDetails() {
                           <div className="w-16 sm:w-24 shrink-0" />
                         </div>
 
-                        {/* Render pass-through stations list */}
+                        {/* Render pass-through stations list extended edge-to-edge to align with main timeline */}
                         {isExpanded && (
-                          <div className="bg-slate-950/50 border border-slate-800/80 rounded-lg p-1.5 my-1 space-y-0.5">
+                          <div className="bg-slate-950/55 border-y border-slate-800/80 py-1.5 my-1 space-y-0.5">
                             {item.stations.map((passStation: any) => {
                               const passDay = stationDayMap.get(passStation.sequenceNumber) || passCursorDay;
                               const showPassDayDivider = passDay > passCursorDay;
@@ -5047,33 +5047,33 @@ export default function TrainDetails() {
                                     isTrainAtPassStation ? 'bg-sky-500/15 border border-sky-500/40 shadow-sm my-0.5' :
                                     isPassCancelled ? 'bg-rose-950/20 hover:bg-rose-950/30' : 'hover:bg-slate-900/50'
                                   }`}>
-                                  {/* Arrival timing */}
-                                  <div className="w-14 sm:w-20 text-right pr-1 sm:pr-2 shrink-0">
-                                    <div className={`text-[10px] sm:text-xs font-mono leading-tight ${
-                                      isPassCancelled ? 'line-through text-slate-500' : 'text-slate-450'
+                                  {/* Arrival timing (exact column alignment with main stations) */}
+                                  <div className="w-16 sm:w-24 text-right pr-1 sm:pr-2 shrink-0">
+                                    <div className={`text-[10px] sm:text-[11px] font-semibold leading-tight whitespace-nowrap ${
+                                      isPassCancelled ? 'line-through text-slate-500' : 'text-slate-400'
                                     }`}>
                                       {passStation.arrivalTime ? format12Hour(passStation.arrivalTime) : '---'}
                                     </div>
                                     {isPassCancelled ? (
-                                      <div className="text-[8px] sm:text-[9px] text-rose-400 font-bold leading-none mt-0.5">
+                                      <div className="text-[9px] sm:text-[10px] text-rose-400 font-bold leading-none mt-0.5 whitespace-nowrap">
                                         Cancelled
                                       </div>
                                     ) : showLive && (passLiveStop || passDelay > 0) ? (
                                       <div className="mt-0.5 leading-none">
                                         {passLiveStop?.actualArrival && !isPassPredicted && (isPassStopDeparted || isPassAtStation) ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold ${
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
                                             passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
                                           }`}>
                                             Act: {format12Hour(passLiveStop.actualArrival)}
                                           </div>
                                         ) : isPassStopDeparted && passStation.arrivalTime ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold ${
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
                                             passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
                                           }`}>
                                             Act: {passDelay > 0 ? formatDelayedTime(passStation.arrivalTime, passDelay) : format12Hour(passStation.arrivalTime)}
                                           </div>
                                         ) : (isPassPredicted || isPassUpcoming) && passStation.arrivalTime ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold ${
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
                                             passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
                                           }`}>
                                             Exp: {format12Hour(passLiveStop?.expectedArrival || (passDelay > 0 ? formatDelayedTime(passStation.arrivalTime, passDelay) : passStation.arrivalTime))}
@@ -5085,8 +5085,8 @@ export default function TrainDetails() {
 
                                   {/* Dot / Live train bubble */}
                                   <div className="w-7 sm:w-10 relative flex items-center justify-center shrink-0 self-stretch min-h-[32px]">
-                                    <div className={`absolute top-0 bottom-0 w-0.5 border-r border-dashed left-1/2 -translate-x-1/2 ${
-                                      isPassCancelled ? 'border-rose-900/60' : 'border-sky-600/50'
+                                    <div className={`absolute top-0 bottom-0 w-0 border-l-2 border-dashed left-1/2 -translate-x-1/2 ${
+                                      isPassCancelled ? 'border-rose-900/60' : 'border-sky-600/60'
                                     }`} />
                                     {isTrainAtPassStation ? (
                                       <div className="relative flex items-center justify-center w-full h-full">
@@ -5219,33 +5219,33 @@ export default function TrainDetails() {
                                     )}
                                   </div>
 
-                                  {/* Departure timing */}
+                                  {/* Departure timing (exact column alignment with main stations) */}
                                   <div className="w-16 sm:w-24 text-right pl-1 shrink-0">
-                                    <div className={`text-[10px] sm:text-xs font-mono leading-tight ${
-                                      isPassCancelled ? 'line-through text-slate-500' : 'text-slate-450'
+                                    <div className={`text-[10px] sm:text-[11px] font-semibold leading-tight whitespace-nowrap ${
+                                      isPassCancelled ? 'line-through text-slate-500' : 'text-slate-400'
                                     }`}>
                                       {passStation.departureTime ? format12Hour(passStation.departureTime) : '---'}
                                     </div>
                                     {isPassCancelled ? (
-                                      <div className="text-[8px] sm:text-[9px] text-rose-400 font-bold leading-none mt-0.5">
+                                      <div className="text-[9px] sm:text-[10px] text-rose-400 font-bold leading-none mt-0.5 whitespace-nowrap">
                                         Cancelled
                                       </div>
                                     ) : showLive && (passLiveStop || passDelay > 0) ? (
                                       <div className="mt-0.5 leading-none">
                                         {passLiveStop?.actualDeparture && !isPassPredicted && isPassStopDeparted ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold ${
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
                                             passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
                                           }`}>
                                             Act: {format12Hour(passLiveStop.actualDeparture)}
                                           </div>
                                         ) : isPassStopDeparted && passStation.departureTime ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold ${
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
                                             passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
                                           }`}>
                                             Act: {passDelay > 0 ? formatDelayedTime(passStation.departureTime, passDelay) : format12Hour(passStation.departureTime)}
                                           </div>
                                         ) : (isPassPredicted || isPassUpcoming || isPassAtStation) && passStation.departureTime ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold ${
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
                                             passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
                                           }`}>
                                             Exp: {format12Hour(passLiveStop?.expectedDeparture || (passDelay > 0 ? formatDelayedTime(passStation.departureTime, passDelay) : passStation.departureTime))}

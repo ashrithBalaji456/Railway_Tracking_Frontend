@@ -7,6 +7,7 @@ import { searchHistoryService } from '../services/searchHistoryService';
 import { getStationDisplayName, formatRouteSubtitle } from '../utils/stationUtils';
 import RecentSearchesBar from '../components/RecentSearchesBar';
 import RecentSearchesDropdown from '../components/RecentSearchesDropdown';
+import { getStationCategory } from '../utils/stationClusters';
 import { 
   searchStationsFast, 
   searchTrainsFast, 
@@ -762,11 +763,14 @@ export default function Home() {
                         </span>
                       </div>
                     </div>
-                    {s.newCategory && s.newCategory !== '-' && (
-                      <span className="text-[10px] text-slate-400 bg-slate-900 border border-slate-700/60 px-2 py-0.5 rounded shrink-0">
-                        {s.newCategory}
-                      </span>
-                    )}
+                    {(() => {
+                      const catLabel = getStationCategory(s.stationCode, s.newCategory);
+                      return catLabel && catLabel !== '-' ? (
+                        <span className="text-[10px] text-slate-400 bg-slate-900 border border-slate-700/60 px-2 py-0.5 rounded shrink-0">
+                          {catLabel}
+                        </span>
+                      ) : null;
+                    })()}
                   </button>
                 ))}
               </div>

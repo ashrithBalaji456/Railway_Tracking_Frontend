@@ -31,6 +31,7 @@ import {
   loadNearbyConnectionsForRoute,
   type RouteNearbyConnections,
 } from '../utils/metroNearbyTransit';
+import { openGoogleMapsDirections, setCachedUserGps } from '../utils/googleMapsLinks';
 import MetroNetworkMap, { type LiveMetroRiderMarker } from '../components/MetroNetworkMap';
 import {
   ensureNativeLocationPermission,
@@ -57,7 +58,7 @@ export interface ActiveMetroRidePayload {
 }
 
 const STATION_ROW_HEIGHT_BASE_PX = 82;
-const STATION_ROW_HEIGHT_WITH_NEARBY_PX = 114;
+const STATION_ROW_HEIGHT_WITH_NEARBY_PX = 118;
 
 function playMetroAlertChime(urgent = false) {
   try {
@@ -385,6 +386,7 @@ export default function MetroTrackingPage() {
       if (!leg) return;
 
       setRawGps({ lat, lng });
+      setCachedUserGps(lat, lng);
 
       // Snap continuously onto current leg segments
       const snap = snapGpsToMetroRoute(coordsMap, leg, lat, lng, stopIndexRef.current);
@@ -1374,31 +1376,67 @@ export default function MetroTrackingPage() {
 
                           {stopConn &&
                             (stopConn.railStations.length > 0 || stopConn.busStops.length > 0) && (
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                                {stopConn.railStations.slice(0, 1).map((rail) => (
-                                  <button
+                              <div className="flex items-center gap-1.5 mt-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                                {stopConn.railStations.map((rail) => (
+                                  <div
                                     key={rail.code}
-                                    type="button"
-                                    onClick={() => navigate(`/stations?code=${rail.code}`)}
-                                    title={`View ${rail.name} (${rail.code}) trains`}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/30 border border-sky-500/35 text-sky-300 text-[10px] font-bold cursor-pointer max-w-full"
+                                    className="inline-flex items-center rounded-md bg-sky-500/15 border border-sky-400/45 overflow-hidden shrink-0"
                                   >
-                                    <Train className="w-2.5 h-2.5 shrink-0" />
-                                    <span className="truncate">
-                                      {rail.name} ({rail.code}) · {rail.distanceM}m
-                                    </span>
-                                  </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => navigate(`/stations?code=${rail.code}`)}
+                                      title={`View ${rail.name} (${rail.code}) trains`}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-sky-500/30 text-sky-200 text-[10px] font-bold cursor-pointer"
+                                    >
+                                      <Train className="w-2.5 h-2.5 shrink-0" />
+                                      <span className="whitespace-nowrap">
+                                        {rail.name} ({rail.code}) · {rail.distanceM}m
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openGoogleMapsDirections({
+                                          originLat: rawGps?.lat,
+                                          originLng: rawGps?.lng,
+                                          destLat: rail.lat,
+                                          destLng: rail.lng,
+                                          destLabel: `${rail.name} Railway Station (${rail.code})`,
+                                        })
+                                      }
+                                      title={`Google Maps directions to ${rail.name} (${rail.code})`}
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-emerald-500/20 hover:bg-emerald-500/35 border-l border-sky-400/35 text-emerald-200 text-[10px] font-extrabold cursor-pointer"
+                                    >
+                                      <Navigation className="w-2.5 h-2.5" />
+                                      <span>Maps</span>
+                                    </button>
+                                  </div>
                                 ))}
-                                {stopConn.busStops.slice(0, 1).map((bus) => (
-                                  <span
+                                {stopConn.busStops.map((bus) => (
+                                  <button
                                     key={bus.id}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[10px] font-semibold max-w-full"
+                                    type="button"
+                                    onClick={() =>
+                                      openGoogleMapsDirections({
+                                        originLat: rawGps?.lat,
+                                        originLng: rawGps?.lng,
+                                        destLat: bus.lat,
+                                        destLng: bus.lng,
+                                        destLabel: `${bus.name} Bus Stop, ${city?.city || ''}`,
+                                      })
+                                    }
+                                    title={`Google Maps directions to ${bus.name}`}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[10px] font-semibold cursor-pointer shrink-0 transition"
                                   >
                                     <Bus className="w-2.5 h-2.5 text-amber-400 shrink-0" />
-                                    <span className="truncate">
+                                    <span className="whitespace-nowrap">
                                       {bus.name} · {bus.distanceM}m
                                     </span>
-                                  </span>
+                                    <span className="inline-flex items-center gap-0.5 pl-1 border-l border-amber-400/35 text-emerald-300 font-extrabold">
+                                      <Navigation className="w-2.5 h-2.5" />
+                                      <span>Maps</span>
+                                    </span>
+                                  </button>
                                 ))}
                               </div>
                             )}

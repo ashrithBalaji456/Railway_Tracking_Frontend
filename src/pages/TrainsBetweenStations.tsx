@@ -5,8 +5,10 @@ import api from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 import { translateName } from '../utils/transliteration';
 import { searchHistoryService } from '../services/searchHistoryService';
-import { isBacktrackingRoute, getStationDistanceKm } from '../utils/stationClusters';
+import { isBacktrackingRoute, getStationDistanceKm, getStationCoords } from '../utils/stationClusters';
 import { searchStationsFast, TOTAL_STATIONS_COUNT } from '../utils/stationSearchHelper';
+import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
+import NearbyStationsPanel from '../components/NearbyStationsPanel';
 
 export default function TrainsBetweenStations() {
   const { language } = useLanguage();
@@ -366,6 +368,7 @@ export default function TrainsBetweenStations() {
   // Toggle Search Nearby helper
   const handleToggleNearby = (checked: boolean) => {
     setSearchNearby(checked);
+    if (checked) primeUserGpsLocation();
     const src = selectedSource?.stationCode || searchParams.get('source');
     const dst = selectedDest?.stationCode || searchParams.get('destination');
     if (src && dst) {
@@ -1021,6 +1024,19 @@ export default function TrainsBetweenStations() {
         </div>
       )}
 
+      {/* Highlighted Nearby Stations with per-station Google Maps Directions */}
+      {!loading && searched && (
+        <NearbyStationsPanel
+          nearbyActive={searchNearby}
+          sourceCode={selectedSource?.stationCode || searchParams.get('source') || undefined}
+          sourceName={selectedSource?.stationName}
+          destCode={selectedDest?.stationCode || searchParams.get('destination') || undefined}
+          destName={selectedDest?.stationName}
+          journeys={trains}
+          translateStation={(n) => translateName(n, language)}
+        />
+      )}
+
       {/* Category Pills Filter Row (Matching screenshot) */}
       {activeRouteTrains.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
@@ -1093,7 +1109,27 @@ export default function TrainsBetweenStations() {
                             <span className="text-[11px] text-slate-300 font-semibold">{formatTimeToAMPM(t.originDepartureTime)} → {formatTimeToAMPM(t.transferArrivalTime)}</span>
                           </div>
                           <div className="flex items-center justify-between text-[11px] text-slate-400">
-                            <span>{t.originStationCode} → {t.transferStationCode}</span>
+                            <span className="inline-flex items-center gap-1.5 flex-wrap">
+                              <span>{t.originStationCode} → {t.transferStationCode}</span>
+                              {selectedSource?.stationCode && t.originStationCode !== selectedSource.stationCode && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const c = getStationCoords(t.originStationCode);
+                                    openGoogleMapsDirections({
+                                      destLat: c?.lat,
+                                      destLng: c?.lng,
+                                      destLabel: `${t.originStationName || t.originStationCode} Railway Station (${t.originStationCode}), India`,
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-0.5 text-[9px] font-bold bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 border border-sky-400/50 px-1.5 py-0.5 rounded cursor-pointer"
+                                  title={`Open Google Maps directions to ${t.originStationCode}`}
+                                >
+                                  <Navigation className="w-2.5 h-2.5" />
+                                  Nearby · Maps
+                                </button>
+                              )}
+                            </span>
                             <span>{formatDistanceKm(t.firstLegDistanceKm)}</span>
                           </div>
                         </div>
@@ -1111,7 +1147,27 @@ export default function TrainsBetweenStations() {
                             <span className="text-[11px] text-slate-300 font-semibold">{formatTimeToAMPM(t.transferDepartureTime)} → {formatTimeToAMPM(t.destinationArrivalTime)}</span>
                           </div>
                           <div className="flex items-center justify-between text-[11px] text-slate-400">
-                            <span>{t.transferStationCode} → {t.destinationStationCode}</span>
+                            <span className="inline-flex items-center gap-1.5 flex-wrap">
+                              <span>{t.transferStationCode} → {t.destinationStationCode}</span>
+                              {selectedDest?.stationCode && t.destinationStationCode !== selectedDest.stationCode && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const c = getStationCoords(t.destinationStationCode);
+                                    openGoogleMapsDirections({
+                                      destLat: c?.lat,
+                                      destLng: c?.lng,
+                                      destLabel: `${t.destinationStationName || t.destinationStationCode} Railway Station (${t.destinationStationCode}), India`,
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-0.5 text-[9px] font-bold bg-purple-500/20 hover:bg-purple-500/35 text-purple-200 border border-purple-400/50 px-1.5 py-0.5 rounded cursor-pointer"
+                                  title={`Open Google Maps directions to ${t.destinationStationCode}`}
+                                >
+                                  <Navigation className="w-2.5 h-2.5" />
+                                  Nearby · Maps
+                                </button>
+                              )}
+                            </span>
                             <span>{formatDistanceKm(t.secondLegDistanceKm)}</span>
                           </div>
                         </div>
@@ -1193,9 +1249,22 @@ export default function TrainsBetweenStations() {
                               {t.originStationCode}
                             </span>
                             {selectedSource?.stationCode && t.originStationCode !== selectedSource.stationCode && (
-                              <span className="text-[9px] font-semibold bg-blue-500/20 text-blue-300 border border-blue-500/30 px-1 py-0.2 rounded">
-                                Nearby
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const c = getStationCoords(t.originStationCode);
+                                  openGoogleMapsDirections({
+                                    destLat: c?.lat,
+                                    destLng: c?.lng,
+                                    destLabel: `${t.originStationName || t.originStationCode} Railway Station (${t.originStationCode}), India`,
+                                  });
+                                }}
+                                title={`Open Google Maps directions to ${t.originStationName || t.originStationCode} (${t.originStationCode})`}
+                                className="inline-flex items-center gap-0.5 text-[9px] font-bold bg-sky-500/25 hover:bg-sky-500/40 text-sky-200 border border-sky-400/60 px-1.5 py-0.5 rounded cursor-pointer transition"
+                              >
+                                <Navigation className="w-2.5 h-2.5" />
+                                <span>Nearby</span>
+                              </button>
                             )}
                           </div>
                           <div className="text-[11px] text-slate-400 truncate max-w-[100px]">
@@ -1225,9 +1294,22 @@ export default function TrainsBetweenStations() {
                           </div>
                           <div className="flex items-center justify-end gap-1.5 mt-0.5">
                             {selectedDest?.stationCode && t.destinationStationCode !== selectedDest.stationCode && (
-                              <span className="text-[9px] font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30 px-1 py-0.2 rounded">
-                                Nearby
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const c = getStationCoords(t.destinationStationCode);
+                                  openGoogleMapsDirections({
+                                    destLat: c?.lat,
+                                    destLng: c?.lng,
+                                    destLabel: `${t.destinationStationName || t.destinationStationCode} Railway Station (${t.destinationStationCode}), India`,
+                                  });
+                                }}
+                                title={`Open Google Maps directions to ${t.destinationStationName || t.destinationStationCode} (${t.destinationStationCode})`}
+                                className="inline-flex items-center gap-0.5 text-[9px] font-bold bg-purple-500/25 hover:bg-purple-500/40 text-purple-200 border border-purple-400/60 px-1.5 py-0.5 rounded cursor-pointer transition"
+                              >
+                                <Navigation className="w-2.5 h-2.5" />
+                                <span>Nearby</span>
+                              </button>
                             )}
                             <span className="font-bold text-slate-300 text-xs">
                               {t.destinationStationCode}
