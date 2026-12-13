@@ -568,6 +568,18 @@ export default function StationExplorer() {
     setShowStationDrop(false);
   };
 
+  const formatEndpointLabel = (endpoint: { name?: string; code?: string } | null | undefined) => {
+    const rawName = (endpoint?.name || '').trim();
+    const rawCode = (endpoint?.code || '').trim();
+    if (!rawName) return rawCode;
+    if (!rawCode) return rawName;
+    if (rawName.toLowerCase() === rawCode.toLowerCase()) return rawName;
+    if (rawName.toLowerCase().endsWith(`(${rawCode.toLowerCase()})`)) return rawName;
+    if (rawCode.includes('(') && rawName.includes('(')) return rawName;
+    if (rawCode.includes('(')) return rawCode;
+    return `${rawName} (${rawCode})`;
+  };
+
   const renderLiveStatusBadge = (trainOrStatus: any) => {
     let s = typeof trainOrStatus === 'string' ? trainOrStatus : (trainOrStatus?.liveStatus || 'SCHEDULED');
     const actDep = typeof trainOrStatus === 'object' && trainOrStatus !== null ? trainOrStatus.actualDeparture : null;
@@ -582,15 +594,15 @@ export default function StationExplorer() {
       const depWindow = getDepartedWindowInfo(actDep, 20);
       if (depWindow.isWithinWindow) {
         return (
-          <span className="inline-flex items-center text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-500/60 uppercase tracking-wider shadow-sm shadow-red-950/50">
+          <span className="inline-flex items-center text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-500/60 uppercase tracking-wide shadow-sm shadow-red-950/50">
             <span className="h-1.5 w-1.5 rounded-full bg-red-500 mr-1.5 animate-pulse"></span>
             DEPARTED{depWindow.formattedElapsed ? ` • ${depWindow.formattedElapsed}` : ''}
           </span>
         );
       }
       return (
-        <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900/80 text-slate-400 border border-slate-700/60 uppercase tracking-wider">
-          <Check className="h-2.5 w-2.5 mr-1 text-slate-400" />
+        <span className="inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-900/80 text-slate-400 border border-slate-700/60 uppercase tracking-wide">
+          <Check className="h-3 w-3 mr-1 text-slate-400" />
           DEPARTED
         </span>
       );
@@ -608,14 +620,14 @@ export default function StationExplorer() {
         : null;
       if (isPassThrough) {
         return (
-          <span className="inline-flex items-center text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-950/80 text-amber-300 border border-amber-500/50 uppercase tracking-wider shadow-sm">
+          <span className="inline-flex items-center text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-amber-950/80 text-amber-300 border border-amber-500/50 uppercase tracking-wide shadow-sm">
             <span className="h-1.5 w-1.5 rounded-full bg-amber-400 mr-1.5 animate-pulse"></span>
             HALTED (NON-STOP){haltElapsed ? ` • ${haltElapsed}` : ''}
           </span>
         );
       }
       return (
-        <span className="inline-flex items-center text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/40 uppercase tracking-wider shadow-sm">
+        <span className="inline-flex items-center text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/40 uppercase tracking-wide shadow-sm">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span>
           AT STATION{haltElapsed ? ` • ${haltElapsed}` : ''}
         </span>
@@ -623,15 +635,15 @@ export default function StationExplorer() {
     }
     if (norm === 'DEPARTED') {
       return (
-        <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900/80 text-slate-400 border border-slate-700/60 uppercase tracking-wider">
-          <Check className="h-2.5 w-2.5 mr-1 text-slate-400" />
+        <span className="inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-900/80 text-slate-400 border border-slate-700/60 uppercase tracking-wide">
+          <Check className="h-3 w-3 mr-1 text-slate-400" />
           DEPARTED
         </span>
       );
     }
     if (norm === 'UPCOMING') {
       return (
-        <span className="inline-flex items-center text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-sky-950/70 text-sky-300 border border-sky-500/40 uppercase tracking-wider shadow-sm">
+        <span className="inline-flex items-center text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-sky-950/70 text-sky-300 border border-sky-500/40 uppercase tracking-wide shadow-sm">
           <span className="h-1.5 w-1.5 rounded-full bg-sky-400 mr-1.5 animate-pulse"></span>
           UPCOMING
         </span>
@@ -639,13 +651,13 @@ export default function StationExplorer() {
     }
     if (norm === 'SCHEDULED' || norm === 'NOT STARTED') {
       return (
-        <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900 text-slate-300 border border-slate-700 uppercase tracking-wider">
+        <span className="inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-900 text-slate-300 border border-slate-700 uppercase tracking-wide">
           SCHEDULED
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-950/40 text-amber-300 border border-amber-800/40 uppercase tracking-wider">
+      <span className="inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-950/40 text-amber-300 border border-amber-800/40 uppercase tracking-wide">
         STATUS UNAVAILABLE
       </span>
     );
@@ -679,7 +691,7 @@ export default function StationExplorer() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-4 sm:space-y-6">
+    <div className="max-w-6xl mx-auto -mx-2 sm:mx-auto px-0 sm:px-4 py-2 sm:py-8 space-y-3 sm:space-y-6">
       {/* Back to previous page button */}
       <div className="flex items-center justify-between">
         <button
@@ -864,7 +876,7 @@ export default function StationExplorer() {
 
 
           {/* Filters & Board List */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg">
+          <div className="bg-slate-900 border-y sm:border border-slate-800 rounded-none sm:rounded-xl overflow-hidden shadow-lg">
             {/* Board Mode Switcher */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 border-b border-slate-800 bg-slate-950/70 p-2">
               <button
@@ -1356,9 +1368,9 @@ export default function StationExplorer() {
                       }
 
                       return (
-                        <div key={`${t.trainNumber}-${idx}`} className="p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 hover:bg-slate-850/40 transition-colors animate-fade-in">
+                        <div key={`${t.trainNumber}-${idx}`} className="px-3 py-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 hover:bg-slate-850/40 transition-colors animate-fade-in">
                           {/* Left Column: Time & Train Info */}
-                          <div className="flex items-start space-x-4">
+                          <div className="flex items-start space-x-3 sm:space-x-4 min-w-0 flex-1">
                             <div className="text-left shrink-0 pt-0.5">
                               <div className="flex flex-col items-start">
                                 {dateBadge && (
@@ -1371,17 +1383,17 @@ export default function StationExplorer() {
                               <span className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">Expected</span>
                             </div>
 
-                            <div className="space-y-1">
+                            <div className="space-y-1 min-w-0 flex-1">
                               <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                                 <span className="font-bold text-indigo-400 text-sm">{t.trainNumber}</span>
                                 <h4 className="font-bold text-slate-100 text-sm sm:text-base">{t.trainName}</h4>
                                 <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded uppercase font-bold border border-slate-700">{t.trainType}</span>
                               </div>
 
-                              <div className="flex items-center space-x-2 text-xs text-slate-400">
-                                <span className="font-semibold">{t.source.name} ({t.source.code})</span>
-                                <ArrowRight className="h-3 w-3 text-slate-650" />
-                                <span className="font-semibold">{t.destination.name} ({t.destination.code})</span>
+                              <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-xs text-slate-400">
+                                <span className="font-semibold">{formatEndpointLabel(t.source)}</span>
+                                <ArrowRight className="h-3 w-3 text-slate-650 shrink-0" />
+                                <span className="font-semibold">{formatEndpointLabel(t.destination)}</span>
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5 mt-1">
                                 {parseRunningDays(t.runningDays).length === 7 ? (
@@ -1401,29 +1413,26 @@ export default function StationExplorer() {
                                 )}
                               </div>
 
-                              <div className="pt-1 flex items-center space-x-2 text-xs flex-wrap gap-y-1">
+                              <div className="pt-1 flex items-center flex-wrap gap-2 text-xs">
                                 {isStopping ? (
                                   <span className="inline-flex items-center text-emerald-400 font-bold">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
                                     🟢 STOPS HERE
                                   </span>
                                 ) : (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED') ? (
-                                  <>
-                                    <span className="inline-flex items-center text-amber-400 font-bold">
-                                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400 mr-1.5 animate-pulse"></span>
-                                      ⚠️ UNSCHEDULED HALT • NON-STOP
-                                    </span>
-                                    <span className="text-amber-300/75">(Halted temporarily due to crossing/signal)</span>
-                                  </>
+                                  <span className="inline-flex items-center text-amber-400 font-bold">
+                                    ⚠️ UNSCHEDULED HALT • NON-STOP
+                                  </span>
                                 ) : (
-                                  <>
-                                    <span className="inline-flex items-center text-sky-400 font-bold">
-                                      <span className="h-1.5 w-1.5 rounded-full bg-sky-500 mr-1.5 animate-pulse"></span>
-                                      🔵 PASSES THROUGH
-                                    </span>
-                                    <span className="text-slate-500">(Passes through without a scheduled halt)</span>
-                                  </>
+                                  <span className="inline-flex items-center text-sky-400 font-bold">
+                                    🔵 PASSES THROUGH
+                                  </span>
                                 )}
+                                {renderLiveStatusBadge(t)}
+                                {!isStopping && (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED') ? (
+                                  <span className="text-amber-300/75 w-full sm:w-auto">(Halted temporarily due to crossing/signal)</span>
+                                ) : !isStopping ? (
+                                  <span className="text-slate-500 w-full sm:w-auto">(Passes through without a scheduled halt)</span>
+                                ) : null}
                               </div>
                             </div>
                           </div>
@@ -1481,14 +1490,13 @@ export default function StationExplorer() {
                                 </div>
                               )}
 
-                              <div className="flex items-center gap-2 mt-1 sm:justify-end flex-wrap">
-                                {delayVal !== null && delayVal !== undefined && t.liveStatus !== 'SCHEDULED' ? (
+                              {delayVal !== null && delayVal !== undefined && t.liveStatus !== 'SCHEDULED' && (
+                                <div className="flex items-center gap-2 mt-1 sm:justify-end flex-wrap">
                                   <span className={`text-xs font-bold px-2 py-0.5 rounded ${delayVal > 0 ? 'bg-amber-950/40 text-amber-400 border border-amber-900/30' : 'bg-emerald-950/40 text-emerald-400 border border-emerald-900/30'}`}>
                                     {formattedDelay}
                                   </span>
-                                ) : null}
-                                {renderLiveStatusBadge(t)}
-                              </div>
+                                </div>
+                              )}
                             </div>
 
                             <div className="flex items-center space-x-3 shrink-0">
