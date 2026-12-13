@@ -63,6 +63,7 @@ export default function StationExplorer() {
   const [weather, setWeather] = useState<{ temperature: number; windspeed: number; weathercode: number } | null>(null);
   const [selectedGastronomyCode, setSelectedGastronomyCode] = useState<string | null>(null);
   const [liveHours, setLiveHours] = useState(4);
+  const [showDepartedOnLive, setShowDepartedOnLive] = useState(true);
   const latestRequestedHoursRef = useRef<number>(4);
   const liveRequestSeqRef = useRef<number>(0);
   const [liveData, setLiveData] = useState<any>(null);
@@ -571,23 +572,22 @@ export default function StationExplorer() {
     let s = typeof trainOrStatus === 'string' ? trainOrStatus : (trainOrStatus?.liveStatus || 'SCHEDULED');
     const actDep = typeof trainOrStatus === 'object' && trainOrStatus !== null ? trainOrStatus.actualDeparture : null;
     const actArr = typeof trainOrStatus === 'object' && trainOrStatus !== null ? trainOrStatus.actualArrival : null;
+    const isPassThrough = typeof trainOrStatus === 'object' && trainOrStatus !== null && trainOrStatus.passType === 'PASS_THROUGH';
 
     let norm = (s || '').toUpperCase().replace('_', ' ');
     const isDepartedStatus = norm === 'DEPARTED';
 
-    // Check confirmed actual departure for temporary 7-minute window
+    // Check confirmed actual departure for 20-minute recently departed window
     if (isDepartedStatus && actDep && typeof actDep === 'string' && actDep.trim() !== '') {
-      const depWindow = getDepartedWindowInfo(actDep, 7);
+      const depWindow = getDepartedWindowInfo(actDep, 20);
       if (depWindow.isWithinWindow) {
-        // Prominent temporary red DEPARTED badge for 7 minutes after confirmed departure
         return (
           <span className="inline-flex items-center text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-500/60 uppercase tracking-wider shadow-sm shadow-red-950/50">
             <span className="h-1.5 w-1.5 rounded-full bg-red-500 mr-1.5 animate-pulse"></span>
-            DEPARTED
+            DEPARTED{depWindow.formattedElapsed ? ` • ${depWindow.formattedElapsed}` : ''}
           </span>
         );
       }
-      // After 7 minutes: remove temporary red badge and transition to standard post-departure status
       return (
         <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900/80 text-slate-400 border border-slate-700/60 uppercase tracking-wider">
           <Check className="h-2.5 w-2.5 mr-1 text-slate-400" />
@@ -602,10 +602,22 @@ export default function StationExplorer() {
     }
 
     if (norm === 'ARRIVED' || norm === 'AT STATION') {
+      const arrWindow = actArr ? getDepartedWindowInfo(actArr, 180) : null;
+      const haltElapsed = arrWindow && arrWindow.elapsedMinutes !== null && arrWindow.elapsedMinutes >= 0
+        ? `${arrWindow.elapsedMinutes}m`
+        : null;
+      if (isPassThrough) {
+        return (
+          <span className="inline-flex items-center text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-950/80 text-amber-300 border border-amber-500/50 uppercase tracking-wider shadow-sm">
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-400 mr-1.5 animate-pulse"></span>
+            HALTED (NON-STOP){haltElapsed ? ` • ${haltElapsed}` : ''}
+          </span>
+        );
+      }
       return (
         <span className="inline-flex items-center text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/40 uppercase tracking-wider shadow-sm">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span>
-          ARRIVED
+          AT STATION{haltElapsed ? ` • ${haltElapsed}` : ''}
         </span>
       );
     }
@@ -1129,11 +1141,37 @@ export default function StationExplorer() {
                     <div className="flex items-center gap-2.5 flex-wrap">
                       <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
                       <h3 className="font-bold text-slate-200">Trains Arriving / Passing Through</h3>
-                      {!liveLoading && liveData?.trains && liveData.window?.hours === liveHours && (
-                        <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-indigo-950/60 text-indigo-300 border border-indigo-500/30">
-                          {liveData.trains.length} {liveData.trains.length === 1 ? 'Train' : 'Trains'}
-                        </span>
-                      )}
+                      {!liveLoading && liveData?.trains && liveData.window?.hours === liveHours && (() => {
+                        const allLive = liveData.trains;
+                        const atStationCount = allLive.filter((tr: any) => tr.liveStatus === 'AT_STATION' || tr.liveStatus === 'ARRIVED').length;
+                        const departedCount = allLive.filter((tr: any) => tr.liveStatus === 'DEPARTED').length;
+                        return (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-indigo-950/60 text-indigo-300 border border-indigo-500/30">
+                              {allLive.length} {allLive.length === 1 ? 'Train' : 'Trains'}
+                            </span>
+                            {atStationCount > 0 && (
+                              <span className="text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-emerald-950/60 text-emerald-300 border border-emerald-500/30">
+                                {atStationCount} At Station
+                              </span>
+                            )}
+                            {departedCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setShowDepartedOnLive((prev) => !prev)}
+                                className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border transition-all cursor-pointer ${
+                                  showDepartedOnLive
+                                    ? 'bg-red-950/60 text-red-300 border-red-500/40 hover:bg-red-900/50'
+                                    : 'bg-slate-900/70 text-slate-400 border-slate-700/60 hover:text-slate-200'
+                                }`}
+                                title="Toggle recently departed trains (last 20 mins)"
+                              >
+                                {showDepartedOnLive ? `Departed (20m): ${departedCount}` : `Show Departed (${departedCount})`}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center space-x-3 text-xs text-slate-500 flex-wrap">
                       {!liveLoading && liveData && liveData.window && liveData.window.hours === liveHours && (
@@ -1237,7 +1275,9 @@ export default function StationExplorer() {
                   </div>
                 ) : liveData && liveData.trains && liveData.trains.length > 0 ? (
                   <div className="divide-y divide-slate-800/60">
-                    {liveData.trains.map((t: any, idx: number) => {
+                    {liveData.trains
+                      .filter((t: any) => showDepartedOnLive || t.liveStatus !== 'DEPARTED')
+                      .map((t: any, idx: number) => {
                       const isStopping = t.passType === 'STOPPING';
                       const delayVal = t.delayMinutes;
                       const formattedDelay = formatDelay(delayVal);
@@ -1361,20 +1401,28 @@ export default function StationExplorer() {
                                 )}
                               </div>
 
-                              <div className="pt-1 flex items-center space-x-2 text-xs">
+                              <div className="pt-1 flex items-center space-x-2 text-xs flex-wrap gap-y-1">
                                 {isStopping ? (
                                   <span className="inline-flex items-center text-emerald-400 font-bold">
                                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
                                     🟢 STOPS HERE
                                   </span>
+                                ) : (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED') ? (
+                                  <>
+                                    <span className="inline-flex items-center text-amber-400 font-bold">
+                                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400 mr-1.5 animate-pulse"></span>
+                                      ⚠️ UNSCHEDULED HALT • NON-STOP
+                                    </span>
+                                    <span className="text-amber-300/75">(Halted temporarily due to crossing/signal)</span>
+                                  </>
                                 ) : (
-                                  <span className="inline-flex items-center text-sky-400 font-bold">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-sky-500 mr-1.5 animate-pulse"></span>
-                                    🔵 PASSES THROUGH
-                                  </span>
-                                )}
-                                {!isStopping && (
-                                  <span className="text-slate-500">(Passes through without a scheduled halt)</span>
+                                  <>
+                                    <span className="inline-flex items-center text-sky-400 font-bold">
+                                      <span className="h-1.5 w-1.5 rounded-full bg-sky-500 mr-1.5 animate-pulse"></span>
+                                      🔵 PASSES THROUGH
+                                    </span>
+                                    <span className="text-slate-500">(Passes through without a scheduled halt)</span>
+                                  </>
                                 )}
                               </div>
                             </div>
