@@ -13,6 +13,7 @@ import { getDepartedWindowInfo, formatTimeForDisplay } from '../utils/liveStatus
 import { X, Mail, Send, MessageSquare } from 'lucide-react';
 import whatsappShareService from '../utils/whatsappShareService';
 import { getStationCategory, getStationCoords } from '../utils/stationClusters';
+import { searchStationsFast, mergeAndRankStationResults } from '../utils/stationSearchHelper';
 import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
 
 interface CachedTimetable {
@@ -281,25 +282,33 @@ export default function StationExplorer() {
     }
   };
 
-  // Debounced Station Search
+  // Debounced Station Search with stale-request guard & exact-match ranking
   useEffect(() => {
-    if (stationQuery.trim().length < 2) {
+    let cancelled = false;
+    const trimmed = stationQuery.trim();
+    if (trimmed.length < 2) {
       setStationsList([]);
       return;
     }
 
+    setStationsList(searchStationsFast(trimmed, 25));
+
     const delayDebounce = setTimeout(async () => {
       try {
-        const response: any = await api.get(`/api/v1/stations?query=${stationQuery}`);
+        const response: any = await api.get(`/api/v1/stations?query=${encodeURIComponent(trimmed)}`);
+        if (cancelled) return;
         if (response.success && response.data) {
-          setStationsList(response.data);
+          setStationsList(mergeAndRankStationResults(response.data, trimmed, 25));
         }
       } catch (err) {
-        console.error('Error fetching stations', err);
+        if (!cancelled) console.error('Error fetching stations', err);
       }
     }, 300);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [stationQuery]);
 
   // Load Station Details and Trains (Cache-First + In-Flight Deduplication)

@@ -50,6 +50,65 @@ export default function DisruptionsPage() {
   const [alertModalOpen, setAlertModalOpen] = useState<boolean>(false);
   const [alertException, setAlertException] = useState<TrainException | null>(null);
 
+  const getIstDateString = (offsetDays = 0) => {
+    const d = new Date(Date.now() + offsetDays * 86400000);
+    return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  };
+
+  const formatRakeStartInfo = (rawStartDate?: string | null) => {
+    if (!rawStartDate || typeof rawStartDate !== 'string') return null;
+    const clean = rawStartDate.trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+
+    const todayStr = getIstDateString(0);
+    const yesterdayStr = getIstDateString(-1);
+    const tomorrowStr = getIstDateString(1);
+
+    const parsed = new Date(`${clean}T00:00:00+05:30`);
+    const shortDate = isNaN(parsed.getTime())
+      ? clean
+      : parsed.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+
+    if (clean === todayStr) {
+      return {
+        label: `Train started Today (${shortDate})`,
+        isMultiDay: false,
+        tone: 'today' as const,
+      };
+    }
+    if (clean === yesterdayStr) {
+      return {
+        label: `Train started Yesterday (${shortDate})`,
+        isMultiDay: true,
+        tone: 'past' as const,
+      };
+    }
+    if (clean === tomorrowStr) {
+      return {
+        label: `Starts Tomorrow (${shortDate})`,
+        isMultiDay: true,
+        tone: 'future' as const,
+      };
+    }
+
+    const todayMidnight = new Date(`${todayStr}T00:00:00+05:30`).getTime();
+    const startMidnight = parsed.getTime();
+    const diffDays = Math.round((todayMidnight - startMidnight) / 86400000);
+
+    if (diffDays > 1) {
+      return {
+        label: `Train started ${shortDate} (${diffDays} days ago)`,
+        isMultiDay: true,
+        tone: 'past' as const,
+      };
+    }
+    return {
+      label: `Train starts ${shortDate}`,
+      isMultiDay: true,
+      tone: 'future' as const,
+    };
+  };
+
   const handleOpenAlertModal = (ex: TrainException) => {
     setAlertException(ex);
     setAlertModalOpen(true);
@@ -152,27 +211,28 @@ export default function DisruptionsPage() {
     };
   };
 
-  // Derive counts dynamically so cards are accurate both for Today and selected archive dates
-  const useSummary = !selectedDate && Boolean(summary);
-  const partiallyCancelledCount = useSummary && summary?.partiallyCancelled != null
+  // Derive counts directly from the active list so KPI cards always match both the displayed trains
+  // and Today vs explicit today-date selection (only fall back to summary if list is empty).
+  const useSummaryFallback = exceptions.length === 0 && !loading && !selectedDate && Boolean(summary);
+  const partiallyCancelledCount = useSummaryFallback && summary?.partiallyCancelled != null
     ? summary.partiallyCancelled
     : exceptions.filter((e) => getExceptionClassification(e).isPartial).length;
 
-  const cancelledCount = useSummary && summary?.cancelled != null
+  const cancelledCount = useSummaryFallback && summary?.cancelled != null
     ? summary.cancelled
     : exceptions.filter((e) => getExceptionClassification(e).isCancelled).length;
 
-  const divertedCount = useSummary && summary?.diverted != null
+  const divertedCount = useSummaryFallback && summary?.diverted != null
     ? summary.diverted
     : exceptions.filter((e) => getExceptionClassification(e).isDiverted).length;
 
-  const rescheduledCount = useSummary && summary?.rescheduled != null
+  const rescheduledCount = useSummaryFallback && summary?.rescheduled != null
     ? summary.rescheduled
     : exceptions.filter((e) => getExceptionClassification(e).isRescheduled).length;
 
-  const totalCount = useSummary && summary?.total != null && summary.total > 0
+  const totalCount = useSummaryFallback && summary?.total != null && summary.total > 0
     ? summary.total
-    : (exceptions.length || (cancelledCount + partiallyCancelledCount + divertedCount + rescheduledCount));
+    : exceptions.length;
 
   const filteredExceptions = exceptions.filter((item) => {
     // 1. Tab / Category Filter (handled instantaneously in-memory)
@@ -574,12 +634,21 @@ export default function DisruptionsPage() {
               aria-label="Filter disruptions by archived date"
               className="px-3 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-slate-900 text-slate-200 border border-slate-800 shadow-sm outline-none cursor-pointer"
             >
-              <option value="">Today (Live / Cached)</option>
-              {archivedDates.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
+              <option value="">Today (All Active Now)</option>
+              {archivedDates.map((d) => {
+                const todayStr = getIstDateString(0);
+                const yesterdayStr = getIstDateString(-1);
+                const label = d === todayStr
+                  ? `${d} (Started Today)`
+                  : d === yesterdayStr
+                    ? `${d} (Started Yesterday)`
+                    : d;
+                return (
+                  <option key={d} value={d}>
+                    {label}
+                  </option>
+                );
+              })}
             </select>
           )}
           {lastSyncedAt && !loading && (
@@ -594,6 +663,11 @@ export default function DisruptionsPage() {
             onClick={() => {
               fetchSummary(true);
               fetchExceptions(true, selectedDate);
+              getDisruptionDates()
+                .then((res: any) => {
+                  if (Array.isArray(res?.data)) setArchivedDates(res.data);
+                })
+                .catch(() => {});
             }}
             disabled={loading}
             className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 shadow-sm transition cursor-pointer"
@@ -641,11 +715,20 @@ export default function DisruptionsPage() {
           <div className="text-2xl sm:text-3xl font-black text-orange-300 mt-1">
             {loading ? '...' : partiallyCancelledCount}
           </div>
-          {useSummary && ((summary?.partialSource ?? 0) > 0 || (summary?.partialDestination ?? 0) > 0) && (
-            <div className="text-[10px] text-orange-300/75 font-semibold mt-0.5">
-              {summary?.partialSource ?? 0} Starts Late • {summary?.partialDestination ?? 0} Ends Early
-            </div>
-          )}
+          {!loading && (() => {
+            const startsLateCount = useSummaryFallback && summary?.partialSource != null
+              ? summary.partialSource
+              : exceptions.filter((e) => getExceptionClassification(e).isShortOriginated).length;
+            const endsEarlyCount = useSummaryFallback && summary?.partialDestination != null
+              ? summary.partialDestination
+              : exceptions.filter((e) => getExceptionClassification(e).isShortTerminated).length;
+            if (startsLateCount === 0 && endsEarlyCount === 0) return null;
+            return (
+              <div className="text-[10px] text-orange-300/75 font-semibold mt-0.5">
+                {startsLateCount} Starts Late • {endsEarlyCount} Ends Early
+              </div>
+            );
+          })()}
         </button>
         <button
           type="button"
@@ -823,6 +906,23 @@ export default function DisruptionsPage() {
 
                   {/* Body Content */}
                   <div className="p-4 space-y-3.5">
+                    {(() => {
+                      const rakeInfo = formatRakeStartInfo(ex.startDate);
+                      if (!rakeInfo) return null;
+                      const pillStyle =
+                        rakeInfo.tone === 'past'
+                          ? 'bg-amber-950/60 border-amber-500/45 text-amber-200'
+                          : rakeInfo.tone === 'future'
+                            ? 'bg-sky-950/60 border-sky-500/40 text-sky-200'
+                            : 'bg-slate-800/80 border-slate-700/80 text-slate-200';
+                      return (
+                        <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${pillStyle}`}>
+                          <Calendar className="w-3.5 h-3.5 shrink-0" />
+                          <span>{rakeInfo.label}</span>
+                        </div>
+                      );
+                    })()}
+
                     {/* Origin to Destination Route Banner */}
                     <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3 flex items-center justify-between text-xs">
                       <div className="flex-1 min-w-0">

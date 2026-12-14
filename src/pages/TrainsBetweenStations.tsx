@@ -6,7 +6,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { translateName } from '../utils/transliteration';
 import { searchHistoryService } from '../services/searchHistoryService';
 import { isBacktrackingRoute, getStationDistanceKm, getStationCoords } from '../utils/stationClusters';
-import { searchStationsFast, TOTAL_STATIONS_COUNT } from '../utils/stationSearchHelper';
+import { searchStationsFast, mergeAndRankStationResults, TOTAL_STATIONS_COUNT } from '../utils/stationSearchHelper';
 import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
 import NearbyStationsPanel from '../components/NearbyStationsPanel';
 
@@ -122,6 +122,7 @@ export default function TrainsBetweenStations() {
 
   // Debounced search for source station — ONLY suggests after user starts typing
   useEffect(() => {
+    let cancelled = false;
     const trimmed = sourceQuery.trim();
     if (!trimmed || selectedSource) {
       setSourceList([]);
@@ -134,22 +135,24 @@ export default function TrainsBetweenStations() {
 
     const delayDebounce = setTimeout(async () => {
       try {
-        const response: any = await api.get(`/api/v1/stations?query=${trimmed}`);
+        const response: any = await api.get(`/api/v1/stations?query=${encodeURIComponent(trimmed)}`);
+        if (cancelled) return;
         if (response?.success && response?.data && Array.isArray(response.data) && response.data.length > 0) {
-          const apiStations = response.data;
-          const existingCodes = new Set(apiStations.map((s: any) => s.stationCode.toUpperCase()));
-          const localSupplement = searchStationsFast(trimmed).filter((s) => !existingCodes.has(s.stationCode));
-          setSourceList([...apiStations, ...localSupplement].slice(0, 50));
+          setSourceList(mergeAndRankStationResults(response.data, trimmed));
         }
       } catch (err) {
-        console.error('Error searching source stations', err);
+        if (!cancelled) console.error('Error searching source stations', err);
       }
     }, 250);
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [sourceQuery, selectedSource]);
 
   // Debounced search for destination station — ONLY suggests after user starts typing
   useEffect(() => {
+    let cancelled = false;
     const trimmed = destQuery.trim();
     if (!trimmed || selectedDest) {
       setDestList([]);
@@ -162,18 +165,19 @@ export default function TrainsBetweenStations() {
 
     const delayDebounce = setTimeout(async () => {
       try {
-        const response: any = await api.get(`/api/v1/stations?query=${trimmed}`);
+        const response: any = await api.get(`/api/v1/stations?query=${encodeURIComponent(trimmed)}`);
+        if (cancelled) return;
         if (response?.success && response?.data && Array.isArray(response.data) && response.data.length > 0) {
-          const apiStations = response.data;
-          const existingCodes = new Set(apiStations.map((s: any) => s.stationCode.toUpperCase()));
-          const localSupplement = searchStationsFast(trimmed).filter((s) => !existingCodes.has(s.stationCode));
-          setDestList([...apiStations, ...localSupplement].slice(0, 50));
+          setDestList(mergeAndRankStationResults(response.data, trimmed));
         }
       } catch (err) {
-        console.error('Error searching destination stations', err);
+        if (!cancelled) console.error('Error searching destination stations', err);
       }
     }, 250);
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [destQuery, selectedDest]);
 
   // Helper to deduplicate journeys across cluster queries while prioritizing exact user inputs

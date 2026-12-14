@@ -221,6 +221,33 @@ export async function hydrateTrainCatalogFromBackend(
 export const ALPHABETICAL_MAJOR_STATIONS = ALL_STATIONS;
 export const ALPHABETICAL_POPULAR_TRAINS = ALL_TRAINS;
 
+function scoreStationMatch(item: StationSearchItem, q: string): number {
+  const code = (item.stationCode || '').toLowerCase();
+  const name = (item.stationName || '').toLowerCase();
+  let score = 0;
+
+  if (code === q) {
+    score += 2000;
+  } else if (name === q) {
+    score += 1500;
+  } else if (code.startsWith(q)) {
+    score += 1000 - (code.length - q.length) * 10;
+  } else if (name.startsWith(q)) {
+    score += 900;
+  } else if (name.includes(' ' + q) || name.includes('-' + q) || name.includes('/' + q)) {
+    score += 600;
+  } else if (code.includes(q)) {
+    score += 400;
+  } else if (name.includes(q)) {
+    score += 250;
+  } else {
+    return -1;
+  }
+
+  const catBonus = CATEGORY_SCORES[(item.category || (item as any).newCategory || '')] || 0;
+  return score + catBonus;
+}
+
 /**
  * Searches all 10,794 stations locally with instant relevance ranking.
  * If query is empty, returns all stations sorted alphabetically (A to Z).
@@ -228,7 +255,6 @@ export const ALPHABETICAL_POPULAR_TRAINS = ALL_TRAINS;
 export function searchStationsFast(query?: string, limit = 100): StationSearchItem[] {
   const q = (query || '').trim().toLowerCase();
 
-  // Empty query -> Return alphabetical A-Z list
   if (!q) {
     return ALL_STATIONS.slice(0, limit);
   }
@@ -236,55 +262,49 @@ export function searchStationsFast(query?: string, limit = 100): StationSearchIt
   const matches: Array<{ item: StationSearchItem; score: number }> = [];
 
   for (const item of ALL_STATIONS) {
-    const code = item.stationCode.toLowerCase();
-    const name = item.stationName.toLowerCase();
-    let score = 0;
-
-    // 1. Exact match on station code (Highest priority)
-    if (code === q) {
-      score += 2000;
+    const score = scoreStationMatch(item, q);
+    if (score >= 0) {
+      matches.push({ item, score });
     }
-    // 2. Exact match on station name
-    else if (name === q) {
-      score += 1500;
-    }
-    // 3. Station code starts with query (e.g. typing 'MC' -> MCI)
-    else if (code.startsWith(q)) {
-      score += 1000 - (code.length - q.length) * 10;
-    }
-    // 4. Station name starts with query (e.g. typing 'manch' -> Mancherial)
-    else if (name.startsWith(q)) {
-      score += 900;
-    }
-    // 5. Word in station name starts with query
-    else if (name.includes(' ' + q) || name.includes('-' + q) || name.includes('/' + q)) {
-      score += 600;
-    }
-    // 6. Station code contains query
-    else if (code.includes(q)) {
-      score += 400;
-    }
-    // 7. Station name contains query
-    else if (name.includes(q)) {
-      score += 250;
-    } else {
-      continue;
-    }
-
-    // Add passenger hub category weight
-    const catBonus = CATEGORY_SCORES[item.category || ''] || 0;
-    score += catBonus;
-
-    matches.push({ item, score });
   }
 
-  // Sort by score descending; break ties alphabetically by name
   matches.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     return a.item.stationName.localeCompare(b.item.stationName);
   });
 
   return matches.slice(0, limit).map((m) => m.item);
+}
+
+/**
+ * Merges backend station search hits with local catalog results and re-ranks by exact/prefix relevance
+ * so exact station codes (e.g. MCI when typing "Mci") always appear on top.
+ */
+export function mergeAndRankStationResults(apiStations: any[], query: string, limit = 50): any[] {
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return ALL_STATIONS.slice(0, limit);
+
+  const byCode = new Map<string, any>();
+  for (const s of Array.isArray(apiStations) ? apiStations : []) {
+    if (!s?.stationCode) continue;
+    const codeKey = String(s.stationCode).trim().toUpperCase();
+    byCode.set(codeKey, { ...s, stationCode: codeKey });
+  }
+  for (const local of searchStationsFast(query, limit)) {
+    const codeKey = local.stationCode.toUpperCase();
+    if (!byCode.has(codeKey)) {
+      byCode.set(codeKey, local);
+    }
+  }
+
+  return Array.from(byCode.values())
+    .sort((a, b) => {
+      const sa = scoreStationMatch(a, q);
+      const sb = scoreStationMatch(b, q);
+      if (sb !== sa) return sb - sa;
+      return String(a.stationName || '').localeCompare(String(b.stationName || ''));
+    })
+    .slice(0, limit);
 }
 
 /**

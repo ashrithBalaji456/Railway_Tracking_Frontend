@@ -10,6 +10,7 @@ import RecentSearchesDropdown from '../components/RecentSearchesDropdown';
 import { getStationCategory } from '../utils/stationClusters';
 import { 
   searchStationsFast, 
+  mergeAndRankStationResults,
   searchTrainsFast, 
   mergeDynamicTrains,
   hydrateTrainCatalogFromBackend,
@@ -148,8 +149,9 @@ export default function Home() {
     };
   }, [trainQuery]);
 
-  // Debounced Station Search with instant local A-Z directory & relevance ranking
+  // Debounced Station Search with stale-request cancellation & exact-match ranking
   useEffect(() => {
+    let cancelled = false;
     const trimmed = stationQuery.trim();
     // Instant local results (A-Z if empty, relevance-ranked if query)
     setStationsList(searchStationsFast(trimmed));
@@ -158,31 +160,33 @@ export default function Home() {
 
     const cacheKey = trimmed.toLowerCase();
     if (stationCacheRef.current[cacheKey]) {
-      setStationsList(stationCacheRef.current[cacheKey]);
+      setStationsList(mergeAndRankStationResults(stationCacheRef.current[cacheKey], trimmed));
       return;
     }
 
     const delayDebounce = setTimeout(async () => {
       try {
-        const response: any = await api.get(`/api/v1/stations?query=${trimmed}`);
+        const response: any = await api.get(`/api/v1/stations?query=${encodeURIComponent(trimmed)}`);
+        if (cancelled) return;
         if (response.success && response.data && Array.isArray(response.data) && response.data.length > 0) {
-          const apiStations = response.data;
-          const existingCodes = new Set(apiStations.map((s: any) => s.stationCode.toUpperCase()));
-          const localSupplement = searchStationsFast(trimmed).filter((s) => !existingCodes.has(s.stationCode));
-          const merged = [...apiStations, ...localSupplement].slice(0, 50);
+          const merged = mergeAndRankStationResults(response.data, trimmed);
           stationCacheRef.current[cacheKey] = merged;
           setStationsList(merged);
         }
       } catch (err) {
-        console.error('Error fetching stations', err);
+        if (!cancelled) console.error('Error fetching stations', err);
       }
     }, 300);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [stationQuery]);
 
   // Debounced Search for Trains Between Stations: Origin
   useEffect(() => {
+    let cancelled = false;
     const trimmed = betweenSourceQuery.trim();
     // Instant local results (A-Z if empty, relevance-ranked if query)
     setBetweenSourceList(searchStationsFast(trimmed));
@@ -191,31 +195,33 @@ export default function Home() {
 
     const cacheKey = trimmed.toLowerCase();
     if (stationCacheRef.current[cacheKey]) {
-      setBetweenSourceList(stationCacheRef.current[cacheKey]);
+      setBetweenSourceList(mergeAndRankStationResults(stationCacheRef.current[cacheKey], trimmed));
       return;
     }
 
     const delayDebounce = setTimeout(async () => {
       try {
-        const response: any = await api.get(`/api/v1/stations?query=${trimmed}`);
+        const response: any = await api.get(`/api/v1/stations?query=${encodeURIComponent(trimmed)}`);
+        if (cancelled) return;
         if (response.success && response.data && Array.isArray(response.data) && response.data.length > 0) {
-          const apiStations = response.data;
-          const existingCodes = new Set(apiStations.map((s: any) => s.stationCode.toUpperCase()));
-          const localSupplement = searchStationsFast(trimmed).filter((s) => !existingCodes.has(s.stationCode));
-          const merged = [...apiStations, ...localSupplement].slice(0, 50);
+          const merged = mergeAndRankStationResults(response.data, trimmed);
           stationCacheRef.current[cacheKey] = merged;
           setBetweenSourceList(merged);
         }
       } catch (err) {
-        console.error('Error fetching source stations', err);
+        if (!cancelled) console.error('Error fetching source stations', err);
       }
     }, 250);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [betweenSourceQuery]);
 
   // Debounced Search for Trains Between Stations: Destination
   useEffect(() => {
+    let cancelled = false;
     const trimmed = betweenDestQuery.trim();
     // Instant local results (A-Z if empty, relevance-ranked if query)
     setBetweenDestList(searchStationsFast(trimmed));
@@ -224,27 +230,28 @@ export default function Home() {
 
     const cacheKey = trimmed.toLowerCase();
     if (stationCacheRef.current[cacheKey]) {
-      setBetweenDestList(stationCacheRef.current[cacheKey]);
+      setBetweenDestList(mergeAndRankStationResults(stationCacheRef.current[cacheKey], trimmed));
       return;
     }
 
     const delayDebounce = setTimeout(async () => {
       try {
-        const response: any = await api.get(`/api/v1/stations?query=${trimmed}`);
+        const response: any = await api.get(`/api/v1/stations?query=${encodeURIComponent(trimmed)}`);
+        if (cancelled) return;
         if (response.success && response.data && Array.isArray(response.data) && response.data.length > 0) {
-          const apiStations = response.data;
-          const existingCodes = new Set(apiStations.map((s: any) => s.stationCode.toUpperCase()));
-          const localSupplement = searchStationsFast(trimmed).filter((s) => !existingCodes.has(s.stationCode));
-          const merged = [...apiStations, ...localSupplement].slice(0, 50);
+          const merged = mergeAndRankStationResults(response.data, trimmed);
           stationCacheRef.current[cacheKey] = merged;
           setBetweenDestList(merged);
         }
       } catch (err) {
-        console.error('Error fetching dest stations', err);
+        if (!cancelled) console.error('Error fetching dest stations', err);
       }
     }, 250);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [betweenDestQuery]);
 
   const handleSwapBetweenStations = () => {
