@@ -9,6 +9,7 @@ import { isBacktrackingRoute, getStationDistanceKm, getStationCoords } from '../
 import { searchStationsFast, mergeAndRankStationResults, TOTAL_STATIONS_COUNT } from '../utils/stationSearchHelper';
 import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
 import NearbyStationsPanel from '../components/NearbyStationsPanel';
+import RakeTypeBadge from '../components/RakeTypeBadge';
 
 export default function TrainsBetweenStations() {
   const { language } = useLanguage();
@@ -1108,9 +1109,12 @@ export default function TrainsBetweenStations() {
 
                         {/* Leg 1 */}
                         <div className="bg-slate-950/60 border border-slate-800/80 rounded-lg p-2.5 space-y-1">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-extrabold text-white">{t.firstTrainNumber} - {translateName(t.firstTrainName, language)}</span>
-                            <span className="text-[11px] text-slate-300 font-semibold">{formatTimeToAMPM(t.originDepartureTime)} → {formatTimeToAMPM(t.transferArrivalTime)}</span>
+                          <div className="flex items-center justify-between text-xs gap-2">
+                            <span className="font-extrabold text-white inline-flex items-center gap-1.5 flex-wrap">
+                              <span>{t.firstTrainNumber} - {translateName(t.firstTrainName, language)}</span>
+                              <RakeTypeBadge rakeType={t.firstTrainRakeType} size="xs" />
+                            </span>
+                            <span className="text-[11px] text-slate-300 font-semibold shrink-0">{formatTimeToAMPM(t.originDepartureTime)} → {formatTimeToAMPM(t.transferArrivalTime)}</span>
                           </div>
                           <div className="flex items-center justify-between text-[11px] text-slate-400">
                             <span className="inline-flex items-center gap-1.5 flex-wrap">
@@ -1146,9 +1150,12 @@ export default function TrainsBetweenStations() {
 
                         {/* Leg 2 */}
                         <div className="bg-slate-950/60 border border-slate-800/80 rounded-lg p-2.5 space-y-1">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-extrabold text-white">{t.secondTrainNumber} - {translateName(t.secondTrainName, language)}</span>
-                            <span className="text-[11px] text-slate-300 font-semibold">{formatTimeToAMPM(t.transferDepartureTime)} → {formatTimeToAMPM(t.destinationArrivalTime)}</span>
+                          <div className="flex items-center justify-between text-xs gap-2">
+                            <span className="font-extrabold text-white inline-flex items-center gap-1.5 flex-wrap">
+                              <span>{t.secondTrainNumber} - {translateName(t.secondTrainName, language)}</span>
+                              <RakeTypeBadge rakeType={t.secondTrainRakeType} size="xs" />
+                            </span>
+                            <span className="text-[11px] text-slate-300 font-semibold shrink-0">{formatTimeToAMPM(t.transferDepartureTime)} → {formatTimeToAMPM(t.destinationArrivalTime)}</span>
                           </div>
                           <div className="flex items-center justify-between text-[11px] text-slate-400">
                             <span className="inline-flex items-center gap-1.5 flex-wrap">
@@ -1187,7 +1194,7 @@ export default function TrainsBetweenStations() {
                       <div className="flex items-center justify-between pt-3 mt-3 border-t border-white/5 text-[11px]">
                         <div className="flex items-center gap-3">
                           <Link
-                            to={`/trains/${t.firstTrainNumber}?date=${travelDate || todayStr}`}
+                            to={`/trains/${t.firstTrainNumber}?date=${travelDate || todayStr}${t.originStationCode ? `&station=${encodeURIComponent(t.originStationCode)}` : ''}`}
                             className="font-bold text-blue-400 hover:text-blue-300 flex items-center gap-1 transition"
                           >
                             <Clock className="w-3 h-3" />
@@ -1195,7 +1202,7 @@ export default function TrainsBetweenStations() {
                           </Link>
                           <span className="text-slate-700">|</span>
                           <Link
-                            to={`/trains/${t.secondTrainNumber}?date=${travelDate || todayStr}`}
+                            to={`/trains/${t.secondTrainNumber}?date=${travelDate || todayStr}${t.transferStationCode ? `&station=${encodeURIComponent(t.transferStationCode)}` : ''}`}
                             className="font-bold text-purple-400 hover:text-purple-300 flex items-center gap-1 transition"
                           >
                             <Clock className="w-3 h-3" />
@@ -1229,8 +1236,9 @@ export default function TrainsBetweenStations() {
                       {/* Top Row: Train Number, Name, Category Badge */}
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="font-extrabold text-white text-xs sm:text-sm tracking-wide">
-                            {t.firstTrainNumber}
+                          <div className="font-extrabold text-white text-xs sm:text-sm tracking-wide inline-flex items-center gap-1.5 flex-wrap">
+                            <span>{t.firstTrainNumber}</span>
+                            <RakeTypeBadge rakeType={t.firstTrainRakeType} size="xs" />
                           </div>
                           <h3 className="text-xs text-slate-200 font-medium truncate mt-0.5">
                             {translateName(t.firstTrainName, language)}
@@ -1359,7 +1367,7 @@ export default function TrainsBetweenStations() {
                     <div className="flex items-center justify-between pt-3 mt-3 border-t border-white/5 text-[11px]">
                       <div className="flex items-center gap-3">
                         <Link
-                          to={`/trains/${t.firstTrainNumber}?date=${travelDate || todayStr}`}
+                          to={`/trains/${t.firstTrainNumber}?date=${travelDate || todayStr}${t.originStationCode ? `&station=${encodeURIComponent(t.originStationCode)}` : ''}`}
                           className="font-bold text-blue-400 hover:text-blue-300 flex items-center gap-1 transition"
                         >
                           <Clock className="w-3 h-3" />

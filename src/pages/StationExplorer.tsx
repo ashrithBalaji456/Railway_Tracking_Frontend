@@ -15,6 +15,7 @@ import whatsappShareService from '../utils/whatsappShareService';
 import { getStationCategory, getStationCoords } from '../utils/stationClusters';
 import { searchStationsFast, mergeAndRankStationResults } from '../utils/stationSearchHelper';
 import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
+import RakeTypeBadge from '../components/RakeTypeBadge';
 
 interface CachedTimetable {
   station: any;
@@ -1064,9 +1065,10 @@ export default function StationExplorer() {
                       <div key={`${t.trainNumber || 'train'}-${index}`} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-850/40 transition-colors">
                         {/* Train Info */}
                         <div className="space-y-1.5">
-                          <div className="flex items-center space-x-2">
+                          <div className="flex items-center flex-wrap gap-2">
                             <span className="font-bold text-indigo-400">{t.trainNumber}</span>
                             <h4 className="font-bold text-slate-100">{t.trainName}</h4>
+                            <RakeTypeBadge rakeType={t.rakeType} size="xs" />
                             <span className="text-xs text-slate-550">({t.trainType})</span>
                           </div>
 
@@ -1137,7 +1139,11 @@ export default function StationExplorer() {
                             )}
 
                             <button
-                              onClick={() => navigate(`/trains/${t.trainNumber}`)}
+                              onClick={() => {
+                                const stn = selectedStation?.stationCode;
+                                const q = stn ? `?station=${encodeURIComponent(stn)}` : '';
+                                navigate(`/trains/${t.trainNumber}${q}`);
+                              }}
                               className="bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                             >
                               View Route
@@ -1396,6 +1402,7 @@ export default function StationExplorer() {
                               <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                                 <span className="font-bold text-indigo-400 text-sm">{t.trainNumber}</span>
                                 <h4 className="font-bold text-slate-100 text-sm sm:text-base">{t.trainName}</h4>
+                                <RakeTypeBadge rakeType={t.rakeType} size="xs" />
                                 <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded uppercase font-bold border border-slate-700">{t.trainType}</span>
                               </div>
 
@@ -1543,8 +1550,11 @@ export default function StationExplorer() {
                                     const dt = new Date(Date.UTC(y, m - 1, d - dayOffset));
                                     dateStr = dt.toISOString().slice(0, 10);
                                   }
-                                  const q = dateStr ? `?journeyDate=${encodeURIComponent(dateStr)}` : '';
-                                  navigate(`/trains/${t.trainNumber}${q}`);
+                                  const params = new URLSearchParams();
+                                  if (dateStr) params.set('journeyDate', dateStr);
+                                  if (selectedStation?.stationCode) params.set('station', selectedStation.stationCode);
+                                  const qs = params.toString();
+                                  navigate(`/trains/${t.trainNumber}${qs ? `?${qs}` : ''}`);
                                 }}
                                 className="bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                               >

@@ -13,6 +13,7 @@ import { searchHistoryService } from '../services/searchHistoryService';
 import { getStationCoords } from '../utils/stationClusters';
 import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
 import NearbyStationsPanel from '../components/NearbyStationsPanel';
+import RakeTypeBadge from '../components/RakeTypeBadge';
 
 // Bholu Elephant Mascot SVG Illustration
 function ElephantMascot() {
@@ -1077,12 +1078,13 @@ export default function JourneyPlanner() {
                         {/* Leg 1 */}
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex items-center gap-2 min-w-0 flex-wrap">
                               <span className="font-bold text-white text-xs sm:text-sm tracking-wide">{j.firstTrainNumber}</span>
                               <span className="text-xs text-slate-300 font-medium truncate">{translateName(j.firstTrainName, language)}</span>
+                              <RakeTypeBadge rakeType={j.firstTrainRakeType} size="xs" />
                             </div>
                             <Link
-                              to={`/trains/${j.firstTrainNumber}?date=${travelDate || ''}`}
+                              to={`/trains/${j.firstTrainNumber}?date=${travelDate || ''}${j.originStationCode ? `&station=${encodeURIComponent(j.originStationCode)}` : ''}`}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/15 hover:bg-blue-600/25 text-blue-400 hover:text-blue-300 border border-blue-500/30 text-[11px] font-bold transition shrink-0 cursor-pointer active:scale-95"
                               title={`View Timetable & Live Tracking for Train ${j.firstTrainNumber}`}
                             >
@@ -1184,12 +1186,13 @@ export default function JourneyPlanner() {
                         {!j.direct && (
                           <div className="space-y-1.5 pt-2 border-t border-white/5">
                             <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex items-center gap-2 min-w-0 flex-wrap">
                                 <span className="font-bold text-white text-xs sm:text-sm tracking-wide">{j.secondTrainNumber}</span>
                                 <span className="text-xs text-slate-300 font-medium truncate">{translateName(j.secondTrainName, language)}</span>
+                                <RakeTypeBadge rakeType={j.secondTrainRakeType} size="xs" />
                               </div>
                               <Link
-                                to={`/trains/${j.secondTrainNumber}?date=${travelDate || ''}`}
+                                to={`/trains/${j.secondTrainNumber}?date=${travelDate || ''}${j.transferStationCode ? `&station=${encodeURIComponent(j.transferStationCode)}` : ''}`}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/15 hover:bg-blue-600/25 text-blue-400 hover:text-blue-300 border border-blue-500/30 text-[11px] font-bold transition shrink-0 cursor-pointer active:scale-95"
                                 title={`View Timetable & Live Tracking for Train ${j.secondTrainNumber}`}
                               >
@@ -1254,7 +1257,7 @@ export default function JourneyPlanner() {
                     <div className="px-4 py-2 border-t border-white/5 flex items-center justify-between text-[11px]">
                       <div className="flex items-center gap-2">
                         <Link
-                          to={`/trains/${j.firstTrainNumber}?date=${travelDate || ''}`}
+                          to={`/trains/${j.firstTrainNumber}?date=${travelDate || ''}${j.originStationCode ? `&station=${encodeURIComponent(j.originStationCode)}` : ''}`}
                           className="text-blue-400 hover:text-blue-300 flex items-center gap-1 transition font-semibold"
                         >
                           <Clock className="w-3 h-3" />
@@ -1264,7 +1267,7 @@ export default function JourneyPlanner() {
                           <>
                             <span className="text-slate-700">|</span>
                             <Link
-                              to={`/trains/${j.secondTrainNumber}?date=${travelDate || ''}`}
+                              to={`/trains/${j.secondTrainNumber}?date=${travelDate || ''}${j.transferStationCode ? `&station=${encodeURIComponent(j.transferStationCode)}` : ''}`}
                               className="text-blue-400 hover:text-blue-300 flex items-center gap-1 transition font-semibold"
                             >
                               <Clock className="w-3 h-3" />

@@ -41,6 +41,13 @@ const HUB_SECTIONS: HubSection[] = [
         illustration: 'pnr-charts',
       },
       {
+        title: 'Where Is Your Seat? (3D)',
+        subtitle: 'Preview LHB/ICF coach layouts & walk from shortest entry door',
+        path: '/seat-finder',
+        illustration: 'pnr-charts',
+        badge: '3D',
+      },
+      {
         title: 'Disruptions & Exceptions',
         subtitle: 'Monitor cancelled, diverted & rescheduled trains live',
         path: '/disruptions',

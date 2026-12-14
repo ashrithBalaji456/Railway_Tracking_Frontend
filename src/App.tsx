@@ -24,6 +24,7 @@ import DisruptionsPage from './pages/DisruptionsPage';
 import Blogs from './pages/Blogs';
 import BlogDetail from './pages/BlogDetail';
 import PnrStatus from './pages/PnrStatus';
+import SeatFinderPage from './pages/SeatFinderPage';
 import { LanguageProvider } from './context/LanguageContext';
 import AndroidBackButtonHandler from './components/AndroidBackButtonHandler';
 import InAppNotificationToast from './components/InAppNotificationToast';
@@ -77,6 +78,7 @@ function AppLayout({
           <Route path="/journey" element={<JourneyPlanner />} />
           <Route path="/trains-between" element={<TrainsBetweenStations />} />
           <Route path="/pnr" element={<PnrStatus />} />
+          <Route path="/seat-finder" element={<SeatFinderPage />} />
           <Route path="/disruptions" element={<DisruptionsPage />} />
           <Route path="/blogs" element={<Blogs />} />
           <Route path="/blogs/:slug" element={<BlogDetail />} />

@@ -5,7 +5,14 @@ import { evaluateTrainRunningSchedule, parseActiveWeekdaysMask } from '../utils/
 import DisruptionAlertModal from '../components/DisruptionAlertModal';
 import FoodOnTrackModal from '../components/FoodOnTrackModal';
 import TrainRouteMiniMap from '../components/TrainRouteMiniMap';
-import api, { getTrainDelayReport, lookupTrainDisruption } from '../services/api';
+import CoachLayout3D, { type CoachCompositionData } from '../components/CoachLayout3D';
+import RakeTypeBadge from '../components/RakeTypeBadge';
+import api, {
+  getTrainCoaches,
+  getTrainCoachesAtStation,
+  getTrainDelayReport,
+  lookupTrainDisruption,
+} from '../services/api';
 import type { TrainDelayReport, TrainException } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { translateName } from '../utils/transliteration';
@@ -259,6 +266,7 @@ export default function TrainDetails() {
   const initialSnap = returnSnapRef.current;
 
   const dateParam = searchParams.get('journeyDate') || searchParams.get('date') || getTodayDateString();
+  const initialBoardingStation = (searchParams.get('station') || searchParams.get('from') || '').trim().toUpperCase();
   const [selectedJourneyDate, setSelectedJourneyDate] = useState(
     initialSnap?.selectedJourneyDate || dateParam
   );
@@ -294,9 +302,12 @@ export default function TrainDetails() {
   const [isFavorite, setIsFavorite] = useState<boolean>(() => Boolean(initialSnap?.isFavorite));
   const [favoriteId, setFavoriteId] = useState<number | null>(() => initialSnap?.favoriteId ?? null);
   const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
-  const [selectedCoach, setSelectedCoach] = useState<string | null>(null);
-  const [selectedSeat, setSelectedSeat] = useState<number | null>(null);
   const [showCoachLayout, setShowCoachLayout] = useState(false);
+  const [coachComposition, setCoachComposition] = useState<CoachCompositionData | null>(null);
+  const [coachLoading, setCoachLoading] = useState(false);
+  const [stationCoachLoading, setStationCoachLoading] = useState(false);
+  const [coachStationFilter, setCoachStationFilter] = useState('');
+  const lastFetchedCoachTrainRef = useRef<string | null>(null);
   const [selectedDelicacyModal, setSelectedDelicacyModal] = useState<StationDelicacy | null>(null);
   
   const [hasAlert, setHasAlert] = useState<boolean>(() => Boolean(initialSnap?.hasAlert));
@@ -2036,11 +2047,6 @@ export default function TrainDetails() {
           const enrichedRoute = { ...routeResponse.data, stations: enrichedStations };
           setRoute(enrichedRoute);
           saveOfflineTrainSnapshot(trainNumber, loadedTrainObj || train, enrichedRoute);
-          if (enrichedRoute.coachPosition) {
-            const list = enrichedRoute.coachPosition.split('-');
-            const firstCoach = list.find((c: string) => c !== 'ENG');
-            if (firstCoach) setSelectedCoach(firstCoach);
-          }
         }
       } catch (err: any) {
         if (currentSeq !== requestSeqRef.current) return;
@@ -2101,7 +2107,90 @@ export default function TrainDetails() {
     return () => {
       cancelled = true;
     };
-  }, [trainNumber, selectedJourneyDate, train, loading, onboardGpsActive]);
+  }, [trainNumber, selectedJourneyDate, loading, train, onboardGpsActive]);
+
+  // Option 1A: Auto-fetch coach composition once per train (DB-backed 30-day cache).
+  // If opened from a station board or trains-between search, pre-load that station's alignment & reversal.
+  useEffect(() => {
+    if (!trainNumber || loading || !train) return;
+    const contextKey = `${trainNumber}:${initialBoardingStation}`;
+    if (lastFetchedCoachTrainRef.current === contextKey) return;
+    lastFetchedCoachTrainRef.current = contextKey;
+
+    let cancelled = false;
+    setCoachStationFilter(initialBoardingStation);
+    setCoachLoading(true);
+    const req = initialBoardingStation
+      ? getTrainCoachesAtStation(trainNumber, initialBoardingStation, false)
+      : getTrainCoaches(trainNumber, false);
+    req
+      .then((res: any) => {
+        if (!cancelled && res?.success && res?.data) {
+          setCoachComposition(res.data);
+        }
+      })
+      .catch(() => {
+        // Non-blocking fallback to route.coachPosition / train.rakeType
+      })
+      .finally(() => {
+        if (!cancelled) setCoachLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [trainNumber, loading, train, initialBoardingStation]);
+
+  const handleSelectCoachStation = async (stationCode: string) => {
+    if (!trainNumber) return;
+    setCoachStationFilter(stationCode);
+    if (!stationCode) {
+      setStationCoachLoading(true);
+      try {
+        const res: any = await getTrainCoaches(trainNumber, false);
+        if (res?.success && res?.data) setCoachComposition(res.data);
+      } catch {
+        // keep current composition
+      } finally {
+        setStationCoachLoading(false);
+      }
+      return;
+    }
+    setStationCoachLoading(true);
+    try {
+      const res: any = await getTrainCoachesAtStation(trainNumber, stationCode, false);
+      if (res?.success && res?.data) setCoachComposition(res.data);
+    } catch {
+      // keep current composition
+    } finally {
+      setStationCoachLoading(false);
+    }
+  };
+
+  const handleRefreshCoaches = async () => {
+    if (!trainNumber) return;
+    if (coachStationFilter) {
+      setStationCoachLoading(true);
+      try {
+        const res: any = await getTrainCoachesAtStation(trainNumber, coachStationFilter, true);
+        if (res?.success && res?.data) setCoachComposition(res.data);
+      } catch {
+        // ignore
+      } finally {
+        setStationCoachLoading(false);
+      }
+    } else {
+      setCoachLoading(true);
+      try {
+        const res: any = await getTrainCoaches(trainNumber, true);
+        if (res?.success && res?.data) setCoachComposition(res.data);
+      } catch {
+        // ignore
+      } finally {
+        setCoachLoading(false);
+      }
+    }
+  };
 
   // Cross-check PostgreSQL daily disruption archive for the selected running date (today OR past dates; 0 RailRadar API calls)
   useEffect(() => {
@@ -2908,83 +2997,6 @@ export default function TrainDetails() {
     );
   };
 
-  const generateSecondSittingSeats = () => {
-    const rows = [];
-    const totalRows = 12; // 72 seats total
-    for (let r = 0; r < totalRows; r++) {
-      const isEvenRow = r % 2 === 1;
-      let left, right;
-      if (!isEvenRow) {
-        // Odd row index (row 1, 3, 5...): snake increments left-to-right
-        const startVal = r * 6 + 1;
-        left = [startVal, startVal + 1, startVal + 2];
-        right = [startVal + 3, startVal + 4, startVal + 5];
-      } else {
-        // Even row index (row 2, 4, 6...): snake increments right-to-left
-        const startVal = r * 6 + 1;
-        left = [startVal + 5, startVal + 4, startVal + 3];
-        right = [startVal + 2, startVal + 1, startVal];
-      }
-      rows.push({ left, right });
-    }
-    return rows;
-  };
-
-  const generateSleeperBerths = () => {
-    const compartments = [];
-    const totalCompartments = 9; // 72 berths total
-    for (let c = 0; c < totalCompartments; c++) {
-      const startVal = c * 8 + 1;
-      compartments.push({
-        lower1: startVal,      // Lower
-        middle1: startVal + 1,  // Middle
-        upper1: startVal + 2,   // Upper
-        lower2: startVal + 3,   // Lower
-        middle2: startVal + 4,  // Middle
-        upper2: startVal + 5,   // Upper
-        sideLower: startVal + 6, // Side Lower
-        sideUpper: startVal + 7  // Side Upper
-      });
-    }
-    return compartments;
-  };
-
-  const getSeatPosition = (seatNum: number, coachType: string) => {
-    if (coachType === 'EC' || coachType === 'EV' || coachType === 'EA') {
-      const remainder = (seatNum - 1) % 4;
-      if (remainder === 0 || remainder === 3) return 'WINDOW';
-      return 'AISLE';
-    }
-    if (coachType === '2S' || coachType === 'CC') {
-      const remainder = (seatNum - 1) % 6;
-      if (remainder === 0 || remainder === 5) return 'WINDOW';
-      if (remainder === 1 || remainder === 4) return 'MIDDLE';
-      return 'AISLE';
-    }
-    const remainder = (seatNum - 1) % 8;
-    if (remainder === 0 || remainder === 3) return 'LOWER';
-    if (remainder === 1 || remainder === 4) return 'MIDDLE';
-    if (remainder === 2 || remainder === 5) return 'UPPER';
-    if (remainder === 6) return 'SIDE LOWER';
-    return 'SIDE UPPER';
-  };
-
-  const getCoachType = (coachName: string) => {
-    if (!coachName) return coachName;
-    const name = coachName.toUpperCase();
-    if (name.startsWith('EV') || name.startsWith('V')) return 'EV'; // Vistadome AC
-    if (name.startsWith('EA')) return 'EA'; // Anubhuti Luxury
-    if (name.startsWith('EC') || (name.startsWith('E') && !name.startsWith('EOG') && !name.startsWith('ENG'))) return 'EC'; // Executive Chair Car
-    if (name.startsWith('D') || name.startsWith('CZ')) return '2S'; // Second Sitting
-    if (name.startsWith('C')) return 'CC'; // AC Chair Car
-    if (name.startsWith('M') || name.startsWith('G')) return '3E'; // AC 3 Economy / Garib Rath 3A
-    if (name.startsWith('S') && !name.startsWith('SLR') && !name.startsWith('SLRD')) return 'SL'; // Sleeper
-    if (name.startsWith('B')) return '3A'; // AC 3 Tier
-    if (name.startsWith('A')) return '2A'; // AC 2 Tier
-    if (name.startsWith('H') || name.startsWith('HA')) return '1A'; // AC 1st Class
-    return coachName;
-  };
-
   return (
     <div className="max-w-5xl mx-auto px-0.5 sm:px-4 py-2 sm:py-8 space-y-4 pb-20 sm:pb-8">
       <div className="flex items-center justify-between">
@@ -3097,6 +3109,7 @@ export default function TrainDetails() {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl sm:text-3xl font-extrabold text-slate-100 tracking-tight">{translateName(train.trainName, language)}</h1>
               <span className="bg-indigo-900/60 border border-indigo-750 text-indigo-400 px-2 py-0.5 rounded text-xs sm:text-sm font-bold uppercase">{train.trainNumber}</span>
+              <RakeTypeBadge rakeType={coachComposition?.rakeType || train.rakeType} size="sm" />
               {isSpecialTrain && (
                 <span className="bg-amber-950/70 border border-amber-800/60 text-amber-300 text-[11px] sm:text-xs px-2.5 py-0.5 rounded-full font-semibold flex items-center gap-1 shadow-sm">
                   ⭐ Special Train (Low Operational Priority)
@@ -3133,7 +3146,7 @@ export default function TrainDetails() {
               </span>
             </button>
 
-            {route && route.coachPosition && (
+            {(route || coachComposition) && (
               <button
                 onClick={() => setShowCoachLayout(!showCoachLayout)}
                 className={`flex items-center space-x-1.5 px-4 py-2 rounded-lg text-sm font-semibold tracking-wide border cursor-pointer transition-all ${
@@ -4011,289 +4024,22 @@ export default function TrainDetails() {
         </div>
       )}
 
-      {/* Coach Layout Section */}
-      {showCoachLayout && route && route.coachPosition && (
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-lg space-y-6">
-          <div className="border-b border-slate-800 pb-3 flex items-center justify-between">
-            <h3 className="font-bold text-slate-200 text-lg flex items-center space-x-2">
-              <span>Coach Position & Seating Layout</span>
-            </h3>
-            {selectedCoach && (
-              <span className="text-xs font-semibold bg-indigo-950 text-indigo-400 px-3 py-1 rounded-full border border-indigo-900/30">
-                Selected: {selectedCoach} ({getCoachType(selectedCoach)})
-              </span>
-            )}
-          </div>
-
-          {/* Scrolling Track of Coaches */}
-          <div className="w-full overflow-x-auto pb-4 scrollbar-thin scrollbar-thumb-slate-850 scrollbar-track-transparent">
-            <div className="flex items-end space-x-3 min-w-max px-2 py-2">
-              {/* Locomotive Engine graphic */}
-              <div className="flex flex-col items-center space-y-1">
-                <div className="bg-gradient-to-r from-slate-700 to-slate-800 text-slate-200 border border-slate-600 h-12 px-4 rounded-lg flex items-center justify-center font-black text-xs relative shadow-md">
-                  <div className="absolute -top-1 left-2 w-1.5 h-1.5 bg-slate-500 rounded-full animate-pulse" />
-                  <div className="absolute -top-1 left-5 w-1.5 h-1.5 bg-slate-500 rounded-full animate-pulse" />
-                  <span className="flex items-center space-x-1 select-none">
-                    <span>🚂</span>
-                    <span className="tracking-widest">ENG</span>
-                  </span>
-                </div>
-                <span className="text-[10px] text-slate-500 font-bold">Engine</span>
-              </div>
-
-              {/* Guard / Coach sequence */}
-              {route.coachPosition.split('-').filter(Boolean).filter((c: string) => c !== 'ENG').map((coachName: string, idx: number) => {
-                const isSelected = selectedCoach === coachName;
-                const coachSeq = idx + 1;
-                return (
-                  <button
-                    key={idx}
-                    onClick={() => {
-                      setSelectedCoach(coachName);
-                      setSelectedSeat(null);
-                    }}
-                    className={`flex flex-col items-center space-y-1 focus:outline-none cursor-pointer transition-all ${
-                      isSelected ? 'scale-105' : 'hover:scale-102'
-                    }`}
-                  >
-                    <div
-                      className={`h-12 px-3 rounded-lg flex items-center justify-center font-bold text-xs border transition-all shadow-md ${
-                        isSelected
-                          ? 'bg-indigo-600 text-white border-indigo-500 shadow-indigo-500/20 animate-pulse-subtle'
-                          : 'bg-slate-950 text-slate-300 border-slate-850 hover:border-slate-700'
-                      }`}
-                      style={{ minWidth: '4.5rem' }}
-                    >
-                      {coachName}
-                    </div>
-                    <span className={`text-[10px] font-bold ${isSelected ? 'text-indigo-400 font-extrabold' : 'text-slate-500'}`}>
-                      {coachSeq}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Seating Layout Area */}
-          {selectedCoach && (
-            <div className="space-y-4">
-              {/* Caution warning matching user screenshot */}
-              <div className="bg-red-600 text-white text-[11px] sm:text-xs font-extrabold px-4 py-3 rounded-lg text-center shadow-lg border border-red-700/30 uppercase tracking-wide">
-                ⚠️ WARNING! Coach position may not be accurate for certain trains. Please check it once at station
-              </div>
-
-              {/* Seat Layout grid container */}
-              <div className="bg-slate-950 border border-slate-850 rounded-xl p-3 sm:p-6 shadow-inner max-w-xl mx-auto overflow-x-auto">
-                <div className="min-w-[300px]">
-                <div className="text-center mb-4 sm:mb-6">
-                  <h4 className="text-slate-200 font-bold text-sm">
-                    Interactive Layout: Coach {selectedCoach}
-                  </h4>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Click any seat to select or view location information
-                  </p>
-                </div>
-
-                {/* 3+3 and 2+2 Chair Car layout (2S/CC/EC/EA/EV) */}
-                {['2S', 'CC', 'EC', 'EA', 'EV'].includes(getCoachType(selectedCoach)) && (
-                  <div className="space-y-3 sm:space-y-4">
-                    {generateSecondSittingSeats().map((row, rowIdx) => (
-                      <div key={rowIdx} className="flex justify-between items-center">
-                        {/* Left column (3 seats) */}
-                        <div className="flex space-x-1 sm:space-x-2">
-                          {row.left.map((seatNum) => {
-                            const isSelected = selectedSeat === seatNum;
-                            const pos = getSeatPosition(seatNum, getCoachType(selectedCoach));
-                            return (
-                              <button
-                                key={seatNum}
-                                onClick={() => setSelectedSeat(seatNum)}
-                                className={`w-9 h-9 sm:w-12 sm:h-12 md:w-14 md:h-14 rounded-lg border flex flex-col items-center justify-center p-0.5 sm:p-1 cursor-pointer transition-all ${
-                                  isSelected
-                                    ? 'bg-indigo-600 border-indigo-400 text-white shadow-lg shadow-indigo-500/20'
-                                    : 'bg-slate-900 border-slate-850 hover:border-slate-700 text-slate-350'
-                                }`}
-                              >
-                                <span className="text-xs sm:text-sm font-black">{seatNum}</span>
-                                <span className={`text-[6px] sm:text-[7px] font-bold tracking-tighter uppercase mt-0.5 ${isSelected ? 'text-indigo-200' : 'text-slate-500'}`}>
-                                  {pos}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {/* Aisle */}
-                        <div className="w-8 flex justify-center text-[10px] font-bold text-slate-700 tracking-widest uppercase [writing-mode:vertical-lr] select-none">
-                          Aisle
-                        </div>
-
-                        {/* Right column (3 seats) */}
-                        <div className="flex space-x-1 sm:space-x-2">
-                          {row.right.map((seatNum) => {
-                            const isSelected = selectedSeat === seatNum;
-                            const pos = getSeatPosition(seatNum, getCoachType(selectedCoach));
-                            return (
-                              <button
-                                key={seatNum}
-                                onClick={() => setSelectedSeat(seatNum)}
-                                className={`w-9 h-9 sm:w-12 sm:h-12 md:w-14 md:h-14 rounded-lg border flex flex-col items-center justify-center p-0.5 sm:p-1 cursor-pointer transition-all ${
-                                  isSelected
-                                    ? 'bg-indigo-600 border-indigo-400 text-white shadow-lg shadow-indigo-500/20'
-                                    : 'bg-slate-900 border-slate-850 hover:border-slate-700 text-slate-350'
-                                }`}
-                              >
-                                <span className="text-xs sm:text-sm font-black">{seatNum}</span>
-                                <span className={`text-[6px] sm:text-[7px] font-bold tracking-tighter uppercase mt-0.5 ${isSelected ? 'text-indigo-200' : 'text-slate-500'}`}>
-                                  {pos}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Sleeper Layout (SL/3A/2A/1A/3E) */}
-                {['SL', '3A', '2A', '1A', '3E'].includes(getCoachType(selectedCoach)) && (
-                  <div className="space-y-6">
-                    {/* Render berths in groups of 8 (compartments) */}
-                    {generateSleeperBerths().map((comp, compIdx) => (
-                      <div key={compIdx} className="border border-slate-900 rounded-lg p-3 bg-slate-900/30 space-y-3">
-                        <div className="text-[10px] text-slate-500 font-extrabold uppercase tracking-wider border-b border-slate-900 pb-1.5">
-                          Compartment {compIdx + 1}
-                        </div>
-
-                        <div className="flex justify-between items-center">
-                          {/* Left Column: 6 berths in facing layout */}
-                          <div className="grid grid-cols-3 gap-2">
-                            {/* Bay 1: Lower, Middle, Upper */}
-                            <div className="flex flex-col space-y-1.5">
-                              {[comp.lower1, comp.middle1, comp.upper1].map((seatNum) => {
-                                const isSelected = selectedSeat === seatNum;
-                                const pos = getSeatPosition(seatNum, getCoachType(selectedCoach));
-                                return (
-                                  <button
-                                    key={seatNum}
-                                    onClick={() => setSelectedSeat(seatNum)}
-                                    className={`w-12 h-11 rounded border flex flex-col items-center justify-center p-0.5 cursor-pointer transition-all ${
-                                      isSelected
-                                        ? 'bg-indigo-600 border-indigo-400 text-white shadow-md'
-                                        : 'bg-slate-900 border-slate-850 hover:border-slate-700 text-slate-350'
-                                    }`}
-                                  >
-                                    <span className="text-xs font-extrabold">{seatNum}</span>
-                                    <span className="text-[7px] font-semibold tracking-tighter uppercase mt-0.5 text-slate-500">
-                                      {pos}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            {/* Separator / Face space */}
-                            <div className="w-4 flex items-center justify-center text-[8px] font-bold text-slate-800 [writing-mode:vertical-lr] select-none">
-                              ↔
-                            </div>
-
-                            {/* Bay 2: Lower, Middle, Upper */}
-                            <div className="flex flex-col space-y-1.5">
-                              {[comp.lower2, comp.middle2, comp.upper2].map((seatNum) => {
-                                const isSelected = selectedSeat === seatNum;
-                                const pos = getSeatPosition(seatNum, getCoachType(selectedCoach));
-                                return (
-                                  <button
-                                    key={seatNum}
-                                    onClick={() => setSelectedSeat(seatNum)}
-                                    className={`w-12 h-11 rounded border flex flex-col items-center justify-center p-0.5 cursor-pointer transition-all ${
-                                      isSelected
-                                        ? 'bg-indigo-600 border-indigo-400 text-white shadow-md'
-                                        : 'bg-slate-900 border-slate-850 hover:border-slate-700 text-slate-355'
-                                    }`}
-                                  >
-                                    <span className="text-xs font-extrabold">{seatNum}</span>
-                                    <span className="text-[7px] font-semibold tracking-tighter uppercase mt-0.5 text-slate-500">
-                                      {pos}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          {/* Aisle */}
-                          <div className="w-6 flex justify-center text-[8px] font-bold text-slate-700 tracking-widest uppercase [writing-mode:vertical-lr] select-none">
-                            Aisle
-                          </div>
-
-                          {/* Right Column: 2 side berths */}
-                          <div className="flex flex-col space-y-1.5 pr-1">
-                            {[comp.sideLower, comp.sideUpper].map((seatNum) => {
-                              const isSelected = selectedSeat === seatNum;
-                              const pos = getSeatPosition(seatNum, getCoachType(selectedCoach));
-                              return (
-                                <button
-                                  key={seatNum}
-                                  onClick={() => setSelectedSeat(seatNum)}
-                                  className={`w-14 h-11 rounded border flex flex-col items-center justify-center p-0.5 cursor-pointer transition-all ${
-                                    isSelected
-                                      ? 'bg-indigo-600 border-indigo-400 text-white shadow-md'
-                                      : 'bg-slate-900 border-slate-850 hover:border-slate-700 text-slate-355'
-                                  }`}
-                                >
-                                  <span className="text-xs font-extrabold">{seatNum}</span>
-                                  <span className="text-[7px] font-semibold tracking-tighter uppercase mt-0.5 text-slate-500">
-                                    {pos}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* General / Pantry / Engine / Guard Car unreserved message */}
-                {!['2S', 'CC', 'EC', 'EA', 'EV', 'SL', '3A', '2A', '1A', '3E'].includes(getCoachType(selectedCoach)) && (
-                  <div className="text-center py-10 bg-slate-900/30 border border-slate-900 rounded-xl space-y-3">
-                    <span className="text-4xl select-none">💺</span>
-                    <h5 className="font-bold text-slate-300 text-sm">
-                      {selectedCoach === 'GEN'
-                        ? 'General Unreserved Coach'
-                        : selectedCoach === 'PC'
-                        ? 'Pantry Car Coach'
-                        : selectedCoach === 'SLRD' || selectedCoach === 'EOG'
-                        ? 'Guard & Generator Coach'
-                        : 'Locomotive Cab'}
-                    </h5>
-                    <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                      Seat reservation is not available for this coach type. Seats are unreserved and occupied on a first-come, first-served basis.
-                    </p>
-                  </div>
-                )}
-                </div>
-              </div>
-
-              {/* Selected seat details card */}
-              {selectedSeat !== null && (
-                <div className="bg-indigo-950/20 border border-indigo-900/30 p-4 rounded-xl max-w-sm mx-auto text-center space-y-1.5 shadow-md">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-400">Selected Reservation Info</p>
-                  <p className="text-slate-100 font-extrabold text-lg">
-                    Coach {selectedCoach} • Seat {selectedSeat}
-                  </p>
-                  <p className="text-xs text-slate-400 font-medium">
-                    Position: <span className="font-bold text-indigo-300">{getSeatPosition(selectedSeat, getCoachType(selectedCoach))}</span>
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+      {/* Scenic 3D Coach Position & Berth Layout Section */}
+      {showCoachLayout && (
+        <CoachLayout3D
+          trainNumber={trainNumber || train?.trainNumber || ''}
+          trainName={train?.trainName}
+          trainType={train?.trainType}
+          composition={coachComposition}
+          fallbackCoachPosition={route?.coachPosition || train?.coachPosition}
+          fallbackRakeType={train?.rakeType}
+          routeStations={(route?.stations || []).filter((s: any) => s?.isHalt !== false)}
+          selectedStation={coachStationFilter}
+          onSelectStation={handleSelectCoachStation}
+          onRefresh={handleRefreshCoaches}
+          isLoading={coachLoading}
+          isStationLoading={stationCoachLoading}
+        />
       )}
 
       {/* Complete Station Route Timeline */}

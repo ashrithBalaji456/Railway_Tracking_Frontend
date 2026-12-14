@@ -163,6 +163,20 @@ export const getTrainFare = async (trainNumber: string, source: string, destinat
   return api.get(`/api/v1/trains/${trainNumber}/fare?source=${encodeURIComponent(source)}&destination=${encodeURIComponent(destination)}`);
 };
 
+export const getTrainCoaches = async (trainNumber: string, refresh = false): Promise<any> => {
+  const qs = refresh ? '?refresh=true' : '';
+  return api.get(`/api/v1/trains/${encodeURIComponent(trainNumber)}/coaches${qs}`);
+};
+
+export const getTrainCoachesAtStation = async (
+  trainNumber: string,
+  stationCode: string,
+  refresh = false
+): Promise<any> => {
+  const qs = refresh ? '?refresh=true' : '';
+  return api.get(`/api/v1/trains/${encodeURIComponent(trainNumber)}/coaches/${encodeURIComponent(stationCode)}${qs}`);
+};
+
 export const getTrainsBetween = async (from: string, to: string, date?: string): Promise<any> => {
   const dateQuery = date ? `&date=${encodeURIComponent(date)}` : '';
   return api.get(`/api/v1/trains/between?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${dateQuery}`);
