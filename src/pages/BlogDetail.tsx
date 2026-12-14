@@ -138,48 +138,63 @@ export default function BlogDetail() {
   const settledChaptersRef = useRef<Set<string>>(new Set());
   const storyContainerRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let isMounted = true;
-    const fetchArticle = async () => {
-      setLoading(true);
-      try {
+    useEffect(() => {
+      let isMounted = true;
+      const fetchArticle = async () => {
         if (!slug) return;
-        const res = await getBlogBySlug(slug);
-        if (isMounted && res?.data) {
-          setArticle(res.data);
-          setIsSaved(isArticleSaved(res.data.slug));
-          setLoading(false);
-          return;
-        }
-      } catch (err) {
-        console.warn('Backend unavailable, trying offline cache / fallback:', err);
-      }
+        const cleanSlug = slug.trim().toLowerCase();
 
-      // Check offline local cache first
-      if (slug) {
+        // Instant local render from offline cache or bundled articles so email deep-links never hang on cold-start
         const cached = getOfflineCachedArticle(slug);
         if (cached && isMounted) {
           setArticle(cached);
           setIsSaved(true);
           setLoading(false);
-          return;
+        } else {
+          const localMatch = FALLBACK_BLOGS.find(
+            a => a.slug.toLowerCase() === cleanSlug || a.id.toLowerCase() === cleanSlug
+          );
+          if (localMatch && isMounted) {
+            setArticle(localMatch);
+            setIsSaved(isArticleSaved(localMatch.slug));
+            setLoading(false);
+          } else {
+            setLoading(true);
+          }
         }
-      }
 
-      // Fallback lookup
-      const found = FALLBACK_BLOGS.find(a => a.slug === slug || a.id === slug);
-      if (isMounted) {
-        const art = found || FALLBACK_BLOGS[0];
-        setArticle(art);
-        setIsSaved(isArticleSaved(art.slug));
-        setLoading(false);
-      }
-    };
+        try {
+          const res = await getBlogBySlug(slug);
+          if (isMounted && res?.data) {
+            setArticle(res.data);
+            setIsSaved(isArticleSaved(res.data.slug));
+            setLoading(false);
+            return;
+          }
+        } catch (err) {
+          console.warn('Backend unavailable, using offline cache / fallback:', err);
+        }
 
-    fetchArticle();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    return () => { isMounted = false; };
-  }, [slug]);
+        if (isMounted) {
+          const fallbackMatch = FALLBACK_BLOGS.find(
+            a => a.slug.toLowerCase() === cleanSlug || a.id.toLowerCase() === cleanSlug
+          );
+          if (fallbackMatch || cached) {
+            const art = cached || fallbackMatch!;
+            setArticle(art);
+            setIsSaved(isArticleSaved(art.slug));
+          } else {
+            setArticle(FALLBACK_BLOGS[0]);
+            setIsSaved(isArticleSaved(FALLBACK_BLOGS[0].slug));
+          }
+          setLoading(false);
+        }
+      };
+
+      fetchArticle();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return () => { isMounted = false; };
+    }, [slug]);
 
   // Group linear sections into rich Chapters for alternating Zig-Zag layout
   const chapters = useMemo<StoryChapter[]>(() => {
