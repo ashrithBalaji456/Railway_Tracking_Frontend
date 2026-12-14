@@ -78,13 +78,14 @@ function createSpritePlateWithHighlight(
     new THREE.SpriteMaterial({
       map: defaultTex,
       transparent: true,
-      depthTest: false,
-      depthWrite: false,
+      alphaTest: 0.25,
+      depthTest: true,
+      depthWrite: true,
     })
   );
   const sprite = new THREE.Sprite(spriteMat);
   sprite.scale.set(scaleX, scaleY, 1);
-  sprite.renderOrder = 15;
+  sprite.renderOrder = 4;
   return { sprite, defaultTex, activeTex };
 }
 
@@ -170,52 +171,58 @@ function createLabelTexture(
   textHex = '#ffffff'
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 80;
+  canvas.width = 512;
+  canvas.height = 320;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.fillStyle = bgHex;
-    drawRoundedRect(ctx, 4, 4, 120, 72, 14);
+    drawRoundedRect(ctx, 16, 16, 480, 288, 56);
     ctx.fill();
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 20;
     ctx.strokeStyle = borderHex;
     ctx.stroke();
 
     ctx.fillStyle = textHex;
-    ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+    ctx.font = '800 136px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 64, 30);
+    ctx.fillText(text, 256, 120);
 
-    ctx.fillStyle = textHex === '#0f172a' ? '#334155' : '#cbd5e1';
-    ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
-    ctx.fillText(subtext, 64, 58);
+    ctx.fillStyle = textHex === '#0f172a' ? '#1e293b' : '#e2e8f0';
+    ctx.font = '800 74px system-ui, -apple-system, sans-serif';
+    ctx.fillText(subtext, 256, 232);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   return tex;
 }
 
 function createSignTexture(title: string, bgHex: string, fgHex = '#ffffff'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
+  canvas.width = 1024;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.fillStyle = bgHex;
-    ctx.fillRect(0, 0, 256, 64);
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(2, 2, 252, 60);
+    ctx.fillRect(0, 0, 1024, 256);
+    ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+    ctx.lineWidth = 14;
+    ctx.strokeRect(8, 8, 1008, 240);
     ctx.fillStyle = fgHex;
-    ctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
+    ctx.font = '800 112px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(title, 128, 33);
+    ctx.fillText(title, 512, 132);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   return tex;
 }
@@ -244,6 +251,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
   // Refs that control live 3D state without tearing down WebGL on seat clicks
   const cameraModeRef = useRef<CameraViewMode>(cameraMode);
   const selectedSeatRef = useRef<number | null>(selectedSeat);
+  const isRoofOpenRef = useRef<boolean>(isRoofOpen);
   const onSelectSeatRef = useRef(onSelectSeat);
   const exteriorGroupRef = useRef<THREE.Group | null>(null);
   const roofGroupRef = useRef<THREE.Group | null>(null);
@@ -1361,6 +1369,22 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
         highlightPulseMatRef.current.opacity = 0.22 + 0.14 * Math.sin(now * 0.005);
       }
 
+      // Smart label culling: hide interior plates in closed exterior mode or when far away so 80 labels never stack into a blurry tunnel
+      const activeSel = selectedSeatRef.current;
+      const isExteriorClosed = cameraModeRef.current === 'EXTERIOR' && !isRoofOpenRef.current;
+      berthMeshesRef.current.forEach((seatVis, seatNum) => {
+        if (activeSel !== null && seatNum === activeSel) {
+          seatVis.sprite.visible = true;
+          return;
+        }
+        if (isExteriorClosed) {
+          seatVis.sprite.visible = false;
+          return;
+        }
+        const dist = camera.position.distanceTo(seatVis.boundsCenter);
+        seatVis.sprite.visible = dist < 9.5;
+      });
+
       // First-Person Door-to-Seat Walkthrough Spline
       if (walkAnimRef.current.active && walkAnimRef.current.curve && walkAnimRef.current.lookCurve) {
         const elapsed = now - walkAnimRef.current.startTime;
@@ -1404,6 +1428,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
 
   // Apply Roof Open/Closed independently without moving user's zoomed camera
   useEffect(() => {
+    isRoofOpenRef.current = isRoofOpen;
     if (roofGroupRef.current) {
       roofGroupRef.current.visible = !isRoofOpen;
     }
@@ -1426,6 +1451,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
         seatVis.baseMat.emissive.setHex(0xf59e0b);
         seatVis.baseMat.emissiveIntensity = 1.45;
         seatVis.sprite.material.map = seatVis.activeTex;
+        seatVis.sprite.material.depthTest = false;
         seatVis.sprite.material.needsUpdate = true;
         seatVis.sprite.scale.set(seatVis.baseScale[0] * 1.4, seatVis.baseScale[1] * 1.4, 1);
         seatVis.sprite.renderOrder = 30;
@@ -1434,9 +1460,10 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
         seatVis.baseMat.emissive.setHex(0x000000);
         seatVis.baseMat.emissiveIntensity = 0;
         seatVis.sprite.material.map = seatVis.defaultTex;
+        seatVis.sprite.material.depthTest = true;
         seatVis.sprite.material.needsUpdate = true;
         seatVis.sprite.scale.set(seatVis.baseScale[0], seatVis.baseScale[1], 1);
-        seatVis.sprite.renderOrder = 15;
+        seatVis.sprite.renderOrder = 4;
       }
     });
 
