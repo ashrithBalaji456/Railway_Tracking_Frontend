@@ -46,7 +46,19 @@ interface Coach3DViewerProps {
   walkTriggerNonce: number;
 }
 
-function createSpritePlate(
+interface SeatVisualRefs {
+  clickTargets: THREE.Object3D[];
+  baseMat: THREE.MeshStandardMaterial;
+  defaultColorHex: number;
+  sprite: THREE.Sprite;
+  defaultTex: THREE.CanvasTexture;
+  activeTex: THREE.CanvasTexture;
+  baseScale: [number, number];
+  boundsCenter: THREE.Vector3;
+  boundsSize: [number, number, number];
+}
+
+function createSpritePlateWithHighlight(
   text: string,
   subtext: string,
   bgHex: string,
@@ -55,11 +67,16 @@ function createSpritePlate(
   trackTex: <T extends THREE.Texture>(t: T) => T,
   scaleX = 0.48,
   scaleY = 0.30
-): THREE.Sprite {
-  const labelTex = trackTex(createLabelTexture(text, subtext, bgHex, borderHex));
+): {
+  sprite: THREE.Sprite;
+  defaultTex: THREE.CanvasTexture;
+  activeTex: THREE.CanvasTexture;
+} {
+  const defaultTex = trackTex(createLabelTexture(text, subtext, bgHex, borderHex, '#ffffff'));
+  const activeTex = trackTex(createLabelTexture(text, subtext, '#fbbf24', '#ffffff', '#0f172a'));
   const spriteMat = trackMat(
     new THREE.SpriteMaterial({
-      map: labelTex,
+      map: defaultTex,
       transparent: true,
       depthTest: false,
       depthWrite: false,
@@ -68,7 +85,7 @@ function createSpritePlate(
   const sprite = new THREE.Sprite(spriteMat);
   sprite.scale.set(scaleX, scaleY, 1);
   sprite.renderOrder = 15;
-  return sprite;
+  return { sprite, defaultTex, activeTex };
 }
 
 function createDoubleSidedSignBox(
@@ -231,11 +248,12 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
   const exteriorGroupRef = useRef<THREE.Group | null>(null);
   const roofGroupRef = useRef<THREE.Group | null>(null);
   const nearWallGroupRef = useRef<THREE.Group | null>(null);
-  const berthHighlightMeshRef = useRef<THREE.Mesh | null>(null);
+  const berthHighlightGroupRef = useRef<THREE.Group | null>(null);
+  const highlightPulseMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const pathLineGroupRef = useRef<THREE.Group | null>(null);
   const doorMarkersRef = useRef<{ front?: THREE.Mesh; back?: THREE.Mesh }>({});
   const berthPosesRef = useRef<Map<number, BerthTargetPose>>(new Map());
-  const berthMeshesRef = useRef<Map<number, { mesh: THREE.Mesh; baseMat: THREE.Material }>>(new Map());
+  const berthMeshesRef = useRef<Map<number, SeatVisualRefs>>(new Map());
   const walkAnimRef = useRef<{
     active: boolean;
     startTime: number;
@@ -1055,10 +1073,11 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
         bolster.rotation.z = Math.PI / 2;
         bolster.position.set(0, 0, facingSignZ * (d / 2));
       }
+      bolster.userData = { seatNumber: unit.seat };
       group.add(bolster);
 
       // Billboarded Floating Berth Number Sprite (NEVER mirrored from ANY orbit angle!)
-      const plateSprite = createSpritePlate(
+      const { sprite: plateSprite, defaultTex, activeTex } = createSpritePlateWithHighlight(
         String(unit.seat),
         unit.label,
         unit.label === 'W' || unit.label === 'SL' || unit.label === 'SU' ? '#0c4a6e' : '#0f172a',
@@ -1073,12 +1092,23 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
         h / 2 + 0.24,
         isSideBerth ? 0 : facingSignZ * (d / 2 + 0.1)
       );
+      plateSprite.userData = { seatNumber: unit.seat };
       group.add(plateSprite);
 
       group.position.set(x, y, z);
       scene.add(group);
 
-      berthMeshesRef.current.set(unit.seat, { mesh, baseMat: berthMat });
+      berthMeshesRef.current.set(unit.seat, {
+        clickTargets: [mesh, bolster, plateSprite],
+        baseMat: berthMat,
+        defaultColorHex: cushionColor,
+        sprite: plateSprite,
+        defaultTex,
+        activeTex,
+        baseScale: [0.46, 0.29],
+        boundsCenter: new THREE.Vector3(x, y + 0.04, z),
+        boundsSize: [w + 0.12, h + 0.14, d + 0.12],
+      });
       berthPosesRef.current.set(unit.seat, {
         seat: unit.seat,
         containerIndex: idx,
@@ -1179,7 +1209,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
           backrest.userData = { seatNumber: u.seat };
           group.add(backrest);
 
-          const plateSprite = createSpritePlate(
+          const { sprite: plateSprite, defaultTex, activeTex } = createSpritePlateWithHighlight(
             String(u.seat),
             u.label,
             u.label === 'W' ? '#0c4a6e' : '#0f172a',
@@ -1190,12 +1220,23 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
             0.24
           );
           plateSprite.position.set(0, 1.18, 0.1);
+          plateSprite.userData = { seatNumber: u.seat };
           group.add(plateSprite);
 
           group.position.set(xPos, 0, zCenter);
           scene.add(group);
 
-          berthMeshesRef.current.set(u.seat, { mesh: seatPan, baseMat: chairMat });
+          berthMeshesRef.current.set(u.seat, {
+            clickTargets: [seatPan, backrest, plateSprite],
+            baseMat: chairMat,
+            defaultColorHex: cushionColor,
+            sprite: plateSprite,
+            defaultTex,
+            activeTex,
+            baseScale: [0.38, 0.24],
+            boundsCenter: new THREE.Vector3(xPos, 0.66, zCenter),
+            boundsSize: [0.48, 0.64, 0.52],
+          });
           berthPosesRef.current.set(u.seat, {
             seat: u.seat,
             containerIndex: idx,
@@ -1223,20 +1264,11 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       }
     });
 
-    // 8. Golden Seat Beacon Ring + Emerald Aisle Path Group (updated dynamically)
-    const beaconMesh = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.22, 16, 16)),
-      trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0xfbbf24,
-          transparent: true,
-          opacity: 0.85,
-        })
-      )
-    );
-    beaconMesh.visible = false;
-    scene.add(beaconMesh);
-    berthHighlightMeshRef.current = beaconMesh;
+    // 8. Whole-Seat Highlight Cage + Bay Accent Light + Emerald Aisle Path Group (NO floating ball!)
+    const highlightGroup = new THREE.Group();
+    highlightGroup.visible = false;
+    scene.add(highlightGroup);
+    berthHighlightGroupRef.current = highlightGroup;
 
     const pathGroup = new THREE.Group();
     scene.add(pathGroup);
@@ -1247,7 +1279,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     controls.target.set(0, 1.0, 0);
     controls.update();
 
-    // Click Raycaster to select any berth directly in 3D!
+    // Click Raycaster to select any berth/chair or sprite plate directly in 3D!
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let pointerDownXY = { x: 0, y: 0 };
@@ -1263,7 +1295,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
-      const clickables = Array.from(berthMeshesRef.current.values()).map((v) => v.mesh);
+      const clickables = Array.from(berthMeshesRef.current.values()).flatMap((v) => v.clickTargets);
       const hits = raycaster.intersectObjects(clickables, false);
       if (hits.length > 0) {
         const seatNum = hits[0].object.userData?.seatNumber;
@@ -1296,10 +1328,9 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     const animate = (now: number) => {
       rafId = window.requestAnimationFrame(animate);
 
-      // Keep platform & tracks solidly docked stationary; gently pulse seat beacon only
-      if (beaconMesh.visible) {
-        const s = 1 + 0.16 * Math.sin(now * 0.005);
-        beaconMesh.scale.setScalar(s);
+      // Keep platform & tracks solidly docked stationary; gently pulse seat highlight wrap in place
+      if (highlightGroup.visible && highlightPulseMatRef.current) {
+        highlightPulseMatRef.current.opacity = 0.22 + 0.14 * Math.sin(now * 0.005);
       }
 
       // First-Person Door-to-Seat Walkthrough Spline
@@ -1359,16 +1390,25 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     if (nearWallGroupRef.current) nearWallGroupRef.current.visible = showFullWalls;
     if (exteriorGroupRef.current) exteriorGroupRef.current.visible = cameraMode === 'EXTERIOR';
 
-    // Update berth glow colors
-    berthMeshesRef.current.forEach(({ baseMat }, seatNum) => {
-      if (baseMat instanceof THREE.MeshStandardMaterial) {
-        if (selectedSeat !== null && seatNum === selectedSeat) {
-          baseMat.emissive.setHex(0xd97706);
-          baseMat.emissiveIntensity = 0.85;
-        } else {
-          baseMat.emissive.setHex(0x000000);
-          baseMat.emissiveIntensity = 0;
-        }
+    // Highlight ENTIRE physical seat/berth cushion + bolster/backrest + gold Sprite badge!
+    berthMeshesRef.current.forEach((seatVis, seatNum) => {
+      const isSelected = selectedSeat !== null && seatNum === selectedSeat;
+      if (isSelected) {
+        seatVis.baseMat.color.setHex(0xfbbf24);
+        seatVis.baseMat.emissive.setHex(0xf59e0b);
+        seatVis.baseMat.emissiveIntensity = 1.45;
+        seatVis.sprite.material.map = seatVis.activeTex;
+        seatVis.sprite.material.needsUpdate = true;
+        seatVis.sprite.scale.set(seatVis.baseScale[0] * 1.4, seatVis.baseScale[1] * 1.4, 1);
+        seatVis.sprite.renderOrder = 30;
+      } else {
+        seatVis.baseMat.color.setHex(seatVis.defaultColorHex);
+        seatVis.baseMat.emissive.setHex(0x000000);
+        seatVis.baseMat.emissiveIntensity = 0;
+        seatVis.sprite.material.map = seatVis.defaultTex;
+        seatVis.sprite.material.needsUpdate = true;
+        seatVis.sprite.scale.set(seatVis.baseScale[0], seatVis.baseScale[1], 1);
+        seatVis.sprite.renderOrder = 15;
       }
     });
 
@@ -1391,10 +1431,23 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       }
     });
 
-    // Update Beacon & Glowing Floor Path from Shortest Door to Berth
+    // Update Physical Whole-Seat Highlight Cage + Bay PointLight + Glowing Floor Path
     const pose = selectedSeat !== null ? berthPosesRef.current.get(selectedSeat) : undefined;
-    const beacon = berthHighlightMeshRef.current;
+    const selectedVis = selectedSeat !== null ? berthMeshesRef.current.get(selectedSeat) : undefined;
+    const highlightGroup = berthHighlightGroupRef.current;
     const pathGroup = pathLineGroupRef.current;
+
+    if (highlightGroup) {
+      while (highlightGroup.children.length > 0) {
+        const ch = highlightGroup.children[0];
+        highlightGroup.remove(ch);
+        if (ch instanceof THREE.Mesh || ch instanceof THREE.LineSegments) {
+          ch.geometry.dispose();
+          if (ch.material instanceof THREE.Material) ch.material.dispose();
+        }
+      }
+      highlightPulseMatRef.current = null;
+    }
 
     if (pathGroup) {
       while (pathGroup.children.length > 0) {
@@ -1407,13 +1460,38 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       }
     }
 
-    if (pose && beacon) {
-      beacon.visible = true;
-      beacon.position.set(
-        pose.worldPos.x,
-        cameraMode === 'EXTERIOR' ? WALL_H + 0.85 : pose.worldPos.y + 0.45,
-        pose.worldPos.z
+    if (pose && selectedVis && highlightGroup) {
+      highlightGroup.visible = true;
+      const [bw, bh, bd] = selectedVis.boundsSize;
+
+      // Glowing amber translucent halo tightly wrapping the entire physical seat/berth
+      const wrapGeo = new THREE.BoxGeometry(bw, bh, bd);
+      const wrapMat = new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      });
+      highlightPulseMatRef.current = wrapMat;
+      const wrapMesh = new THREE.Mesh(wrapGeo, wrapMat);
+      wrapMesh.position.copy(selectedVis.boundsCenter);
+      highlightGroup.add(wrapMesh);
+
+      // Crisp bright yellow wireframe outline around the full berth/chair silhouette
+      const edgeGeo = new THREE.EdgesGeometry(wrapGeo);
+      const edgeMat = new THREE.LineBasicMaterial({ color: 0xfef08a });
+      const edgeLines = new THREE.LineSegments(edgeGeo, edgeMat);
+      edgeLines.position.copy(selectedVis.boundsCenter);
+      highlightGroup.add(edgeLines);
+
+      // Local warm golden bay spotlight lighting the seat from inside
+      const seatGlowLight = new THREE.PointLight(0xfbbf24, 2.8, 4.5, 1.4);
+      seatGlowLight.position.set(
+        selectedVis.boundsCenter.x,
+        selectedVis.boundsCenter.y + 0.28,
+        selectedVis.boundsCenter.z
       );
+      highlightGroup.add(seatGlowLight);
 
       if (pathGroup && selectedLocation) {
         const { interiorLen, aisleX } = dimensionsRef.current;
@@ -1447,8 +1525,8 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
         turnStrip.position.set((aisleX + pose.worldPos.x) / 2, 0.085, pose.worldPos.z);
         pathGroup.add(turnStrip);
       }
-    } else if (beacon) {
-      beacon.visible = false;
+    } else if (highlightGroup) {
+      highlightGroup.visible = false;
     }
 
     // Position / animate camera according to active CameraViewMode
