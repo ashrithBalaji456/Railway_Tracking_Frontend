@@ -631,7 +631,7 @@ export default function JourneyPlanner() {
       </div>
 
       {/* Query Form Box - Styled matching RailRadar Multi-City Planner */}
-      <div ref={formRef} className="bg-[#0b1329] border border-slate-800 rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-5 sm:space-y-6 relative overflow-hidden shadow-2xl max-w-2xl mx-auto backdrop-blur-xl">
+      <div ref={formRef} className="bg-[#0b1329] border border-slate-800 rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-5 sm:space-y-6 relative shadow-2xl max-w-2xl lg:max-w-4xl mx-auto backdrop-blur-xl">
         <div className="text-base sm:text-lg font-bold text-slate-200 pb-2 border-b border-slate-800">
           Multi-City Journey Planner
         </div>

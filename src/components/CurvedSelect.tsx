@@ -40,6 +40,7 @@ const CurvedSelect: React.FC<CurvedSelectProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [openUpward, setOpenUpward] = useState(false);
+  const [resolvedAlign, setResolvedAlign] = useState<'left' | 'right'>(align);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const listId = useId();
 
@@ -75,6 +76,16 @@ const CurvedSelect: React.FC<CurvedSelectProps> = ({
       const rect = rootRef.current.getBoundingClientRect();
       const spaceBelow = window.innerHeight - rect.bottom;
       setOpenUpward(spaceBelow < 240 && rect.top > 240);
+
+      // Prevent dropdown menu from overflowing off mobile/tablet left or right viewport edges
+      const estimatedMenuWidth = Math.min(window.innerWidth * 0.88, 300);
+      if (align === 'right' && rect.right < estimatedMenuWidth && window.innerWidth - rect.left >= rect.right) {
+        setResolvedAlign('left');
+      } else if (align === 'left' && window.innerWidth - rect.left < estimatedMenuWidth && rect.right >= window.innerWidth - rect.left) {
+        setResolvedAlign('right');
+      } else {
+        setResolvedAlign(align);
+      }
     }
     setOpen((prev) => !prev);
   };
@@ -119,7 +130,7 @@ const CurvedSelect: React.FC<CurvedSelectProps> = ({
           className={`absolute z-50 ${
             openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
           } ${
-            align === 'right' ? 'right-0' : 'left-0'
+            resolvedAlign === 'right' ? 'right-0' : 'left-0'
           } min-w-full w-max max-w-[min(88vw,340px)] max-h-64 overflow-y-auto rounded-2xl bg-slate-900/95 backdrop-blur-xl border border-slate-700/85 shadow-2xl shadow-black/75 p-1.5 space-y-0.5 ${menuClassName}`}
         >
           {options.map((opt) => {

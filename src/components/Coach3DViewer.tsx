@@ -297,8 +297,8 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     }
 
     setWebglError(null);
-    const width = Math.max(300, container.clientWidth);
-    const height = Math.max(360, container.clientHeight);
+    const width = Math.max(280, container.clientWidth);
+    const height = Math.max(300, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
@@ -1179,10 +1179,38 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
           );
         });
 
-        // Side Berths (along +X side window wall!)
+        // Side Berths + Side Berth Bay Partition Dividers (along +X side window wall!)
         const sideW = 0.62;
-        const sideD = unitStep - 0.24;
+        const sideD = unitStep - 0.14;
         const sideX = HALF_W - 0.14 - sideW / 2;
+        const hasSideBerths = (c.side || []).length > 0;
+
+        if (hasSideBerths) {
+          const addSidePartition = (pz: number) => {
+            const sidePartW = 0.68;
+            const sidePartX = HALF_W - 0.1 - sidePartW / 2;
+            const sidePart = new THREE.Mesh(
+              trackGeo(new THREE.BoxGeometry(sidePartW, 2.18, 0.055)),
+              partitionMat
+            );
+            sidePart.position.set(sidePartX, 1.12, pz);
+            scene.add(sidePart);
+
+            // Brushed stainless-steel vertical trim / grab post on aisle edge of divider
+            const trimPost = new THREE.Mesh(
+              trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 2.18, 8)),
+              frameMetalMat
+            );
+            trimPost.position.set(sidePartX - sidePartW / 2, 1.12, pz);
+            scene.add(trimPost);
+          };
+
+          addSidePartition(zStart);
+          if (idx === containers.length - 1) {
+            addSidePartition(zStart + unitStep);
+          }
+        }
+
         (c.side || []).forEach((u) => {
           const y = getHeightForBerthLabel(u.label, isTwoTier);
           registerBerth(u, idx, sideX, y, zCenter, sideW, 0.11, sideD, -1, true, zCenter);
@@ -1311,8 +1339,8 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     // ResizeObserver for crisp responsiveness
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        const w = Math.max(300, entry.contentRect.width);
-        const h = Math.max(360, entry.contentRect.height);
+        const w = Math.max(280, entry.contentRect.width);
+        const h = Math.max(300, entry.contentRect.height);
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
@@ -1742,7 +1770,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       {/* Real WebGL 3D Canvas */}
       <div
         ref={mountRef}
-        className="w-full h-[400px] sm:h-[470px] cursor-grab active:cursor-grabbing relative touch-none"
+        className="w-full h-[340px] sm:h-[470px] cursor-grab active:cursor-grabbing relative touch-none"
       />
 
       {/* Bottom Subtle Legend */}
