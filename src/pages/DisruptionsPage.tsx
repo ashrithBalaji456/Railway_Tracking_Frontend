@@ -608,7 +608,7 @@ export default function DisruptionsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto px-1 sm:px-2">
+    <div className="space-y-6 max-w-7xl lg:max-w-[1520px] mx-auto px-1 sm:px-2">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>

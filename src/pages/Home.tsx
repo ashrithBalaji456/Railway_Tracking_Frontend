@@ -371,7 +371,7 @@ export default function Home() {
       </header>
 
       {/* Trains Between Stations Featured Card */}
-      <section className="max-w-6xl mx-auto px-3 sm:px-4">
+      <section className="max-w-6xl lg:max-w-[1520px] mx-auto px-3 sm:px-4">
         <div className="bg-slate-900/85 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl relative backdrop-blur-md">
           <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-3">
             Trains Between Stations
@@ -597,7 +597,7 @@ export default function Home() {
       </section>
 
       {/* Main Search Panel */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8 max-w-6xl mx-auto px-3 sm:px-4">
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8 max-w-6xl lg:max-w-[1520px] mx-auto px-3 sm:px-4">
         {/* Train Search */}
         <div ref={trainSearchBoxRef} className="bg-slate-900/70 border border-slate-800 p-4 sm:p-6 rounded-xl shadow-lg relative">
           <div className="flex items-center space-x-3 mb-4">

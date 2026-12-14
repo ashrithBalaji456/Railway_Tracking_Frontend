@@ -2944,7 +2944,7 @@ export default function TrainDetails() {
 
   if (error || !train) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-12">
+      <div className="max-w-4xl lg:max-w-[1380px] mx-auto px-4 py-12">
         <div className="bg-red-950/40 border border-red-800/60 p-4 rounded-xl flex items-center space-x-2 text-red-300 text-sm">
           <AlertTriangle className="h-5 w-5 shrink-0" />
           <span>{error || 'Train details not found.'}</span>
@@ -2998,7 +2998,7 @@ export default function TrainDetails() {
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-0.5 sm:px-4 py-2 sm:py-8 space-y-4 pb-20 sm:pb-8">
+    <div className="max-w-5xl lg:max-w-[1520px] mx-auto px-0.5 sm:px-4 py-2 sm:py-8 space-y-4 pb-20 sm:pb-8">
       <div className="flex items-center justify-between">
         <button
           onClick={() => navigate(-1)}
@@ -4239,7 +4239,7 @@ export default function TrainDetails() {
                     : divertedRouteInfo
                       ? 'bg-amber-700 border border-amber-400/50'
                       : 'bg-[#d32f2f]'
-                } text-white px-3.5 py-2.5 rounded-lg shadow-md flex flex-wrap items-center justify-between gap-2.5 text-xs sm:text-sm font-semibold mb-3 max-w-4xl mx-auto animate-fadeIn`}
+                } text-white px-3.5 py-2.5 rounded-lg shadow-md flex flex-wrap items-center justify-between gap-2.5 text-xs sm:text-sm font-semibold mb-3 max-w-4xl lg:max-w-[1380px] mx-auto animate-fadeIn`}
               >
                 <span className="leading-snug flex-1 min-w-[200px]">
                   {disruptionBannerText || 'Train is running on a changed (diverted) route.'}
@@ -4265,7 +4265,7 @@ export default function TrainDetails() {
                 </div>
               </div>
             )}
-            <div className="w-full py-1 max-w-4xl mx-auto space-y-0.5">
+            <div className="w-full py-1 max-w-4xl lg:max-w-[1380px] mx-auto space-y-0.5">
               {(() => {
                 const timelineItems = getTimelineItems();
                 const isFullyCancelled = !!(

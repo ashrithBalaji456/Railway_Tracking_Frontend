@@ -701,7 +701,7 @@ export default function StationExplorer() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto -mx-2 sm:mx-auto px-0 sm:px-4 py-2 sm:py-8 space-y-3 sm:space-y-6">
+    <div className="max-w-6xl lg:max-w-[1520px] mx-auto -mx-2 sm:mx-auto px-0 sm:px-4 py-2 sm:py-8 space-y-3 sm:space-y-6">
       {/* Back to previous page button */}
       <div className="flex items-center justify-between">
         <button

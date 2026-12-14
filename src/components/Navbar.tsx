@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Menu, X, Train, LogOut, User as UserIcon, Heart, Globe, History, AlertTriangle, BookOpen, Ticket, Bell, Clock, Armchair } from 'lucide-react';
+import { Menu, X, Train, LogOut, User as UserIcon, Heart, Globe, History, AlertTriangle, BookOpen, Ticket, Bell, Clock, Armchair, ChevronDown, Compass } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import NotificationPreferencesModal from './NotificationPreferencesModal';
 import AlarmCockpitModal from './AlarmCockpitModal';
@@ -8,11 +8,33 @@ import CurvedSelect from './CurvedSelect';
 
 export default function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isPrefsOpen, setIsPrefsOpen] = useState(false);
   const [isAlarmCockpitOpen, setIsAlarmCockpitOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const { language, setLanguage, t } = useLanguage();
+
+  useEffect(() => {
+    if (!isMoreOpen) return;
+    const closeOutside = (e: MouseEvent | TouchEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setIsMoreOpen(false);
+      }
+    };
+    const closeEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsMoreOpen(false);
+    };
+    document.addEventListener('mousedown', closeOutside);
+    document.addEventListener('touchstart', closeOutside);
+    document.addEventListener('keydown', closeEsc);
+    return () => {
+      document.removeEventListener('mousedown', closeOutside);
+      document.removeEventListener('touchstart', closeOutside);
+      document.removeEventListener('keydown', closeEsc);
+    };
+  }, [isMoreOpen]);
   
   const token = localStorage.getItem('accessToken');
   const username = localStorage.getItem('username');
@@ -27,48 +49,126 @@ export default function Navbar() {
   };
 
   const isActive = (path: string) => {
-    return location.pathname === path ? 'text-indigo-400 font-semibold' : 'text-slate-300 hover:text-indigo-400 transition-colors';
+    return location.pathname === path
+      ? 'text-indigo-300 bg-indigo-500/15 border border-indigo-500/30 font-semibold'
+      : 'text-slate-300 hover:text-white hover:bg-slate-800/70 border border-transparent transition-colors';
   };
 
   return (
-    <nav className="bg-slate-900 border-b border-slate-800 sticky top-0 z-50">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
+    <nav className="bg-slate-900/95 backdrop-blur-md border-b border-slate-800 sticky top-0 z-50">
+      <div className="max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-16 gap-3">
           {/* Logo */}
-          <div className="flex items-center min-w-0">
-            <Link to="/" className="flex items-center space-x-2 text-indigo-400 hover:text-indigo-300 transition-colors min-w-0">
-              <Train className="h-6 w-6 sm:h-8 sm:w-8 shrink-0" />
-              <span className="font-bold text-base sm:text-xl tracking-wide sm:tracking-wider text-slate-100 truncate">RailTrack <span className="text-indigo-400 font-medium">India</span></span>
+          <div className="flex items-center shrink-0">
+            <Link to="/" className="flex items-center space-x-2 text-indigo-400 hover:text-indigo-300 transition-colors whitespace-nowrap">
+              <Train className="h-6 w-6 sm:h-7 sm:w-7 shrink-0" />
+              <span className="font-bold text-base sm:text-xl tracking-wide text-slate-100 whitespace-nowrap">
+                RailTrack <span className="text-indigo-400 font-medium">India</span>
+              </span>
             </Link>
           </div>
 
           {/* Desktop Nav Links */}
-          <div className="hidden md:flex items-center space-x-6">
-            <Link to="/" className={isActive('/')}>{t('navHome')}</Link>
-            <Link to="/stations" className={isActive('/stations')}>{t('navStations')}</Link>
-            <Link to="/map" className={isActive('/map')}>{t('navLiveMap')}</Link>
-            <Link to="/journey" className={isActive('/journey')}>{t('navPlanner')}</Link>
-            <Link to="/pnr" className={`${isActive('/pnr')} flex items-center space-x-1`}>
-              <Ticket className="h-4 w-4 text-amber-400" />
+          <div className="hidden lg:flex items-center gap-1 xl:gap-2 min-w-0">
+            <Link to="/" className={`${isActive('/')} px-2.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0`}>
+              {t('navHome')}
+            </Link>
+            <Link to="/stations" className={`${isActive('/stations')} px-2.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0`}>
+              {t('navStations')}
+            </Link>
+            <Link to="/map" className={`${isActive('/map')} px-2.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0`}>
+              {t('navLiveMap')}
+            </Link>
+            <Link to="/journey" className={`${isActive('/journey')} px-2.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0`}>
+              {t('navPlanner')}
+            </Link>
+            <Link to="/pnr" className={`${isActive('/pnr')} flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0`}>
+              <Ticket className="h-3.5 w-3.5 text-amber-400 shrink-0" />
               <span>PNR</span>
             </Link>
-            <Link to="/seat-finder" className={`${isActive('/seat-finder')} flex items-center space-x-1`}>
-              <Armchair className="h-4 w-4 text-emerald-400" />
+            <Link to="/seat-finder" className={`${isActive('/seat-finder')} flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0`}>
+              <Armchair className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
               <span>Seat Layout</span>
             </Link>
-            <Link to="/disruptions" className={`${isActive('/disruptions')} flex items-center space-x-1`}>
-              <AlertTriangle className="h-4 w-4 text-rose-400" />
+            <Link to="/disruptions" className={`${isActive('/disruptions')} flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0`}>
+              <AlertTriangle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
               <span>Disruptions</span>
             </Link>
-            <Link to="/blogs" className={`${isActive('/blogs')} flex items-center space-x-1`}>
-              <BookOpen className="h-4 w-4 text-emerald-400" />
+
+            {/* Shown inline only on ultra-wide PC screens (2xl+) */}
+            <Link to="/blogs" className={`${isActive('/blogs')} hidden 2xl:flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0`}>
+              <BookOpen className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
               <span>Stories</span>
             </Link>
-            <Link to="/history" className={`${isActive('/history')} flex items-center space-x-1`}>
-              <History className="h-4 w-4" />
+            <Link to="/history" className={`${isActive('/history')} hidden 2xl:flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0`}>
+              <History className="h-3.5 w-3.5 shrink-0" />
               <span>{t('navHistory')}</span>
             </Link>
+            {token && (
+              <Link to="/favorites" className={`${isActive('/favorites')} hidden 2xl:flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0`}>
+                <Heart className="h-3.5 w-3.5 shrink-0" />
+                <span>{t('navFavorites')}</span>
+              </Link>
+            )}
 
+            {/* Curved "More" menu for Stories / History / Explore / Metro so desktop header never crowds */}
+            <div ref={moreMenuRef} className="relative 2xl:hidden shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsMoreOpen((v) => !v)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[13px] font-semibold cursor-pointer transition whitespace-nowrap ${
+                  isMoreOpen || ['/blogs', '/history', '/favorites', '/explore', '/local-metro'].includes(location.pathname)
+                    ? 'text-indigo-300 bg-indigo-500/15 border border-indigo-500/30'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/70 border border-transparent'
+                }`}
+              >
+                <span>More</span>
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-150 ${isMoreOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {isMoreOpen && (
+                <div className="absolute right-0 top-full mt-2 w-52 rounded-2xl bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 shadow-2xl shadow-black/75 p-1.5 space-y-0.5 z-50">
+                  <Link
+                    to="/blogs"
+                    onClick={() => setIsMoreOpen(false)}
+                    className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white"
+                  >
+                    <BookOpen className="h-4 w-4 text-emerald-400 shrink-0" />
+                    <span>Rail Stories</span>
+                  </Link>
+                  <Link
+                    to="/history"
+                    onClick={() => setIsMoreOpen(false)}
+                    className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white"
+                  >
+                    <History className="h-4 w-4 text-indigo-400 shrink-0" />
+                    <span>{t('navHistory')}</span>
+                  </Link>
+                  <Link
+                    to="/local-metro"
+                    onClick={() => setIsMoreOpen(false)}
+                    className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white"
+                  >
+                    <Compass className="h-4 w-4 text-sky-400 shrink-0" />
+                    <span>Metro &amp; Local</span>
+                  </Link>
+                  {token && (
+                    <Link
+                      to="/favorites"
+                      onClick={() => setIsMoreOpen(false)}
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white"
+                    >
+                      <Heart className="h-4 w-4 text-rose-400 shrink-0" />
+                      <span>{t('navFavorites')}</span>
+                    </Link>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Desktop Right Utilities */}
+          <div className="hidden lg:flex items-center gap-2 shrink-0">
             {/* Language Selector */}
             <CurvedSelect
               value={language}
@@ -90,9 +190,9 @@ export default function Navbar() {
               type="button"
               onClick={() => setIsAlarmCockpitOpen(true)}
               title="Train Alarms, Custom MP3 Ringtones & 2-Min Lock-Screen Tester"
-              className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:text-amber-200 hover:bg-amber-500/20 transition-all cursor-pointer text-xs font-bold"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:text-amber-200 hover:bg-amber-500/20 transition-all cursor-pointer text-xs font-bold whitespace-nowrap shrink-0"
             >
-              <Clock className="h-3.5 w-3.5 text-amber-400" />
+              <Clock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
               <span>Alarms</span>
             </button>
 
@@ -101,43 +201,37 @@ export default function Navbar() {
               type="button"
               onClick={() => setIsPrefsOpen(true)}
               title="Alerts & Notification Preferences"
-              className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950/60 border border-slate-800 text-slate-300 hover:text-indigo-400 hover:border-indigo-500/50 transition-all cursor-pointer text-xs font-semibold"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/75 border border-slate-800 text-slate-300 hover:text-indigo-400 hover:border-indigo-500/50 transition-all cursor-pointer text-xs font-semibold whitespace-nowrap shrink-0"
             >
-              <Bell className="h-3.5 w-3.5 text-indigo-400" />
+              <Bell className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
               <span>Alerts</span>
             </button>
-            
+
             {token ? (
-              <>
-                <Link to="/favorites" className={`${isActive('/favorites')} flex items-center space-x-1`}>
-                  <Heart className="h-4 w-4" />
-                  <span>{t('navFavorites')}</span>
-                </Link>
-                <div className="flex items-center space-x-4 pl-4 border-l border-slate-800">
-                  <div className="flex items-center space-x-1 text-slate-300 text-sm">
-                    <UserIcon className="h-4 w-4 text-indigo-400" />
-                    <span>{username}</span>
-                  </div>
-                  <button
-                    onClick={handleLogout}
-                    className="flex items-center space-x-1 text-slate-400 hover:text-red-400 text-sm font-medium transition-colors cursor-pointer"
-                  >
-                    <LogOut className="h-4 w-4" />
-                    <span>{t('navLogout')}</span>
-                  </button>
+              <div className="flex items-center gap-3 pl-2.5 border-l border-slate-800 shrink-0">
+                <div className="flex items-center gap-1 text-slate-300 text-xs font-semibold whitespace-nowrap">
+                  <UserIcon className="h-4 w-4 text-indigo-400 shrink-0" />
+                  <span className="max-w-[90px] truncate">{username}</span>
                 </div>
-              </>
+                <button
+                  onClick={handleLogout}
+                  className="flex items-center gap-1 text-slate-400 hover:text-red-400 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>{t('navLogout')}</span>
+                </button>
+              </div>
             ) : (
-              <div className="flex items-center space-x-4 pl-4 border-l border-slate-800">
+              <div className="flex items-center gap-2.5 pl-2.5 border-l border-slate-800 shrink-0">
                 <Link
                   to="/login"
-                  className="text-slate-300 hover:text-indigo-400 text-sm font-medium transition-colors"
+                  className="text-slate-300 hover:text-indigo-400 text-xs font-semibold transition-colors whitespace-nowrap px-2 py-1"
                 >
                   {t('navLogin')}
                 </Link>
                 <Link
                   to="/register"
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-md text-sm font-medium transition-all shadow-md shadow-indigo-600/20"
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-1.5 rounded-full text-xs font-bold transition-all shadow-md shadow-indigo-600/20 whitespace-nowrap"
                 >
                   {t('navRegister')}
                 </Link>
@@ -145,8 +239,8 @@ export default function Navbar() {
             )}
           </div>
 
-          {/* Mobile Menu Button */}
-          <div className="md:hidden">
+          {/* Mobile Menu Button (untouched on mobile screens) */}
+          <div className="lg:hidden shrink-0">
             <button
               onClick={() => setIsOpen(!isOpen)}
               className="text-slate-400 hover:text-white p-2 rounded-md transition-colors focus:outline-none"
@@ -159,7 +253,7 @@ export default function Navbar() {
 
       {/* Mobile Nav Links */}
       {isOpen && (
-        <div className="md:hidden bg-slate-900 border-b border-slate-855 border-slate-800 px-2 pt-2 pb-4 space-y-1 sm:px-3">
+        <div className="lg:hidden bg-slate-900 border-b border-slate-855 border-slate-800 px-2 pt-2 pb-4 space-y-1 sm:px-3">
           <Link
             to="/"
             onClick={() => setIsOpen(false)}

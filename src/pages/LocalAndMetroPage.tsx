@@ -758,7 +758,7 @@ const LocalAndMetroPage: React.FC = () => {
   }, [activeMetroCity, selectedLineId, metroSearch]);
 
   return (
-    <div className="min-h-[calc(100vh-8.5rem)] w-full max-w-5xl mx-auto px-3 sm:px-6 py-4 sm:py-8 space-y-6">
+    <div className="min-h-[calc(100vh-8.5rem)] w-full max-w-5xl lg:max-w-[1520px] mx-auto px-3 sm:px-6 py-4 sm:py-8 space-y-6">
       {/* Header */}
       <header className="space-y-3">
         <div>

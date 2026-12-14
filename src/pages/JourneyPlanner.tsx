@@ -560,7 +560,7 @@ export default function JourneyPlanner() {
   });
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-4 py-6 sm:py-12 space-y-6 sm:space-y-8 relative">
+    <div className="max-w-5xl lg:max-w-[1520px] mx-auto px-3 sm:px-4 py-6 sm:py-12 space-y-6 sm:space-y-8 relative">
       {/* Background Glow Accents */}
       <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-blue-500/5 rounded-full blur-[120px] pointer-events-none animate-glow-pulse" />
       <div className="absolute bottom-10 right-1/4 w-[400px] h-[400px] bg-indigo-500/5 rounded-full blur-[100px] pointer-events-none" />

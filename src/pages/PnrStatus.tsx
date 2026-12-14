@@ -322,7 +322,7 @@ export default function PnrStatus() {
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6 animate-fadeIn">
+    <div className="max-w-5xl lg:max-w-[1520px] mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6 animate-fadeIn">
       {/* Header Banner */}
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950/70 to-slate-900 border border-indigo-500/30 p-6 sm:p-8 shadow-xl">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">

@@ -529,7 +529,7 @@ export default function BlogDetail() {
         <div className="absolute bottom-0 left-0 h-[2.5px] bg-gradient-to-r from-amber-400 via-emerald-400 to-cyan-400 transition-all duration-150" style={{ width: `${Math.round(scrollProgress * 100)}%` }} />
       </div>
 
-      <article className="max-w-6xl mx-auto space-y-10">
+      <article className="max-w-6xl lg:max-w-[1440px] mx-auto space-y-10">
 
         {/* Top Navigation Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
@@ -757,7 +757,7 @@ export default function BlogDetail() {
         {/* Sticky Milestone Quick Navigation Bar */}
         {chapters.length > 0 && (
           <div className="sticky top-16 z-20 py-3 bg-slate-950/85 backdrop-blur-xl border-y border-slate-800/80 shadow-xl mb-8 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8">
-            <div className="max-w-6xl mx-auto flex items-center gap-2 overflow-x-auto scrollbar-none py-1">
+            <div className="max-w-6xl lg:max-w-[1440px] mx-auto flex items-center gap-2 overflow-x-auto scrollbar-none py-1">
               <span className="text-[11px] font-mono font-bold text-slate-400 uppercase tracking-wider shrink-0 pr-1 flex items-center gap-1.5">
                 <Compass className="w-4 h-4 text-emerald-400 animate-spin-slow" />
                 <span className="hidden sm:inline">Milestones:</span>

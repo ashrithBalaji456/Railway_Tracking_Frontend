@@ -542,7 +542,7 @@ export default function TrainsBetweenStations() {
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-4 sm:space-y-6 relative text-slate-200">
+    <div className="max-w-5xl lg:max-w-[1520px] mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-4 sm:space-y-6 relative text-slate-200">
       {/* Top Header Row with Back to Home & Action Pills */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
         {/* Left: Back to Home + Route Title */}
