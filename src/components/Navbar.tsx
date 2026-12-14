@@ -4,6 +4,7 @@ import { Menu, X, Train, LogOut, User as UserIcon, Heart, Globe, History, AlertT
 import { useLanguage } from '../context/LanguageContext';
 import NotificationPreferencesModal from './NotificationPreferencesModal';
 import AlarmCockpitModal from './AlarmCockpitModal';
+import CurvedSelect from './CurvedSelect';
 
 export default function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
@@ -69,19 +70,20 @@ export default function Navbar() {
             </Link>
 
             {/* Language Selector */}
-            <div className="flex items-center space-x-1 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-slate-400 focus-within:border-indigo-500 transition-colors">
-              <Globe className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
-              <select
-                value={language}
-                onChange={(e) => setLanguage(e.target.value as any)}
-                className="bg-transparent border-0 text-slate-300 py-0.5 text-xs font-semibold focus:outline-none cursor-pointer"
-              >
-                <option value="en">English 🇬🇧</option>
-                <option value="hi">हिन्दी 🇮🇳</option>
-                <option value="te">తెలుగు 🇮🇳</option>
-                <option value="bn">বাংলা 🇮🇳</option>
-              </select>
-            </div>
+            <CurvedSelect
+              value={language}
+              onChange={(val) => setLanguage(val as any)}
+              icon={<Globe className="h-3.5 w-3.5 text-indigo-400" />}
+              size="sm"
+              align="right"
+              ariaLabel="Select app language"
+              options={[
+                { value: 'en', label: 'English 🇬🇧' },
+                { value: 'hi', label: 'हिन्दी 🇮🇳' },
+                { value: 'te', label: 'తెలుగు 🇮🇳' },
+                { value: 'bn', label: 'বাংলা 🇮🇳' },
+              ]}
+            />
 
             {/* Alarms & Sound Center Button */}
             <button
@@ -259,19 +261,22 @@ export default function Navbar() {
               <Globe className="h-4 w-4 text-indigo-400" />
               <span>Language</span>
             </span>
-            <select
+            <CurvedSelect
               value={language}
-              onChange={(e) => {
+              onChange={(val) => {
                 setIsOpen(false);
-                setLanguage(e.target.value as any);
+                setLanguage(val as any);
               }}
-              className="bg-slate-950 border border-slate-800 text-slate-300 py-1.5 px-2.5 rounded-lg text-xs font-semibold focus:outline-none cursor-pointer"
-            >
-              <option value="en">English 🇬🇧</option>
-              <option value="hi">हिन्दी 🇮🇳</option>
-              <option value="te">తెలుగు 🇮🇳</option>
-              <option value="bn">বাংলা 🇮🇳</option>
-            </select>
+              size="sm"
+              align="right"
+              ariaLabel="Select mobile language"
+              options={[
+                { value: 'en', label: 'English 🇬🇧' },
+                { value: 'hi', label: 'हिन्दी 🇮🇳' },
+                { value: 'te', label: 'తెలుగు 🇮🇳' },
+                { value: 'bn', label: 'বাংলা 🇮🇳' },
+              ]}
+            />
           </div>
 
           {token ? (

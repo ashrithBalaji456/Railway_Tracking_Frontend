@@ -14,6 +14,7 @@ import { getStationCoords } from '../utils/stationClusters';
 import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
 import NearbyStationsPanel from '../components/NearbyStationsPanel';
 import RakeTypeBadge from '../components/RakeTypeBadge';
+import CurvedSelect from '../components/CurvedSelect';
 
 // Bholu Elephant Mascot SVG Illustration
 function ElephantMascot() {
@@ -733,17 +734,19 @@ export default function JourneyPlanner() {
               <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
                 Preferred Time
               </label>
-              <select
+              <CurvedSelect
                 value={preferredTime}
-                onChange={(e) => setPreferredTime(e.target.value as any)}
-                className="bg-slate-950/80 border border-slate-800 rounded-xl w-full px-3 py-2.5 text-slate-200 outline-none text-xs font-semibold cursor-pointer"
-              >
-                <option value="ANY">Any time</option>
-                <option value="MORNING">Morning (06:00 - 12:00)</option>
-                <option value="AFTERNOON">Afternoon (12:00 - 18:00)</option>
-                <option value="EVENING">Evening (18:00 - 24:00)</option>
-                <option value="NIGHT">Night (00:00 - 06:00)</option>
-              </select>
+                onChange={(val) => setPreferredTime(val as any)}
+                className="w-full"
+                ariaLabel="Preferred Time"
+                options={[
+                  { value: 'ANY', label: 'Any time' },
+                  { value: 'MORNING', label: 'Morning (06:00 - 12:00)' },
+                  { value: 'AFTERNOON', label: 'Afternoon (12:00 - 18:00)' },
+                  { value: 'EVENING', label: 'Evening (18:00 - 24:00)' },
+                  { value: 'NIGHT', label: 'Night (00:00 - 06:00)' },
+                ]}
+              />
             </div>
           </div>
         </div>

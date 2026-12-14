@@ -8,6 +8,7 @@ import {
   Train as TrainIcon,
 } from 'lucide-react';
 import CoachCabinInterior from './CoachCabinInterior';
+import CurvedSelect from './CurvedSelect';
 import {
   getEffectiveCapacity,
   normalizeCoachClass,
@@ -150,9 +151,9 @@ const CoachLayout3D: React.FC<CoachLayout3DProps> = ({
   };
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
+    <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl">
       {/* 1. Header Control Bar */}
-      <div className="p-4 sm:p-5 border-b border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/30 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div className="p-4 sm:p-5 rounded-t-2xl border-b border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/30 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-extrabold text-slate-100 text-base sm:text-lg flex items-center gap-2">
@@ -193,33 +194,30 @@ const CoachLayout3D: React.FC<CoachLayout3DProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           {routeStations.length > 0 && (
-            <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-              <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <select
-                value={selectedStation}
-                onChange={(e) => onSelectStation(e.target.value)}
-                disabled={isStationLoading}
-                className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none cursor-pointer max-w-[160px]"
-                title="Check platform alignment & engine reversals at a specific station"
-              >
-                <option value="" className="bg-slate-950 text-slate-300">
-                  Origin Orientation
-                </option>
-                {selectedStation &&
-                  !routeStations.some(
-                    (st) => st.stationCode?.toUpperCase() === selectedStation.toUpperCase()
-                  ) && (
-                    <option value={selectedStation} className="bg-slate-950 text-slate-200">
-                      At {selectedStation}
-                    </option>
-                  )}
-                {routeStations.map((st, idx) => (
-                  <option key={`${st.stationCode}-${idx}`} value={st.stationCode} className="bg-slate-950 text-slate-200">
-                    At {st.stationCode} ({st.stationName})
-                  </option>
-                ))}
-              </select>
-            </div>
+            <CurvedSelect
+              value={selectedStation}
+              onChange={onSelectStation}
+              disabled={isStationLoading}
+              icon={<MapPin className="w-3.5 h-3.5 text-emerald-400" />}
+              size="sm"
+              align="right"
+              title="Check platform alignment & engine reversals at a specific station"
+              className="max-w-[205px]"
+              options={[
+                { value: '', label: 'Origin Orientation' },
+                ...(selectedStation &&
+                !routeStations.some(
+                  (st) => st.stationCode?.toUpperCase() === selectedStation.toUpperCase()
+                )
+                  ? [{ value: selectedStation, label: `At ${selectedStation}` }]
+                  : []),
+                ...routeStations.map((st) => ({
+                  value: st.stationCode,
+                  label: `At ${st.stationCode}`,
+                  sublabel: st.stationName,
+                })),
+              ]}
+            />
           )}
 
           <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-[11px] font-bold">

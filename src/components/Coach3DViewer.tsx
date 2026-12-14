@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   Camera,
+  ChevronDown,
+  ChevronUp,
+  Compass,
   Eye,
   Footprints,
   Maximize2,
@@ -16,7 +19,7 @@ import type {
   NormalizedClass,
 } from '../utils/coachSeatLayouts';
 
-export type CameraViewMode = 'CUTAWAY' | 'WALK' | 'EXTERIOR';
+export type CameraViewMode = 'CUTAWAY' | 'TOP' | 'WALK' | 'EXTERIOR';
 
 interface BerthTargetPose {
   seat: number;
@@ -41,6 +44,72 @@ interface Coach3DViewerProps {
   cameraMode: CameraViewMode;
   onChangeCameraMode: (mode: CameraViewMode) => void;
   walkTriggerNonce: number;
+}
+
+function createSpritePlate(
+  text: string,
+  subtext: string,
+  bgHex: string,
+  borderHex: string,
+  trackMat: <T extends THREE.Material>(m: T) => T,
+  trackTex: <T extends THREE.Texture>(t: T) => T,
+  scaleX = 0.48,
+  scaleY = 0.30
+): THREE.Sprite {
+  const labelTex = trackTex(createLabelTexture(text, subtext, bgHex, borderHex));
+  const spriteMat = trackMat(
+    new THREE.SpriteMaterial({
+      map: labelTex,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    })
+  );
+  const sprite = new THREE.Sprite(spriteMat);
+  sprite.scale.set(scaleX, scaleY, 1);
+  sprite.renderOrder = 15;
+  return sprite;
+}
+
+function createDoubleSidedSignBox(
+  title: string,
+  bgHex: string,
+  fgHex: string,
+  width: number,
+  height: number,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T,
+  trackTex: <T extends THREE.Texture>(t: T) => T
+): THREE.Group {
+  const group = new THREE.Group();
+  const housingMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.3 })
+  );
+  const housing = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.05, height + 0.02, width + 0.02)),
+    housingMat
+  );
+  group.add(housing);
+
+  const tex = trackTex(createSignTexture(title, bgHex, fgHex));
+  const faceGeo = trackGeo(new THREE.PlaneGeometry(width, height));
+  const faceMat = trackMat(
+    new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide })
+  );
+
+  // +X face (read left-to-right from platform / outside cutaway)
+  const frontFace = new THREE.Mesh(faceGeo, faceMat);
+  frontFace.position.x = 0.028;
+  frontFace.rotation.y = Math.PI / 2;
+  group.add(frontFace);
+
+  // -X face (read left-to-right from inside vestibule aisle)
+  const backFace = new THREE.Mesh(faceGeo, faceMat);
+  backFace.position.x = -0.028;
+  backFace.rotation.y = -Math.PI / 2;
+  group.add(backFace);
+
+  return group;
 }
 
 const PASSENGER_COACH_WIDTH = 3.24;
@@ -153,6 +222,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const walkBtnLabelRef = useRef<HTMLSpanElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [isRoofOpen, setIsRoofOpen] = useState<boolean>(true);
 
   // Refs that control live 3D state without tearing down WebGL on seat clicks
   const cameraModeRef = useRef<CameraViewMode>(cameraMode);
@@ -222,8 +292,8 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(isNight ? 0x070b18 : 0x0f1d35);
-    scene.fog = new THREE.FogExp2(isNight ? 0x070b18 : 0x0f1d35, 0.014);
+    scene.background = new THREE.Color(isNight ? 0x131d35 : 0x162642);
+    scene.fog = new THREE.FogExp2(isNight ? 0x131d35 : 0x162642, 0.011);
 
     const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 140);
     cameraRef.current = camera;
@@ -231,8 +301,9 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
-    controls.maxDistance = 36;
+    controls.maxDistance = 64;
     controls.minDistance = 0.9;
+    controls.minPolarAngle = 0.04;
     controls.maxPolarAngle = Math.PI * 0.49;
     controlsRef.current = controls;
 
@@ -253,12 +324,16 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       return t;
     };
 
-    // Lighting
-    const hemiLight = new THREE.HemisphereLight(isNight ? 0x64748b : 0xe0f2fe, 0x1e293b, 1.15);
+    // Crisp Balanced Lighting (Studio Station Illumination even at Night)
+    const hemiLight = new THREE.HemisphereLight(
+      isNight ? 0xdbeafe : 0xf0f9ff,
+      isNight ? 0x334155 : 0x475569,
+      isNight ? 1.55 : 1.75
+    );
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(isNight ? 0x93c5fd : 0xfffbeb, 1.65);
-    sunLight.position.set(10, 16, 8);
+    const sunLight = new THREE.DirectionalLight(isNight ? 0xe0f2fe : 0xfffbeb, isNight ? 1.85 : 2.1);
+    sunLight.position.set(12, 18, 10);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(1024, 1024);
     sunLight.shadow.camera.near = 2;
@@ -269,36 +344,48 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     sunLight.shadow.camera.bottom = -16;
     scene.add(sunLight);
 
-    const fillLight = new THREE.DirectionalLight(0x818cf8, 0.65);
-    fillLight.position.set(-12, 8, -10);
+    const fillLight = new THREE.DirectionalLight(0x93c5fd, 1.05);
+    fillLight.position.set(-14, 10, -10);
     scene.add(fillLight);
+
+    const frontKeyLight = new THREE.DirectionalLight(0xfef3c7, 0.7);
+    frontKeyLight.position.set(4, 6, -18);
+    scene.add(frontKeyLight);
 
     // Coach Geometry Constants
     const unitStep = isSeating ? 0.96 : normalizedClass === '1A' ? 2.15 : 2.12;
     const interiorLen = containers.length * unitStep;
     const totalLen = interiorLen + VESTIBULE_LEN * 2;
     const aisleX = normalizedClass === '1A' ? 1.1 : isSeating ? 0.0 : 0.56;
+    const doorHalfSpan = 0.48; // Real open doorway width = 0.96m
     dimensionsRef.current = { totalLen, interiorLen, unitStep, aisleX };
 
-    // Warm interior cabin lights spaced down the corridor for architectural depth
-    [-interiorLen * 0.34, 0, interiorLen * 0.34].forEach((lz) => {
-      const cabinLight = new THREE.PointLight(0xfef3c7, 0.9, 10, 1.4);
-      cabinLight.position.set(aisleX * 0.4, WALL_H - 0.35, lz);
+    // Warm interior cabin lights + Platform Station Floodlights
+    [-interiorLen * 0.38, -interiorLen * 0.12, interiorLen * 0.12, interiorLen * 0.38].forEach((lz) => {
+      const cabinLight = new THREE.PointLight(0xfef3c7, 1.15, 11, 1.3);
+      cabinLight.position.set(aisleX * 0.25, WALL_H - 0.25, lz);
       scene.add(cabinLight);
     });
 
-    // 1. Railway Track Bed, Sleepers & Steel Rails
+    // Platform station canopy lights illuminating +X doors & LHB/ICF exterior polish
+    [-totalLen * 0.35, 0, totalLen * 0.35].forEach((pz) => {
+      const stationSpot = new THREE.PointLight(0xe0f2fe, 1.6, 16, 1.2);
+      stationSpot.position.set(HALF_W + 2.2, 3.6, pz);
+      scene.add(stationSpot);
+    });
+
+    // 1. Stationary Railway Track Bed, Concrete Sleepers & Steel Rails
     const groundMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.95 })
+      new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.95 })
     );
     const ballastMat = trackMat(
       new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.95 })
     );
     const sleeperMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.8 })
+      new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.78 })
     );
     const railMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.25 })
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.88, roughness: 0.2 })
     );
 
     const groundMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(100, 120)), groundMat);
@@ -307,11 +394,11 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     groundMesh.receiveShadow = true;
     scene.add(groundMesh);
 
-    const ballastMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.16, 80)), ballastMat);
+    const ballastMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.9, 0.16, 80)), ballastMat);
     ballastMesh.position.set(0, -1.34, 0);
     scene.add(ballastMesh);
 
-    const sleeperGeo = trackGeo(new THREE.BoxGeometry(2.6, 0.1, 0.24));
+    const sleeperGeo = trackGeo(new THREE.BoxGeometry(2.65, 0.1, 0.24));
     for (let z = -34; z <= 34; z += 0.72) {
       const sleeper = new THREE.Mesh(sleeperGeo, sleeperMat);
       sleeper.position.set(0, -1.24, z);
@@ -325,53 +412,53 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       scene.add(rail);
     });
 
-    // Platform alongside (+X side) for realistic boarding feel
+    // Platform alongside (+X side) with glowing station lamp fixtures
     const platformMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 })
     );
     const yellowEdgeMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 })
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0x422006, roughness: 0.5 })
     );
     const platformMesh = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(3.4, 1.08, totalLen + 8)),
+      trackGeo(new THREE.BoxGeometry(3.6, 1.08, totalLen + 10)),
       platformMat
     );
-    platformMesh.position.set(HALF_W + 1.85, -0.88, 0);
+    platformMesh.position.set(HALF_W + 1.98, -0.88, 0);
     platformMesh.receiveShadow = true;
     scene.add(platformMesh);
 
     const safetyLine = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.14, 1.09, totalLen + 8)),
+      trackGeo(new THREE.BoxGeometry(0.14, 1.09, totalLen + 10)),
       yellowEdgeMat
     );
-    safetyLine.position.set(HALF_W + 0.34, -0.875, 0);
+    safetyLine.position.set(HALF_W + 0.38, -0.875, 0);
     scene.add(safetyLine);
 
-    // Passing Scenery & OHE Poles outside the -X Windows
+    // Stationary Station Trees & Overhead OHE Masts outside -X (far side)
     const sceneryGroup = new THREE.Group();
-    const treeTrunkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.9 }));
+    const treeTrunkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x5c2d0c, roughness: 0.9 }));
     const treeLeafMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: isNight ? 0x064e3b : 0x15803d, roughness: 0.85 })
+      new THREE.MeshStandardMaterial({ color: isNight ? 0x0f5132 : 0x15803d, roughness: 0.85 })
     );
-    const poleMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.7, roughness: 0.3 }));
-    const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 1.2, 6));
-    const leafGeo = trackGeo(new THREE.ConeGeometry(1.1, 2.8, 7));
+    const poleMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.75, roughness: 0.25 }));
+    const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 1.2, 8));
+    const leafGeo = trackGeo(new THREE.ConeGeometry(1.15, 2.8, 9));
     const poleGeo = trackGeo(new THREE.BoxGeometry(0.14, 6.2, 0.14));
 
-    for (let i = 0; i < 12; i++) {
-      const zPos = -32 + i * 5.8;
+    for (let i = 0; i < 10; i++) {
+      const zPos = -26 + i * 5.8;
       const tree = new THREE.Group();
       const trunk = new THREE.Mesh(trunkGeo, treeTrunkMat);
       trunk.position.y = -0.8;
       const leaves = new THREE.Mesh(leafGeo, treeLeafMat);
       leaves.position.y = 0.8;
       tree.add(trunk, leaves);
-      tree.position.set(-5.8 - (i % 3) * 1.4, 0, zPos);
+      tree.position.set(-6.4 - (i % 3) * 1.4, 0, zPos);
       sceneryGroup.add(tree);
 
       if (i % 2 === 0) {
         const pole = new THREE.Mesh(poleGeo, poleMat);
-        pole.position.set(-2.55, 1.6, zPos);
+        pole.position.set(-2.95, 1.6, zPos);
         sceneryGroup.add(pole);
       }
     }
@@ -431,43 +518,70 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     aisleRunner.receiveShadow = true;
     scene.add(aisleRunner);
 
-    // 4. Livery Colors (LHB Fiery Crimson vs ICF Royal Blue vs Vande Bharat Pearl/Orange)
+    // 4. Glossy Clearcoated Livery Materials (LHB Fiery Crimson vs ICF Royal Blue vs Vande Bharat)
     const primaryPaintColor = isVandeBharat
-      ? 0xf1f5f9
+      ? 0xf8fafc
       : isLhb
-      ? 0xb91c1c
+      ? 0xdc2626
       : isIcf
-      ? 0x1d4ed8
+      ? 0x2563eb
       : 0x334155;
-    const stripePaintColor = isVandeBharat ? 0xf97316 : isLhb ? 0xe2e8f0 : 0x93c5fd;
+    const emissiveGlowColor = isVandeBharat
+      ? 0x1e293b
+      : isLhb
+      ? 0x300505
+      : isIcf
+      ? 0x06163a
+      : 0x0f172a;
+    const stripePaintColor = isVandeBharat ? 0xf97316 : isLhb ? 0xf8fafc : 0xbae6fd;
 
     const paintMat = trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: primaryPaintColor,
-        metalness: isLhb ? 0.38 : 0.22,
-        roughness: isLhb ? 0.34 : 0.5,
+        emissive: emissiveGlowColor,
+        emissiveIntensity: 0.45,
+        metalness: isLhb ? 0.32 : 0.22,
+        roughness: isLhb ? 0.24 : 0.35,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.12,
       })
     );
     const stripeMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: stripePaintColor, metalness: 0.45, roughness: 0.3 })
+      new THREE.MeshPhysicalMaterial({
+        color: stripePaintColor,
+        emissive: isVandeBharat ? 0x431407 : 0x334155,
+        emissiveIntensity: 0.35,
+        metalness: 0.55,
+        roughness: 0.18,
+        clearcoat: 0.85,
+      })
+    );
+    const chromeRodMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf1f5f9,
+        emissive: 0x334155,
+        emissiveIntensity: 0.25,
+        metalness: 0.92,
+        roughness: 0.14,
+      })
     );
     const interiorWallMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78 })
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65 })
     );
     const glassMat = trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: 0x38bdf8,
+        color: 0x7dd3fc,
         transparent: true,
-        opacity: 0.28,
-        roughness: 0.12,
-        metalness: 0.1,
+        opacity: 0.26,
+        roughness: 0.08,
+        metalness: 0.15,
       })
     );
     const windowFrameMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.6, roughness: 0.4 })
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.65, roughness: 0.32 })
     );
 
-    // Vestibule End Walls & Sliding Entry Doors + Washrooms
+    // Vestibule End Walls, Washrooms, OPEN Swung Doors, Handle Rods & Boarding Footsteps
     const buildEndVestibule = (isFront: boolean) => {
       const signZ = isFront ? -1 : 1;
       const endZ = signZ * (totalLen / 2);
@@ -489,15 +603,25 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       gangwayDoor.position.set(0, 1.05, endZ);
       scene.add(gangwayDoor);
 
-      // Pair of Washrooms between entry door & end wall
-      const wcMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 }));
-      const wcBoxL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 2.2, 0.95)), wcMat);
-      wcBoxL.position.set(-HALF_W + 0.54, 1.12, endZ - signZ * 0.56);
-      scene.add(wcBoxL);
+      // Sleek Washroom Cubicles tucked at extreme ends (never blocking open door!)
+      const wcMat = trackMat(
+        new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.25, roughness: 0.55 })
+      );
+      const wcDoorTrimMat = trackMat(
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.25 })
+      );
+      [-1, 1].forEach((sideSignX) => {
+        const wcX = sideSignX * (HALF_W - 0.52);
+        const wcZ = endZ - signZ * 0.54;
+        const wcBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 2.16, 0.88)), wcMat);
+        wcBox.position.set(wcX, 1.1, wcZ);
+        scene.add(wcBox);
 
-      const wcBoxR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 2.2, 0.95)), wcMat);
-      wcBoxR.position.set(HALF_W - 0.54, 1.12, endZ - signZ * 0.56);
-      scene.add(wcBoxR);
+        // Washroom metallic louver door frame + chrome handle facing inner aisle
+        const wcTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.54, 1.88, 0.04)), wcDoorTrimMat);
+        wcTrim.position.set(wcX, 1.02, wcZ - signZ * 0.45);
+        scene.add(wcTrim);
+      });
 
       // Interior Lobby Partition framing passage into main aisle
       const partitionL = new THREE.Mesh(
@@ -507,20 +631,92 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       partitionL.position.set((-HALF_W + (aisleX - 0.42)) / 2, WALL_H / 2, innerBoundaryZ);
       scene.add(partitionL);
 
-      // Overhead DOOR sign + glowing doorway portal
-      const doorSignTex = trackTex(
-        createSignTexture(isFront ? 'FRONT DOOR' : 'BACK DOOR', '#0f172a', '#34d399')
+      // Double-Sided Backlit Header Sign above OPEN Door (ZERO mirroring!)
+      const doorSignBox = createDoubleSidedSignBox(
+        isFront ? 'FRONT DOOR' : 'BACK DOOR',
+        '#064e3b',
+        '#6ee7b7',
+        1.14,
+        0.26,
+        trackGeo,
+        trackMat,
+        trackTex
       );
-      const doorSign = new THREE.Mesh(
-        trackGeo(new THREE.PlaneGeometry(1.1, 0.28)),
-        trackMat(new THREE.MeshBasicMaterial({ map: doorSignTex, side: THREE.DoubleSide }))
-      );
-      doorSign.position.set(HALF_W - 0.16, 2.15, doorZ);
-      doorSign.rotation.y = -Math.PI / 2;
-      scene.add(doorSign);
+      doorSignBox.position.set(HALF_W - 0.04, 2.24, doorZ);
+      scene.add(doorSignBox);
 
-      // Doorway frame + glowing threshold mat on +X platform side
-      const thresholdGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.08, 0.95));
+      // Ribbed Metallic Boarding Footsteps + Grab Handle Rods + Swung OPEN Door on BOTH sides (+X platform & -X)!
+      [-1, 1].forEach((sideSign) => {
+        const wallX = sideSign * (HALF_W - 0.05);
+
+        // 3 Boarding Footsteps down to Platform on +X side
+        if (sideSign > 0) {
+          [0, 1, 2].forEach((stepIdx) => {
+            const stepPlate = new THREE.Mesh(
+              trackGeo(new THREE.BoxGeometry(0.28, 0.05, doorHalfSpan * 1.92)),
+              chromeRodMat
+            );
+            stepPlate.position.set(HALF_W + 0.08 + stepIdx * 0.07, -0.08 - stepIdx * 0.22, doorZ);
+            scene.add(stepPlate);
+          });
+        }
+
+        // Pair of Brushed Chrome Vertical Handle Rods flanking the open doorway
+        [-doorHalfSpan + 0.05, doorHalfSpan - 0.05].forEach((dz) => {
+          const rod = new THREE.Mesh(
+            trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 1.48, 12)),
+            chromeRodMat
+          );
+          rod.position.set(wallX + sideSign * 0.09, 1.08, doorZ + dz);
+          scene.add(rod);
+
+          // Upper/lower bracket standoffs bolted to frame
+          [-0.58, 0.58].forEach((by) => {
+            const bracket = new THREE.Mesh(
+              trackGeo(new THREE.BoxGeometry(0.11, 0.04, 0.04)),
+              chromeRodMat
+            );
+            bracket.position.set(wallX + sideSign * 0.04, 1.08 + by, doorZ + dz);
+            scene.add(bracket);
+          });
+        });
+
+        // Physical Door Leaf swung OPEN inward (~104 deg into vestibule toward end wall!)
+        const doorLeafPivot = new THREE.Group();
+        const hingeZ = doorZ + signZ * (doorHalfSpan - 0.04);
+        doorLeafPivot.position.set(wallX - sideSign * 0.04, 1.06, hingeZ);
+        // Swing inward into coach vestibule so doorway is wide open!
+        doorLeafPivot.rotation.y = sideSign * signZ * 1.82;
+
+        const leafW = doorHalfSpan * 1.88;
+        const leafPanel = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.05, 1.98, leafW)),
+          paintMat
+        );
+        leafPanel.position.set(0, 0, -signZ * (leafW / 2));
+        doorLeafPivot.add(leafPanel);
+
+        // Horizontal silver stripe on open door leaf
+        const leafStripe = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.06, 0.11, leafW)),
+          stripeMat
+        );
+        leafStripe.position.set(0, -0.16, -signZ * (leafW / 2));
+        doorLeafPivot.add(leafStripe);
+
+        // Small clear glass window pane inside the open door leaf
+        const leafGlass = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.06, 0.62, leafW * 0.52)),
+          glassMat
+        );
+        leafGlass.position.set(0, 0.36, -signZ * (leafW / 2));
+        doorLeafPivot.add(leafGlass);
+
+        scene.add(doorLeafPivot);
+      });
+
+      // Glowing Doorway Threshold Bridge inside open +X doorway
+      const thresholdGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.08, doorHalfSpan * 1.9));
       const thresholdMat = trackMat(
         new THREE.MeshStandardMaterial({
           color: 0x1e293b,
@@ -541,85 +737,142 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     buildEndVestibule(true);
     buildEndVestibule(false);
 
-    // 5. Far Wall (-X Side) ALWAYS Visible with Real Panoramic Windows!
+    // 5. Curved LHB/ICF Sidewalls with True Open Door Cutouts, Horizontal Stripes & Windows!
     const buildWallWithWindows = (xPos: number, isNearWall: boolean) => {
       const wallGroup = new THREE.Group();
       const bodyLen = interiorLen;
+      const frontDoorZ = -(interiorLen / 2 + 1.12);
+      const backDoorZ = interiorLen / 2 + 1.12;
+      const wallOutX = isNearWall ? 0.015 : -0.015;
 
-      // Lower waist panel below windows (y = 0 to 0.95m)
-      const lowerPanel = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.1, 0.96, totalLen)),
-        paintMat
-      );
-      lowerPanel.position.set(xPos, 0.48, 0);
-      lowerPanel.castShadow = true;
-      lowerPanel.receiveShadow = true;
-      wallGroup.add(lowerPanel);
+      // Split lower panels & horizontal stripes across 3 segments so Front & Back doors stay 100% OPEN!
+      const addHorizontalPanelRun = (zA: number, zB: number) => {
+        const segLen = Math.max(0.05, zB - zA);
+        const segCenter = (zA + zB) / 2;
 
-      // Livery accent stripe below windows
-      const stripe = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.12, 0.12, totalLen)),
-        stripeMat
-      );
-      stripe.position.set(xPos + (isNearWall ? 0.01 : -0.01), 0.9, 0);
-      wallGroup.add(stripe);
+        // Curved tumblehome lower skirt bevel (LHB flared side profile)
+        const lowerSkirt = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.11, 0.28, segLen)),
+          paintMat
+        );
+        lowerSkirt.position.set(xPos - wallOutX * 1.4, 0.14, segCenter);
+        lowerSkirt.rotation.z = isNearWall ? 0.14 : -0.14;
+        wallGroup.add(lowerSkirt);
 
-      // Upper header above windows (y = 1.98 to 2.48m)
+        // Main waist panel below windows (y = 0.26 to 0.96m)
+        const lowerPanel = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.11, 0.72, segLen)),
+          paintMat
+        );
+        lowerPanel.position.set(xPos, 0.61, segCenter);
+        lowerPanel.castShadow = true;
+        lowerPanel.receiveShadow = true;
+        wallGroup.add(lowerPanel);
+
+        // Primary bright horizontal LHB / ICF Waistband Stripe (y = 0.90m)
+        const waistStripe = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.13, 0.13, segLen)),
+          stripeMat
+        );
+        waistStripe.position.set(xPos + wallOutX, 0.90, segCenter);
+        wallGroup.add(waistStripe);
+
+        // Lower horizontal accent stripe (LHB brushed silver / ICF cream-sky band / Vande Bharat saffron)
+        const lowerBand = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.125, 0.055, segLen)),
+          stripeMat
+        );
+        lowerBand.position.set(xPos + wallOutX, 0.34, segCenter);
+        wallGroup.add(lowerBand);
+      };
+
+      addHorizontalPanelRun(-totalLen / 2, frontDoorZ - doorHalfSpan);
+      addHorizontalPanelRun(frontDoorZ + doorHalfSpan, backDoorZ - doorHalfSpan);
+      addHorizontalPanelRun(backDoorZ + doorHalfSpan, totalLen / 2);
+
+      // Continuous Upper Header + Curved Cantrail Moulding & Upper LHB Roof Stripe above windows & doors
       const upperPanel = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.1, 0.52, totalLen)),
+        trackGeo(new THREE.BoxGeometry(0.11, 0.44, totalLen)),
         paintMat
       );
-      upperPanel.position.set(xPos, 2.22, 0);
+      upperPanel.position.set(xPos, 2.26, 0);
       wallGroup.add(upperPanel);
 
-      // Pillars between bay windows + Real Glass Panes + Entry Door cutouts
-      const pillarGeo = trackGeo(new THREE.BoxGeometry(0.11, 1.05, 0.24));
-      const winGlassGeo = trackGeo(new THREE.BoxGeometry(0.03, 0.94, Math.max(0.55, unitStep - 0.32)));
-      const winBarMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7 }));
+      const upperCantrail = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.09, 0.09, totalLen, 10)),
+        paintMat
+      );
+      upperCantrail.rotation.x = Math.PI / 2;
+      upperCantrail.position.set(xPos, WALL_H - 0.02, 0);
+      wallGroup.add(upperCantrail);
+
+      const roofStripe = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.125, 0.09, totalLen)),
+        stripeMat
+      );
+      roofStripe.position.set(xPos + wallOutX, 2.38, 0);
+      wallGroup.add(roofStripe);
+
+      // Pillars between bay windows + Real Glass Panes (ICF classic light-sky-blue window belt!)
+      const icfWindowBeltMat = isIcf && !isLhb && !isVandeBharat
+        ? trackMat(
+            new THREE.MeshPhysicalMaterial({
+              color: 0x38bdf8,
+              emissive: 0x075985,
+              emissiveIntensity: 0.25,
+              metalness: 0.25,
+              roughness: 0.28,
+              clearcoat: 0.8,
+            })
+          )
+        : paintMat;
+      const pillarGeo = trackGeo(new THREE.BoxGeometry(0.11, 1.08, 0.24));
+      const winGlassGeo = trackGeo(new THREE.BoxGeometry(0.03, 0.96, Math.max(0.55, unitStep - 0.32)));
+      const winBarMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.8 }));
       const redEmergMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xef4444, metalness: 0.5 }));
 
       for (let i = 0; i <= containers.length; i++) {
         const pz = -bodyLen / 2 + i * unitStep;
-        const pillar = new THREE.Mesh(pillarGeo, paintMat);
-        pillar.position.set(xPos, 1.46, pz);
+        const pillar = new THREE.Mesh(pillarGeo, icfWindowBeltMat);
+        pillar.position.set(xPos, 1.50, pz);
         wallGroup.add(pillar);
 
         if (i < containers.length) {
           const wz = pz + unitStep / 2;
           const isEmerg = !isSeating && (i === 2 || i === 7);
           const glass = new THREE.Mesh(winGlassGeo, glassMat);
-          glass.position.set(xPos, 1.46, wz);
+          glass.position.set(xPos, 1.50, wz);
           wallGroup.add(glass);
 
           // Window frame border & SL bars
           const topBar = new THREE.Mesh(
-            trackGeo(new THREE.BoxGeometry(0.08, 0.06, unitStep - 0.26)),
+            trackGeo(new THREE.BoxGeometry(0.09, 0.06, unitStep - 0.26)),
             isEmerg ? redEmergMat : windowFrameMat
           );
-          topBar.position.set(xPos, 1.95, wz);
+          topBar.position.set(xPos, 2.00, wz);
           wallGroup.add(topBar);
 
           if (normalizedClass === 'SL' || normalizedClass === '2S') {
             for (let b = 0; b < 3; b++) {
               const bar = new THREE.Mesh(
-                trackGeo(new THREE.BoxGeometry(0.04, 0.02, unitStep - 0.3)),
+                trackGeo(new THREE.BoxGeometry(0.04, 0.022, unitStep - 0.3)),
                 winBarMat
               );
-              bar.position.set(xPos, 1.2 + b * 0.22, wz);
+              bar.position.set(xPos, 1.24 + b * 0.22, wz);
               wallGroup.add(bar);
             }
           }
         }
       }
 
-      // Vestibule side wall segments around doors
+      // Vestibule side wall segments flanking the open doorways (near end bulkheads)
       [-1, 1].forEach((signZ) => {
-        const vestZ = signZ * (interiorLen / 2 + 1.78);
+        const vestZ = signZ * (totalLen / 2 - 0.36);
         const cornerWall = new THREE.Mesh(
-          trackGeo(new THREE.BoxGeometry(0.1, 1.06, 1.15)),
+          trackGeo(new THREE.BoxGeometry(0.11, 1.08, 0.72)),
           paintMat
         );
-        cornerWall.position.set(xPos, 1.46, vestZ);
+        cornerWall.position.set(xPos, 1.50, vestZ);
         wallGroup.add(cornerWall);
       });
 
@@ -633,21 +886,20 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     nearWallGroupRef.current = nearWallGroup;
     scene.add(nearWallGroup);
 
-    // Exterior Group for coach nameboard & roof ribs (hidden in cutaway)
+    // Exterior Group for coach nameboards & illuminated band (shown in EXTERIOR mode)
     const exteriorGroup = new THREE.Group();
-    const boardTex = trackTex(
-      createSignTexture(
-        `${coachLabel} • ${isVandeBharat ? 'VANDE BHARAT' : isLhb ? 'LHB' : 'ICF'}`,
-        isVandeBharat ? '#ea580c' : isLhb ? '#dc2626' : '#2563eb'
-      )
+    const boardSignPlus = createDoubleSidedSignBox(
+      `${coachLabel} • ${isVandeBharat ? 'VANDE BHARAT' : isLhb ? 'LHB' : 'ICF'}`,
+      isVandeBharat ? '#ea580c' : isLhb ? '#dc2626' : '#2563eb',
+      '#ffffff',
+      2.6,
+      0.42,
+      trackGeo,
+      trackMat,
+      trackTex
     );
-    const sideSign = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(2.5, 0.45)),
-      trackMat(new THREE.MeshBasicMaterial({ map: boardTex }))
-    );
-    sideSign.position.set(HALF_W + 0.02, 0.56, 0);
-    sideSign.rotation.y = Math.PI / 2;
-    exteriorGroup.add(sideSign);
+    boardSignPlus.position.set(HALF_W + 0.04, 0.62, 0);
+    exteriorGroup.add(boardSignPlus);
     exteriorGroupRef.current = exteriorGroup;
     scene.add(exteriorGroup);
 
@@ -657,10 +909,12 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       normalizedClass === 'EV'
         ? glassMat
         : trackMat(
-            new THREE.MeshStandardMaterial({
-              color: isVandeBharat ? 0xe2e8f0 : isLhb ? 0x94a3b8 : 0x1e3a8a,
-              metalness: 0.48,
-              roughness: 0.4,
+            new THREE.MeshPhysicalMaterial({
+              color: isVandeBharat ? 0xf1f5f9 : isLhb ? 0xcbd5e1 : 0x2563eb,
+              metalness: 0.55,
+              roughness: 0.25,
+              clearcoat: 0.85,
+              clearcoatRoughness: 0.16,
             })
           );
     const roofGeo = trackGeo(new THREE.CylinderGeometry(HALF_W, HALF_W, totalLen, 18, 1, false, -Math.PI / 2, Math.PI));
@@ -670,7 +924,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     roofMesh.position.set(0, WALL_H - 0.02, 0);
     roofGroup.add(roofMesh);
 
-    // Corrugated LHB roof AC pods
+    // Corrugated LHB roof AC pods OR Classic ICF roof ventilator domes
     if (isLhb && normalizedClass !== 'SL' && normalizedClass !== '2S' && normalizedClass !== 'EV') {
       const acPodMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.5, roughness: 0.35 }));
       const podGeo = trackGeo(new THREE.BoxGeometry(1.7, 0.24, 2.2));
@@ -679,6 +933,14 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
         pod.position.set(0, WALL_H + 0.42, pz);
         roofGroup.add(pod);
       });
+    } else if (isIcf && normalizedClass !== 'EV') {
+      const ventMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xbae6fd, metalness: 0.55, roughness: 0.25 }));
+      const ventGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.1, 14));
+      for (let vz = -totalLen * 0.36; vz <= totalLen * 0.36; vz += 2.6) {
+        const vent = new THREE.Mesh(ventGeo, ventMat);
+        vent.position.set(0, WALL_H + 0.44, vz);
+        roofGroup.add(vent);
+      }
     }
     roofGroupRef.current = roofGroup;
     scene.add(roofGroup);
@@ -689,14 +951,14 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
 
     const cushionColor =
       normalizedClass === '1A'
-        ? 0x7f1d1d
-        : normalizedClass === '2A'
         ? 0x991b1b
+        : normalizedClass === '2A'
+        ? 0xb91c1c
         : normalizedClass === '3E'
-        ? 0x0369a1
+        ? 0x0284c7
         : isLhb
-        ? 0x1e3a8a
-        : 0x0f766e;
+        ? 0x2563eb
+        : 0x0d9488;
 
     const baseCushionMat = trackMat(
       new THREE.MeshStandardMaterial({
@@ -774,30 +1036,44 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
         });
       }
 
-      // Crisp 3D Floating Berth Number Plate
-      const labelTex = trackTex(
-        createLabelTexture(
-          String(unit.seat),
-          unit.label,
-          unit.label === 'W' || unit.label === 'SL' || unit.label === 'SU' ? '#0c4a6e' : '#0f172a',
-          unit.label === 'W' || unit.label === 'SL' || unit.label === 'SU' ? '#38bdf8' : '#6366f1'
-        )
-      );
-      const plate = new THREE.Mesh(
-        trackGeo(new THREE.PlaneGeometry(0.42, 0.26)),
-        trackMat(new THREE.MeshBasicMaterial({ map: labelTex, side: THREE.DoubleSide }))
-      );
-      plate.position.set(
-        isSideBerth ? -w / 2 - 0.03 : 0,
-        h / 2 + 0.16,
-        isSideBerth ? 0 : facingSignZ * (d / 2 + 0.02)
+      // Contoured Curved Cushion Edge Bolster (so berths never look boxy)
+      const bolster = new THREE.Mesh(
+        trackGeo(
+          new THREE.CylinderGeometry(
+            h * 0.52,
+            h * 0.52,
+            isSideBerth ? d * 0.96 : w * 0.96,
+            10
+          )
+        ),
+        berthMat
       );
       if (isSideBerth) {
-        plate.rotation.y = -Math.PI / 2;
-      } else if (facingSignZ < 0) {
-        plate.rotation.y = Math.PI;
+        bolster.rotation.x = Math.PI / 2;
+        bolster.position.set(-w / 2, 0, 0);
+      } else {
+        bolster.rotation.z = Math.PI / 2;
+        bolster.position.set(0, 0, facingSignZ * (d / 2));
       }
-      group.add(plate);
+      group.add(bolster);
+
+      // Billboarded Floating Berth Number Sprite (NEVER mirrored from ANY orbit angle!)
+      const plateSprite = createSpritePlate(
+        String(unit.seat),
+        unit.label,
+        unit.label === 'W' || unit.label === 'SL' || unit.label === 'SU' ? '#0c4a6e' : '#0f172a',
+        unit.label === 'W' || unit.label === 'SL' || unit.label === 'SU' ? '#38bdf8' : '#6366f1',
+        trackMat,
+        trackTex,
+        0.46,
+        0.29
+      );
+      plateSprite.position.set(
+        isSideBerth ? -w / 2 - 0.14 : 0,
+        h / 2 + 0.24,
+        isSideBerth ? 0 : facingSignZ * (d / 2 + 0.1)
+      );
+      group.add(plateSprite);
 
       group.position.set(x, y, z);
       scene.add(group);
@@ -903,20 +1179,18 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
           backrest.userData = { seatNumber: u.seat };
           group.add(backrest);
 
-          const labelTex = trackTex(
-            createLabelTexture(
-              String(u.seat),
-              u.label,
-              u.label === 'W' ? '#0c4a6e' : '#0f172a',
-              u.label === 'W' ? '#38bdf8' : '#6366f1'
-            )
+          const plateSprite = createSpritePlate(
+            String(u.seat),
+            u.label,
+            u.label === 'W' ? '#0c4a6e' : '#0f172a',
+            u.label === 'W' ? '#38bdf8' : '#6366f1',
+            trackMat,
+            trackTex,
+            0.38,
+            0.24
           );
-          const plate = new THREE.Mesh(
-            trackGeo(new THREE.PlaneGeometry(0.34, 0.21)),
-            trackMat(new THREE.MeshBasicMaterial({ map: labelTex, side: THREE.DoubleSide }))
-          );
-          plate.position.set(0, 1.12, 0.1);
-          group.add(plate);
+          plateSprite.position.set(0, 1.18, 0.1);
+          group.add(plateSprite);
 
           group.position.set(xPos, 0, zCenter);
           scene.add(group);
@@ -1022,13 +1296,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     const animate = (now: number) => {
       rafId = window.requestAnimationFrame(animate);
 
-      // Gentle ambient motion for passing landscape outside (-X side)
-      sceneryGroup.children.forEach((child) => {
-        child.position.z += 0.045;
-        if (child.position.z > 36) child.position.z = -34;
-      });
-
-      // Gentle pulse on golden seat beacon
+      // Keep platform & tracks solidly docked stationary; gently pulse seat beacon only
       if (beaconMesh.visible) {
         const s = 1 + 0.16 * Math.sin(now * 0.005);
         beaconMesh.scale.setScalar(s);
@@ -1070,15 +1338,26 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
     };
   }, [containers, normalizedClass, isSeating, isLhb, isIcf, isVandeBharat, coachLabel, isNight]);
 
+  // Sync default roof open/closed whenever parent cameraMode switches
+  useEffect(() => {
+    setIsRoofOpen(cameraMode !== 'EXTERIOR');
+  }, [cameraMode]);
+
+  // Apply Roof Open/Closed independently without moving user's zoomed camera
+  useEffect(() => {
+    if (roofGroupRef.current) {
+      roofGroupRef.current.visible = !isRoofOpen;
+    }
+  }, [isRoofOpen, containers, normalizedClass, isSeating, isLhb, isIcf, isVandeBharat]);
+
   // Apply Camera Mode Visibility & Dynamic Shortest-Door Highlights whenever seat or cameraMode changes
   useEffect(() => {
     cameraModeRef.current = cameraMode;
     selectedSeatRef.current = selectedSeat;
 
-    const showExterior = cameraMode === 'EXTERIOR';
-    if (roofGroupRef.current) roofGroupRef.current.visible = showExterior;
-    if (nearWallGroupRef.current) nearWallGroupRef.current.visible = showExterior;
-    if (exteriorGroupRef.current) exteriorGroupRef.current.visible = showExterior;
+    const showFullWalls = cameraMode === 'EXTERIOR' || cameraMode === 'TOP';
+    if (nearWallGroupRef.current) nearWallGroupRef.current.visible = showFullWalls;
+    if (exteriorGroupRef.current) exteriorGroupRef.current.visible = cameraMode === 'EXTERIOR';
 
     // Update berth glow colors
     berthMeshesRef.current.forEach(({ baseMat }, seatNum) => {
@@ -1191,6 +1470,12 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
       camera.position.set(8.6, 6.8, focusZ + 6.8);
       controls.target.set(0, 0.9, focusZ);
       controls.update();
+    } else if (cameraMode === 'TOP') {
+      walkAnimRef.current.active = false;
+      const topHeight = Math.max(19, totalLen * 0.94);
+      camera.position.set(1.4, topHeight, 0.35);
+      controls.target.set(0, 0.9, 0);
+      controls.update();
     } else if (cameraMode === 'EXTERIOR') {
       walkAnimRef.current.active = false;
       camera.position.set(13.5, 5.2, totalLen * 0.48);
@@ -1287,7 +1572,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
           <button
             type="button"
             onClick={() => onChangeCameraMode('CUTAWAY')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition ${
               cameraMode === 'CUTAWAY'
                 ? 'bg-indigo-600 text-white shadow'
                 : 'bg-slate-950 border border-slate-800 text-slate-300 hover:text-white'
@@ -1299,8 +1584,24 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
 
           <button
             type="button"
+            onClick={() => {
+              setIsRoofOpen(true);
+              onChangeCameraMode('TOP');
+            }}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition ${
+              cameraMode === 'TOP'
+                ? 'bg-sky-600 text-white shadow'
+                : 'bg-slate-950 border border-slate-800 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5" />
+            <span>Open Top View</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleReplayWalk}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition ${
               cameraMode === 'WALK'
                 ? 'bg-emerald-500 text-slate-950 shadow font-black'
                 : 'bg-slate-950 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-950/50'
@@ -1317,7 +1618,7 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
           <button
             type="button"
             onClick={() => onChangeCameraMode('EXTERIOR')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition ${
               cameraMode === 'EXTERIOR'
                 ? 'bg-red-600 text-white shadow'
                 : 'bg-slate-950 border border-slate-800 text-slate-300 hover:text-white'
@@ -1325,6 +1626,20 @@ const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
           >
             <TrainIcon className="w-3.5 h-3.5" />
             <span>Exterior {isVandeBharat ? 'Trainset' : isLhb ? 'LHB' : 'ICF'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsRoofOpen((prev) => !prev)}
+            title="Toggle coach roof open or closed while zooming or orbiting"
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition border ${
+              isRoofOpen
+                ? 'bg-amber-500/15 border-amber-400/50 text-amber-300 hover:bg-amber-500/25'
+                : 'bg-slate-950 border-slate-700 text-slate-300 hover:text-white'
+            }`}
+          >
+            {isRoofOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            <span>{isRoofOpen ? 'Roof: Open' : 'Roof: Closed'}</span>
           </button>
         </div>
 

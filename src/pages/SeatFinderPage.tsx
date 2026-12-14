@@ -9,6 +9,7 @@ import {
   Search,
 } from 'lucide-react';
 import CoachCabinInterior from '../components/CoachCabinInterior';
+import CurvedSelect from '../components/CurvedSelect';
 import {
   buildSeatingRows,
   buildSleepingBays,
@@ -388,21 +389,19 @@ export default function SeatFinderPage() {
             <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
               Coach Variant
             </div>
-            <select
-              value={variantIdx}
-              onChange={(e) => {
-                const idx = Number(e.target.value);
-                setVariantIdx(idx);
+            <CurvedSelect
+              value={String(variantIdx)}
+              onChange={(val) => {
+                setVariantIdx(Number(val));
                 setSelectedSeat(null);
               }}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-bold text-slate-100 focus:outline-none focus:border-indigo-500 cursor-pointer"
-            >
-              {variantOptions.map((opt, idx) => (
-                <option key={idx} value={idx} className="bg-slate-950 text-slate-100">
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              options={variantOptions.map((opt, idx) => ({
+                value: String(idx),
+                label: opt.label,
+              }))}
+              ariaLabel="Coach Variant"
+              className="w-full"
+            />
           </div>
 
           <form onSubmit={handleFindSubmit} className="md:col-span-4 space-y-1.5">

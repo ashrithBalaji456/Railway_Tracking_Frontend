@@ -24,6 +24,7 @@ import {
 } from '../utils/pnrPredictorService';
 import { whatsappShareService } from '../utils/whatsappShareService';
 import webNotificationService from '../utils/webNotificationService';
+import CurvedSelect from './CurvedSelect';
 
 interface SmartPnrPredictorCardProps {
   initialPnr?: string;
@@ -278,17 +279,19 @@ export default function SmartPnrPredictorCard({
                 <span>Quota Type</span>
                 <span className="text-[10px] text-indigo-400 font-normal">GNWL recommended</span>
               </label>
-              <select
+              <CurvedSelect
                 value={quota}
-                onChange={(e) => setQuota(e.target.value as QuotaType)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-indigo-500"
-              >
-                <option value="GNWL">GNWL (General Waitlist - Highest)</option>
-                <option value="RLWL">RLWL (Remote Location WL)</option>
-                <option value="PQWL">PQWL (Pooled Quota WL - Low)</option>
-                <option value="TQWL">TQWL (Tatkal WL - Lowest)</option>
-                <option value="RAC">RAC (Reservation Against Cancellation)</option>
-              </select>
+                onChange={(val) => setQuota(val as QuotaType)}
+                className="w-full"
+                ariaLabel="Quota Type"
+                options={[
+                  { value: 'GNWL', label: 'GNWL', sublabel: 'General Waitlist - Highest' },
+                  { value: 'RLWL', label: 'RLWL', sublabel: 'Remote Location WL' },
+                  { value: 'PQWL', label: 'PQWL', sublabel: 'Pooled Quota WL - Low' },
+                  { value: 'TQWL', label: 'TQWL', sublabel: 'Tatkal WL - Lowest' },
+                  { value: 'RAC', label: 'RAC', sublabel: 'Reservation Against Cancellation' },
+                ]}
+              />
             </div>
 
             {/* Travel Class Selector */}
@@ -296,19 +299,21 @@ export default function SmartPnrPredictorCard({
               <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 <span>Travel Class</span>
               </label>
-              <select
+              <CurvedSelect
                 value={travelClass}
-                onChange={(e) => setTravelClass(e.target.value as TrainClassType)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-indigo-500"
-              >
-                <option value="SL">SL (Sleeper - Max Berths)</option>
-                <option value="3A">3A (AC 3 Tier)</option>
-                <option value="3E">3E (3 AC Economy)</option>
-                <option value="2A">2A (AC 2 Tier)</option>
-                <option value="1A">1A (First AC - Min Berths)</option>
-                <option value="CC">CC (AC Chair Car)</option>
-                <option value="2S">2S (Second Sitting)</option>
-              </select>
+                onChange={(val) => setTravelClass(val as TrainClassType)}
+                className="w-full"
+                ariaLabel="Travel Class"
+                options={[
+                  { value: 'SL', label: 'SL', sublabel: 'Sleeper - Max Berths' },
+                  { value: '3A', label: '3A', sublabel: 'AC 3 Tier' },
+                  { value: '3E', label: '3E', sublabel: '3 AC Economy' },
+                  { value: '2A', label: '2A', sublabel: 'AC 2 Tier' },
+                  { value: '1A', label: '1A', sublabel: 'First AC - Min Berths' },
+                  { value: 'CC', label: 'CC', sublabel: 'AC Chair Car' },
+                  { value: '2S', label: '2S', sublabel: 'Second Sitting' },
+                ]}
+              />
             </div>
 
             {/* Booking & Current Status */}

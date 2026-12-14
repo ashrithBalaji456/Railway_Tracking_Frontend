@@ -23,6 +23,7 @@ import {
 } from '../services/api';
 import type { TrainException, TrainExceptionSummary, TrainBetweenStations } from '../types';
 import DisruptionAlertModal from '../components/DisruptionAlertModal';
+import CurvedSelect from '../components/CurvedSelect';
 
 export default function DisruptionsPage() {
   const navigate = useNavigate();
@@ -624,32 +625,29 @@ export default function DisruptionsPage() {
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
           {archivedDates.length > 0 && (
-            <select
+            <CurvedSelect
               value={selectedDate}
-              onChange={(e) => {
-                const nextDate = e.target.value;
+              onChange={(nextDate) => {
                 setSelectedDate(nextDate);
                 fetchExceptions(false, nextDate);
               }}
-              aria-label="Filter disruptions by archived date"
-              className="px-3 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-slate-900 text-slate-200 border border-slate-800 shadow-sm outline-none cursor-pointer"
-            >
-              <option value="">Today (All Active Now)</option>
-              {archivedDates.map((d) => {
-                const todayStr = getIstDateString(0);
-                const yesterdayStr = getIstDateString(-1);
-                const label = d === todayStr
-                  ? `${d} (Started Today)`
-                  : d === yesterdayStr
-                    ? `${d} (Started Yesterday)`
-                    : d;
-                return (
-                  <option key={d} value={d}>
-                    {label}
-                  </option>
-                );
-              })}
-            </select>
+              icon={<Calendar className="w-3.5 h-3.5 text-rose-400" />}
+              ariaLabel="Filter disruptions by archived date"
+              options={[
+                { value: '', label: 'Today (All Active Now)' },
+                ...archivedDates.map((d) => {
+                  const todayStr = getIstDateString(0);
+                  const yesterdayStr = getIstDateString(-1);
+                  const label =
+                    d === todayStr
+                      ? `${d} (Started Today)`
+                      : d === yesterdayStr
+                        ? `${d} (Started Yesterday)`
+                        : d;
+                  return { value: d, label };
+                }),
+              ]}
+            />
           )}
           {lastSyncedAt && !loading && (
             <span className="text-[11px] text-slate-400 bg-slate-900/80 border border-slate-800 px-2.5 py-1.5 rounded-lg">
