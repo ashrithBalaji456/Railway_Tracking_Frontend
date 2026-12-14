@@ -9,6 +9,7 @@ import {
   Layers,
   Search,
 } from 'lucide-react';
+import Coach3DViewer, { type CameraViewMode } from './Coach3DViewer';
 import {
   buildSeatingRows,
   buildSleepingBays,
@@ -54,7 +55,10 @@ const CoachCabinInterior: React.FC<CoachCabinInteriorProps> = ({
 }) => {
   const [seatSearchInput, setSeatSearchInput] = useState<string>('');
   const [walkingStage, setWalkingStage] = useState<'IDLE' | 'DOOR' | 'ARRIVED'>('IDLE');
+  const [cameraMode, setCameraMode] = useState<CameraViewMode>('CUTAWAY');
+  const [walkNonce, setWalkNonce] = useState<number>(0);
 
+  const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const berthRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const frontDoorRef = useRef<HTMLDivElement | null>(null);
   const backDoorRef = useRef<HTMLDivElement | null>(null);
@@ -87,6 +91,10 @@ const CoachCabinInterior: React.FC<CoachCabinInteriorProps> = ({
   }, [selectedSeat]);
 
   useEffect(() => {
+    setCameraMode('CUTAWAY');
+  }, [coachLabel, normalizedClass, capacity]);
+
+  useEffect(() => {
     return () => {
       if (walkTimerRef.current !== null) {
         window.clearTimeout(walkTimerRef.current);
@@ -101,23 +109,18 @@ const CoachCabinInterior: React.FC<CoachCabinInteriorProps> = ({
       window.clearTimeout(walkTimerRef.current);
     }
 
-    const doorEl = loc.route.shortestDoor === 'FRONT' ? frontDoorRef.current : backDoorRef.current;
-    if (viewMode === '3D' && doorEl) {
-      setWalkingStage('DOOR');
-      doorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      walkTimerRef.current = window.setTimeout(() => {
-        setWalkingStage('ARRIVED');
-        const berthEl = berthRefs.current[seatNum];
-        if (berthEl) {
-          berthEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-        }
-      }, 280);
-    } else {
+    if (viewMode === '3D') {
+      setCameraMode('WALK');
+      setWalkNonce((n) => n + 1);
       setWalkingStage('ARRIVED');
-      const berthEl = berthRefs.current[seatNum];
-      if (berthEl) {
-        berthEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-      }
+      stageWrapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
+
+    setWalkingStage('ARRIVED');
+    const berthEl = berthRefs.current[seatNum];
+    if (berthEl) {
+      berthEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
     }
   };
 
@@ -150,19 +153,9 @@ const CoachCabinInterior: React.FC<CoachCabinInteriorProps> = ({
           onSelectSeat(u.seat);
           setWalkingStage('ARRIVED');
         }}
-        style={
-          viewMode === '3D'
-            ? {
-                boxShadow: isSel
-                  ? '0 8px 20px rgba(99,102,241,0.6), inset 0 1px 0 rgba(255,255,255,0.45)'
-                  : '0 4px 0 rgba(15,23,42,0.95), 0 6px 10px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08)',
-                transform: isSel ? 'translateY(-3px) scale(1.06)' : 'translateY(0)',
-              }
-            : undefined
-        }
         className={`w-11 h-10 sm:w-12 sm:h-11 rounded-lg border flex flex-col items-center justify-center p-0.5 cursor-pointer transition-transform duration-150 will-change-transform ${
           isSel
-            ? 'bg-gradient-to-b from-indigo-500 to-indigo-700 border-amber-300 text-white ring-2 ring-amber-400/80 animate-seat-beacon'
+            ? 'bg-gradient-to-b from-indigo-500 to-indigo-700 border-amber-300 text-white ring-2 ring-amber-400/80 scale-105'
             : isWindowOrSide
             ? 'bg-gradient-to-b from-slate-800 to-slate-900 border-sky-500/35 hover:border-sky-400 text-slate-100'
             : 'bg-gradient-to-b from-slate-850 to-slate-950 border-slate-700 hover:border-slate-500 text-slate-200'
@@ -325,7 +318,14 @@ const CoachCabinInterior: React.FC<CoachCabinInteriorProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => runDoorToSeatWalk(selectedLocation.unit.seat)}
+                onClick={() => {
+                  if (viewMode === '2D' && onToggleViewMode) {
+                    onToggleViewMode();
+                  }
+                  setCameraMode('WALK');
+                  setWalkNonce((n) => n + 1);
+                  stageWrapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }}
                 className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-black uppercase tracking-wide cursor-pointer transition shadow"
               >
                 <Footprints className="w-3.5 h-3.5" />
@@ -370,20 +370,35 @@ const CoachCabinInterior: React.FC<CoachCabinInteriorProps> = ({
         </div>
       )}
 
-      {/* Sleeper / AC Berth Stage */}
-      {isSleeperOrAc && bays.length > 0 && (
-        <div style={viewMode === '3D' ? { perspective: '1050px' } : undefined} className="max-w-2xl mx-auto">
-          <div
-            style={
-              viewMode === '3D'
-                ? {
-                    transform: 'rotateX(9deg)',
-                    transformStyle: 'preserve-3d',
-                  }
-                : undefined
-            }
-            className="bg-slate-900/95 border border-slate-800 rounded-2xl p-3 sm:p-5 shadow-2xl space-y-3 transition-transform duration-300"
-          >
+      {/* Real WebGL 3D Architectural Coach Stage */}
+      {viewMode === '3D' && (isSleeperOrAc || isPassengerSeating) && activeContainers.length > 0 && (
+        <div ref={stageWrapRef}>
+          <Coach3DViewer
+            coachLabel={coachLabel}
+            normalizedClass={normalizedClass}
+            containers={activeContainers}
+            isSeating={isPassengerSeating}
+            isLhb={isLhb}
+            isIcf={isIcf}
+            isVandeBharat={isVandeBharat}
+            capacity={capacity}
+            selectedSeat={selectedSeat}
+            selectedLocation={selectedLocation}
+            onSelectSeat={(seat) => {
+              onSelectSeat(seat);
+              setWalkingStage('ARRIVED');
+            }}
+            cameraMode={cameraMode}
+            onChangeCameraMode={setCameraMode}
+            walkTriggerNonce={walkNonce}
+          />
+        </div>
+      )}
+
+      {/* 2D Blueprint Floorplan: Sleeper / AC Berth Stage */}
+      {viewMode === '2D' && isSleeperOrAc && bays.length > 0 && (
+        <div className="max-w-2xl mx-auto">
+          <div className="bg-slate-900/95 border border-slate-800 rounded-2xl p-3 sm:p-5 shadow-2xl space-y-3">
             {renderDoorBanner('FRONT')}
 
             <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-slate-400 px-1 pt-1">
@@ -474,17 +489,10 @@ const CoachCabinInterior: React.FC<CoachCabinInteriorProps> = ({
         </div>
       )}
 
-      {/* Passenger Seating (2S / CC / EC / EV / EA) Stage */}
-      {isPassengerSeating && rows.length > 0 && (
-        <div style={viewMode === '3D' ? { perspective: '1050px' } : undefined} className="max-w-xl mx-auto">
-          <div
-            style={
-              viewMode === '3D'
-                ? { transform: 'rotateX(11deg)', transformStyle: 'preserve-3d' }
-                : undefined
-            }
-            className="bg-slate-900/95 border border-slate-800 rounded-2xl p-3 sm:p-5 shadow-2xl space-y-2.5 transition-transform duration-300"
-          >
+      {/* 2D Blueprint Floorplan: Passenger Seating (2S / CC / EC / EV / EA) Stage */}
+      {viewMode === '2D' && isPassengerSeating && rows.length > 0 && (
+        <div className="max-w-xl mx-auto">
+          <div className="bg-slate-900/95 border border-slate-800 rounded-2xl p-3 sm:p-5 shadow-2xl space-y-2.5">
             {renderDoorBanner('FRONT')}
 
             <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-sky-400 px-1 py-1 border-b border-slate-800">

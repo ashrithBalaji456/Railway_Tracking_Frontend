@@ -3,12 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import {
   Armchair,
   ArrowLeft,
-  Compass,
   DoorOpen,
   Footprints,
   Layers,
   Search,
-  Sparkles,
 } from 'lucide-react';
 import CoachCabinInterior from '../components/CoachCabinInterior';
 import {
@@ -261,14 +259,9 @@ export default function SeatFinderPage() {
     const num = parseInt(seatInput.trim(), 10);
     if (!Number.isFinite(num) || num < 1 || num > capacity) return;
     setSelectedSeat(num);
+    setViewMode('3D');
     setWalkNonce((n) => n + 1);
   };
-
-  const exteriorLivery = isVandeBharat
-    ? 'from-slate-100 via-slate-200 to-orange-400 text-slate-900 border-orange-400'
-    : effectiveRake === 'LHB'
-    ? 'from-red-600 via-red-700 to-rose-900 text-white border-red-400/70'
-    : 'from-blue-600 via-blue-700 to-indigo-900 text-white border-blue-400/70';
 
   return (
     <div className="max-w-5xl mx-auto px-2 sm:px-4 py-3 sm:py-6 space-y-5 pb-20 sm:pb-10">
@@ -323,7 +316,7 @@ export default function SeatFinderPage() {
             className="self-start sm:self-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-extrabold text-slate-100 cursor-pointer transition shadow"
           >
             <Layers className="w-4 h-4 text-indigo-400" />
-            <span>{viewMode} Interactive Mode</span>
+            <span>{viewMode === '3D' ? '3D Coach (Switch 2D)' : '2D Blueprint (Switch 3D)'}</span>
           </button>
         </div>
 
@@ -446,105 +439,24 @@ export default function SeatFinderPage() {
           </form>
         </div>
 
-        {/* 3D Exterior Rake Preview Strip with Shortest Entry Door Pin */}
-        <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span className="font-bold flex items-center gap-1.5 text-slate-200">
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              Exterior Coach Preview ({preset.code} • {effectiveRake})
+        {/* Compact Shortest-Door Summary Strip (3D Exterior lives directly inside WebGL stage below) */}
+        {activeLocation && (
+          <div className="bg-slate-950/75 border border-emerald-500/35 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-extrabold text-emerald-300 flex items-center gap-1.5">
+              <DoorOpen className="w-4 h-4" />
+              Closest Door: {activeLocation.route.doorLabel} ({activeLocation.route.stepsFromFront + 1} bays from front • {activeLocation.route.stepsFromBack + 1} from back)
             </span>
-            {activeLocation ? (
-              <span className="font-extrabold text-emerald-300 flex items-center gap-1">
-                <DoorOpen className="w-3.5 h-3.5" />
-                Closest: {activeLocation.route.doorLabel}
-              </span>
-            ) : (
-              <span className="text-[11px] text-slate-500 flex items-center gap-1">
-                <Compass className="w-3.5 h-3.5" /> Enter seat # to pin closest door
-              </span>
-            )}
+            <span className="text-[11px] font-bold text-slate-300">
+              {preset.code} • {effectiveRake} ({capacity} {isSeating ? 'Seats' : 'Berths'})
+            </span>
           </div>
-
-          <div className="relative pt-2 pb-1">
-            {/* Doors + Coach Body */}
-            <div className="flex items-stretch gap-1.5">
-              {/* Front Door Block */}
-              <div
-                className={`w-16 sm:w-20 rounded-l-xl border-2 px-1.5 py-2 flex flex-col items-center justify-center text-center transition-all ${
-                  activeLocation?.route.shortestDoor === 'FRONT'
-                    ? 'bg-emerald-600/30 border-emerald-400 text-emerald-200 shadow-lg shadow-emerald-950/60 scale-105'
-                    : 'bg-slate-900 border-slate-700 text-slate-400'
-                }`}
-              >
-                <span className="text-[10px] font-black uppercase">🚪 Front</span>
-                <span className="text-[9px] font-semibold">
-                  {activeLocation ? `${activeLocation.route.stepsFromFront + 1} ${activeLocation.route.unitLabel}s` : 'Door'}
-                </span>
-              </div>
-
-              {/* Coach Main Body in 3D Livery */}
-              <div
-                style={{
-                  boxShadow: '0 8px 18px rgba(0,0,0,0.6), inset 0 2px 2px rgba(255,255,255,0.22)',
-                }}
-                className={`flex-1 rounded-lg border-2 bg-gradient-to-b ${exteriorLivery} px-3 py-3 relative overflow-hidden`}
-              >
-                <div className="flex items-center justify-between text-xs font-black tracking-wide">
-                  <span>{preset.code}</span>
-                  <span className="text-[10px] opacity-85">
-                    {capacity} {isSeating ? 'Seats' : 'Berths'}
-                  </span>
-                </div>
-
-                {/* Window Row */}
-                <div className="grid grid-cols-10 gap-1 mt-2 opacity-80">
-                  {Array.from({ length: 10 }).map((_, i) => (
-                    <div key={i} className="h-2.5 rounded-[2px] bg-slate-950/75 border border-white/20" />
-                  ))}
-                </div>
-
-                {/* Live Seat Beacon inside Exterior Body */}
-                {activeLocation && (
-                  <div
-                    style={{ left: `${Math.min(92, Math.max(8, activeLocation.route.progressFraction * 100))}%` }}
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full text-[10px] font-black shadow-lg ring-2 ring-white transition-all duration-300"
-                  >
-                    #{activeLocation.unit.seat}
-                  </div>
-                )}
-              </div>
-
-              {/* Back Door Block */}
-              <div
-                className={`w-16 sm:w-20 rounded-r-xl border-2 px-1.5 py-2 flex flex-col items-center justify-center text-center transition-all ${
-                  activeLocation?.route.shortestDoor === 'BACK'
-                    ? 'bg-emerald-600/30 border-emerald-400 text-emerald-200 shadow-lg shadow-emerald-950/60 scale-105'
-                    : 'bg-slate-900 border-slate-700 text-slate-400'
-                }`}
-              >
-                <span className="text-[10px] font-black uppercase">Back 🚪</span>
-                <span className="text-[9px] font-semibold">
-                  {activeLocation ? `${activeLocation.route.stepsFromBack + 1} ${activeLocation.route.unitLabel}s` : 'Door'}
-                </span>
-              </div>
-            </div>
-
-            {/* Steel Track Line */}
-            <div
-              className="mt-2 h-1.5 w-full rounded-full bg-slate-600/70"
-              style={{
-                backgroundImage:
-                  'repeating-linear-gradient(90deg, transparent 0px, transparent 10px, #0f172a 10px, #0f172a 14px)',
-              }}
-            />
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Interior Interactive 3D / 2D Coach Layout */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-6 shadow-2xl">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-5 shadow-2xl">
         <CoachCabinInterior
-          coachLabel={`${preset.code} Coach Preview`}
+          coachLabel={`${preset.code} Coach`}
           classDisplayName={`${preset.label} (${activeVariant.label})`}
           normalizedClass={preset.normalizedClass}
           capacity={capacity}
@@ -558,7 +470,7 @@ export default function SeatFinderPage() {
             setSelectedSeat(seat);
             if (seat !== null) setSeatInput(String(seat));
           }}
-          showInlineSeatSearch={true}
+          showInlineSeatSearch={false}
           autoWalkNonce={walkNonce}
         />
       </div>

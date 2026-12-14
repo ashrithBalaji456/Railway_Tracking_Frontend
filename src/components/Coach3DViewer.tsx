@@ -1,0 +1,1376 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  Camera,
+  Eye,
+  Footprints,
+  Maximize2,
+  RotateCcw,
+  Train as TrainIcon,
+} from 'lucide-react';
+import type {
+  BayGroup,
+  BerthUnit,
+  DoorRouteInfo,
+  NormalizedClass,
+} from '../utils/coachSeatLayouts';
+
+export type CameraViewMode = 'CUTAWAY' | 'WALK' | 'EXTERIOR';
+
+interface BerthTargetPose {
+  seat: number;
+  containerIndex: number;
+  worldPos: THREE.Vector3;
+  lookTarget: THREE.Vector3;
+  bayZ: number;
+}
+
+interface Coach3DViewerProps {
+  coachLabel: string;
+  normalizedClass: NormalizedClass;
+  containers: BayGroup[];
+  isSeating: boolean;
+  isLhb: boolean;
+  isIcf: boolean;
+  isVandeBharat: boolean;
+  capacity: number;
+  selectedSeat: number | null;
+  selectedLocation: { unit: BerthUnit; containerTitle: string; route: DoorRouteInfo } | null;
+  onSelectSeat: (seat: number) => void;
+  cameraMode: CameraViewMode;
+  onChangeCameraMode: (mode: CameraViewMode) => void;
+  walkTriggerNonce: number;
+}
+
+const PASSENGER_COACH_WIDTH = 3.24;
+const HALF_W = PASSENGER_COACH_WIDTH / 2; // 1.62m
+const WALL_H = 2.48;
+const VESTIBULE_LEN = 2.35; // Door + washrooms at each end
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const ctxAny = ctx as CanvasRenderingContext2D & {
+    roundRect?: (x: number, y: number, w: number, h: number, radii?: number) => void;
+  };
+  ctx.beginPath();
+  if (typeof ctxAny.roundRect === 'function') {
+    ctxAny.roundRect(x, y, w, h, r);
+  } else {
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+  }
+  ctx.closePath();
+}
+
+function createLabelTexture(
+  text: string,
+  subtext: string,
+  bgHex: string,
+  borderHex: string,
+  textHex = '#ffffff'
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 80;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = bgHex;
+    drawRoundedRect(ctx, 4, 4, 120, 72, 14);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = borderHex;
+    ctx.stroke();
+
+    ctx.fillStyle = textHex;
+    ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 64, 30);
+
+    ctx.fillStyle = textHex === '#0f172a' ? '#334155' : '#cbd5e1';
+    ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
+    ctx.fillText(subtext, 64, 58);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createSignTexture(title: string, bgHex: string, fgHex = '#ffffff'): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, 256, 64);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, 252, 60);
+    ctx.fillStyle = fgHex;
+    ctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, 128, 33);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const Coach3DViewer: React.FC<Coach3DViewerProps> = ({
+  coachLabel,
+  normalizedClass,
+  containers,
+  isSeating,
+  isLhb,
+  isIcf,
+  isVandeBharat,
+  capacity,
+  selectedSeat,
+  selectedLocation,
+  onSelectSeat,
+  cameraMode,
+  onChangeCameraMode,
+  walkTriggerNonce,
+}) => {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const walkBtnLabelRef = useRef<HTMLSpanElement | null>(null);
+  const [webglError, setWebglError] = useState<string | null>(null);
+
+  // Refs that control live 3D state without tearing down WebGL on seat clicks
+  const cameraModeRef = useRef<CameraViewMode>(cameraMode);
+  const selectedSeatRef = useRef<number | null>(selectedSeat);
+  const onSelectSeatRef = useRef(onSelectSeat);
+  const exteriorGroupRef = useRef<THREE.Group | null>(null);
+  const roofGroupRef = useRef<THREE.Group | null>(null);
+  const nearWallGroupRef = useRef<THREE.Group | null>(null);
+  const berthHighlightMeshRef = useRef<THREE.Mesh | null>(null);
+  const pathLineGroupRef = useRef<THREE.Group | null>(null);
+  const doorMarkersRef = useRef<{ front?: THREE.Mesh; back?: THREE.Mesh }>({});
+  const berthPosesRef = useRef<Map<number, BerthTargetPose>>(new Map());
+  const berthMeshesRef = useRef<Map<number, { mesh: THREE.Mesh; baseMat: THREE.Material }>>(new Map());
+  const walkAnimRef = useRef<{
+    active: boolean;
+    startTime: number;
+    durationMs: number;
+    curve: THREE.CatmullRomCurve3 | null;
+    lookCurve: THREE.CatmullRomCurve3 | null;
+  }>({ active: false, startTime: 0, durationMs: 2600, curve: null, lookCurve: null });
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+  const dimensionsRef = useRef<{
+    totalLen: number;
+    interiorLen: number;
+    unitStep: number;
+    aisleX: number;
+  }>({ totalLen: 24, interiorLen: 19, unitStep: 2, aisleX: 0.56 });
+
+  useEffect(() => {
+    onSelectSeatRef.current = onSelectSeat;
+  }, [onSelectSeat]);
+
+  const isNight = useMemo(() => {
+    const hr = new Date().getHours();
+    return hr >= 19 || hr < 6;
+  }, []);
+
+  // Build / rebuild 3D coach scene ONLY when coach structure/class/rake changes (NOT when selecting a seat!)
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container || containers.length === 0) return;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+        alpha: false,
+      });
+    } catch {
+      setWebglError('3D WebGL is unavailable on this device. Use 2D Blueprint view below.');
+      return;
+    }
+
+    setWebglError(null);
+    const width = Math.max(300, container.clientWidth);
+    const height = Math.max(360, container.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(isNight ? 0x070b18 : 0x0f1d35);
+    scene.fog = new THREE.FogExp2(isNight ? 0x070b18 : 0x0f1d35, 0.014);
+
+    const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 140);
+    cameraRef.current = camera;
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.maxDistance = 36;
+    controls.minDistance = 0.9;
+    controls.maxPolarAngle = Math.PI * 0.49;
+    controlsRef.current = controls;
+
+    // Disposables tracker
+    const geometries: THREE.BufferGeometry[] = [];
+    const materials: THREE.Material[] = [];
+    const textures: THREE.Texture[] = [];
+    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+      geometries.push(g);
+      return g;
+    };
+    const trackMat = <T extends THREE.Material>(m: T): T => {
+      materials.push(m);
+      return m;
+    };
+    const trackTex = <T extends THREE.Texture>(t: T): T => {
+      textures.push(t);
+      return t;
+    };
+
+    // Lighting
+    const hemiLight = new THREE.HemisphereLight(isNight ? 0x64748b : 0xe0f2fe, 0x1e293b, 1.15);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(isNight ? 0x93c5fd : 0xfffbeb, 1.65);
+    sunLight.position.set(10, 16, 8);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.camera.near = 2;
+    sunLight.shadow.camera.far = 50;
+    sunLight.shadow.camera.left = -16;
+    sunLight.shadow.camera.right = 16;
+    sunLight.shadow.camera.top = 16;
+    sunLight.shadow.camera.bottom = -16;
+    scene.add(sunLight);
+
+    const fillLight = new THREE.DirectionalLight(0x818cf8, 0.65);
+    fillLight.position.set(-12, 8, -10);
+    scene.add(fillLight);
+
+    // Coach Geometry Constants
+    const unitStep = isSeating ? 0.96 : normalizedClass === '1A' ? 2.15 : 2.12;
+    const interiorLen = containers.length * unitStep;
+    const totalLen = interiorLen + VESTIBULE_LEN * 2;
+    const aisleX = normalizedClass === '1A' ? 1.1 : isSeating ? 0.0 : 0.56;
+    dimensionsRef.current = { totalLen, interiorLen, unitStep, aisleX };
+
+    // Warm interior cabin lights spaced down the corridor for architectural depth
+    [-interiorLen * 0.34, 0, interiorLen * 0.34].forEach((lz) => {
+      const cabinLight = new THREE.PointLight(0xfef3c7, 0.9, 10, 1.4);
+      cabinLight.position.set(aisleX * 0.4, WALL_H - 0.35, lz);
+      scene.add(cabinLight);
+    });
+
+    // 1. Railway Track Bed, Sleepers & Steel Rails
+    const groundMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.95 })
+    );
+    const ballastMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.95 })
+    );
+    const sleeperMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.8 })
+    );
+    const railMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.25 })
+    );
+
+    const groundMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(100, 120)), groundMat);
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.position.y = -1.42;
+    groundMesh.receiveShadow = true;
+    scene.add(groundMesh);
+
+    const ballastMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.16, 80)), ballastMat);
+    ballastMesh.position.set(0, -1.34, 0);
+    scene.add(ballastMesh);
+
+    const sleeperGeo = trackGeo(new THREE.BoxGeometry(2.6, 0.1, 0.24));
+    for (let z = -34; z <= 34; z += 0.72) {
+      const sleeper = new THREE.Mesh(sleeperGeo, sleeperMat);
+      sleeper.position.set(0, -1.24, z);
+      scene.add(sleeper);
+    }
+
+    const railGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.12, 80));
+    [-0.84, 0.84].forEach((rx) => {
+      const rail = new THREE.Mesh(railGeo, railMat);
+      rail.position.set(rx, -1.14, 0);
+      scene.add(rail);
+    });
+
+    // Platform alongside (+X side) for realistic boarding feel
+    const platformMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 })
+    );
+    const yellowEdgeMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 })
+    );
+    const platformMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(3.4, 1.08, totalLen + 8)),
+      platformMat
+    );
+    platformMesh.position.set(HALF_W + 1.85, -0.88, 0);
+    platformMesh.receiveShadow = true;
+    scene.add(platformMesh);
+
+    const safetyLine = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.14, 1.09, totalLen + 8)),
+      yellowEdgeMat
+    );
+    safetyLine.position.set(HALF_W + 0.34, -0.875, 0);
+    scene.add(safetyLine);
+
+    // Passing Scenery & OHE Poles outside the -X Windows
+    const sceneryGroup = new THREE.Group();
+    const treeTrunkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.9 }));
+    const treeLeafMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: isNight ? 0x064e3b : 0x15803d, roughness: 0.85 })
+    );
+    const poleMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.7, roughness: 0.3 }));
+    const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 1.2, 6));
+    const leafGeo = trackGeo(new THREE.ConeGeometry(1.1, 2.8, 7));
+    const poleGeo = trackGeo(new THREE.BoxGeometry(0.14, 6.2, 0.14));
+
+    for (let i = 0; i < 12; i++) {
+      const zPos = -32 + i * 5.8;
+      const tree = new THREE.Group();
+      const trunk = new THREE.Mesh(trunkGeo, treeTrunkMat);
+      trunk.position.y = -0.8;
+      const leaves = new THREE.Mesh(leafGeo, treeLeafMat);
+      leaves.position.y = 0.8;
+      tree.add(trunk, leaves);
+      tree.position.set(-5.8 - (i % 3) * 1.4, 0, zPos);
+      sceneryGroup.add(tree);
+
+      if (i % 2 === 0) {
+        const pole = new THREE.Mesh(poleGeo, poleMat);
+        pole.position.set(-2.55, 1.6, zPos);
+        sceneryGroup.add(pole);
+      }
+    }
+    scene.add(sceneryGroup);
+
+    // 2. Bogies / Wheels & Underframe Chassis
+    const chassisMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.5, roughness: 0.6 }));
+    const wheelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.25 }));
+    const wheelGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 20));
+    wheelGeo.rotateZ(Math.PI / 2);
+
+    const chassis = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(PASSENGER_COACH_WIDTH, 0.26, totalLen)),
+      chassisMat
+    );
+    chassis.position.set(0, -0.14, 0);
+    chassis.castShadow = true;
+    chassis.receiveShadow = true;
+    scene.add(chassis);
+
+    [-totalLen / 2 + 2.6, totalLen / 2 - 2.6].forEach((bogieZ) => {
+      const bogieFrame = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(2.2, 0.32, 2.7)),
+        chassisMat
+      );
+      bogieFrame.position.set(0, -0.55, bogieZ);
+      scene.add(bogieFrame);
+      [-0.95, 0.95].forEach((axleZ) => {
+        [-0.84, 0.84].forEach((wx) => {
+          const w = new THREE.Mesh(wheelGeo, wheelMat);
+          w.position.set(wx, -0.68, bogieZ + axleZ);
+          scene.add(w);
+        });
+      });
+    });
+
+    // 3. Coach Interior Floor & Aisle Runner
+    const floorMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 })
+    );
+    const aisleRunnerMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x0b1120, roughness: 0.9 })
+    );
+    const floorMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(PASSENGER_COACH_WIDTH - 0.12, 0.06, totalLen - 0.12)),
+      floorMat
+    );
+    floorMesh.position.set(0, 0.02, 0);
+    floorMesh.receiveShadow = true;
+    scene.add(floorMesh);
+
+    const aisleRunner = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(isSeating ? 0.56 : 0.62, 0.065, totalLen - 0.6)),
+      aisleRunnerMat
+    );
+    aisleRunner.position.set(aisleX, 0.025, 0);
+    aisleRunner.receiveShadow = true;
+    scene.add(aisleRunner);
+
+    // 4. Livery Colors (LHB Fiery Crimson vs ICF Royal Blue vs Vande Bharat Pearl/Orange)
+    const primaryPaintColor = isVandeBharat
+      ? 0xf1f5f9
+      : isLhb
+      ? 0xb91c1c
+      : isIcf
+      ? 0x1d4ed8
+      : 0x334155;
+    const stripePaintColor = isVandeBharat ? 0xf97316 : isLhb ? 0xe2e8f0 : 0x93c5fd;
+
+    const paintMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: primaryPaintColor,
+        metalness: isLhb ? 0.38 : 0.22,
+        roughness: isLhb ? 0.34 : 0.5,
+      })
+    );
+    const stripeMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: stripePaintColor, metalness: 0.45, roughness: 0.3 })
+    );
+    const interiorWallMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78 })
+    );
+    const glassMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.28,
+        roughness: 0.12,
+        metalness: 0.1,
+      })
+    );
+    const windowFrameMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.6, roughness: 0.4 })
+    );
+
+    // Vestibule End Walls & Sliding Entry Doors + Washrooms
+    const buildEndVestibule = (isFront: boolean) => {
+      const signZ = isFront ? -1 : 1;
+      const endZ = signZ * (totalLen / 2);
+      const innerBoundaryZ = signZ * (interiorLen / 2);
+      const doorZ = signZ * (interiorLen / 2 + 1.12);
+
+      // End bulkhead + bellows
+      const endWall = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(PASSENGER_COACH_WIDTH - 0.1, WALL_H, 0.1)),
+        paintMat
+      );
+      endWall.position.set(0, WALL_H / 2, endZ - signZ * 0.05);
+      scene.add(endWall);
+
+      const gangwayDoor = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.95, 2.05, 0.24)),
+        windowFrameMat
+      );
+      gangwayDoor.position.set(0, 1.05, endZ);
+      scene.add(gangwayDoor);
+
+      // Pair of Washrooms between entry door & end wall
+      const wcMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 }));
+      const wcBoxL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 2.2, 0.95)), wcMat);
+      wcBoxL.position.set(-HALF_W + 0.54, 1.12, endZ - signZ * 0.56);
+      scene.add(wcBoxL);
+
+      const wcBoxR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 2.2, 0.95)), wcMat);
+      wcBoxR.position.set(HALF_W - 0.54, 1.12, endZ - signZ * 0.56);
+      scene.add(wcBoxR);
+
+      // Interior Lobby Partition framing passage into main aisle
+      const partitionL = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(Math.max(0.4, HALF_W + aisleX - 0.45), WALL_H, 0.08)),
+        interiorWallMat
+      );
+      partitionL.position.set((-HALF_W + (aisleX - 0.42)) / 2, WALL_H / 2, innerBoundaryZ);
+      scene.add(partitionL);
+
+      // Overhead DOOR sign + glowing doorway portal
+      const doorSignTex = trackTex(
+        createSignTexture(isFront ? 'FRONT DOOR' : 'BACK DOOR', '#0f172a', '#34d399')
+      );
+      const doorSign = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(1.1, 0.28)),
+        trackMat(new THREE.MeshBasicMaterial({ map: doorSignTex, side: THREE.DoubleSide }))
+      );
+      doorSign.position.set(HALF_W - 0.16, 2.15, doorZ);
+      doorSign.rotation.y = -Math.PI / 2;
+      scene.add(doorSign);
+
+      // Doorway frame + glowing threshold mat on +X platform side
+      const thresholdGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.08, 0.95));
+      const thresholdMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x1e293b,
+          emissive: 0x000000,
+          emissiveIntensity: 0.9,
+        })
+      );
+      const thresholdMesh = new THREE.Mesh(thresholdGeo, thresholdMat);
+      thresholdMesh.position.set(HALF_W - 0.05, 0.06, doorZ);
+      scene.add(thresholdMesh);
+
+      if (isFront) {
+        doorMarkersRef.current.front = thresholdMesh;
+      } else {
+        doorMarkersRef.current.back = thresholdMesh;
+      }
+    };
+    buildEndVestibule(true);
+    buildEndVestibule(false);
+
+    // 5. Far Wall (-X Side) ALWAYS Visible with Real Panoramic Windows!
+    const buildWallWithWindows = (xPos: number, isNearWall: boolean) => {
+      const wallGroup = new THREE.Group();
+      const bodyLen = interiorLen;
+
+      // Lower waist panel below windows (y = 0 to 0.95m)
+      const lowerPanel = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.1, 0.96, totalLen)),
+        paintMat
+      );
+      lowerPanel.position.set(xPos, 0.48, 0);
+      lowerPanel.castShadow = true;
+      lowerPanel.receiveShadow = true;
+      wallGroup.add(lowerPanel);
+
+      // Livery accent stripe below windows
+      const stripe = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.12, 0.12, totalLen)),
+        stripeMat
+      );
+      stripe.position.set(xPos + (isNearWall ? 0.01 : -0.01), 0.9, 0);
+      wallGroup.add(stripe);
+
+      // Upper header above windows (y = 1.98 to 2.48m)
+      const upperPanel = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.1, 0.52, totalLen)),
+        paintMat
+      );
+      upperPanel.position.set(xPos, 2.22, 0);
+      wallGroup.add(upperPanel);
+
+      // Pillars between bay windows + Real Glass Panes + Entry Door cutouts
+      const pillarGeo = trackGeo(new THREE.BoxGeometry(0.11, 1.05, 0.24));
+      const winGlassGeo = trackGeo(new THREE.BoxGeometry(0.03, 0.94, Math.max(0.55, unitStep - 0.32)));
+      const winBarMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7 }));
+      const redEmergMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xef4444, metalness: 0.5 }));
+
+      for (let i = 0; i <= containers.length; i++) {
+        const pz = -bodyLen / 2 + i * unitStep;
+        const pillar = new THREE.Mesh(pillarGeo, paintMat);
+        pillar.position.set(xPos, 1.46, pz);
+        wallGroup.add(pillar);
+
+        if (i < containers.length) {
+          const wz = pz + unitStep / 2;
+          const isEmerg = !isSeating && (i === 2 || i === 7);
+          const glass = new THREE.Mesh(winGlassGeo, glassMat);
+          glass.position.set(xPos, 1.46, wz);
+          wallGroup.add(glass);
+
+          // Window frame border & SL bars
+          const topBar = new THREE.Mesh(
+            trackGeo(new THREE.BoxGeometry(0.08, 0.06, unitStep - 0.26)),
+            isEmerg ? redEmergMat : windowFrameMat
+          );
+          topBar.position.set(xPos, 1.95, wz);
+          wallGroup.add(topBar);
+
+          if (normalizedClass === 'SL' || normalizedClass === '2S') {
+            for (let b = 0; b < 3; b++) {
+              const bar = new THREE.Mesh(
+                trackGeo(new THREE.BoxGeometry(0.04, 0.02, unitStep - 0.3)),
+                winBarMat
+              );
+              bar.position.set(xPos, 1.2 + b * 0.22, wz);
+              wallGroup.add(bar);
+            }
+          }
+        }
+      }
+
+      // Vestibule side wall segments around doors
+      [-1, 1].forEach((signZ) => {
+        const vestZ = signZ * (interiorLen / 2 + 1.78);
+        const cornerWall = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.1, 1.06, 1.15)),
+          paintMat
+        );
+        cornerWall.position.set(xPos, 1.46, vestZ);
+        wallGroup.add(cornerWall);
+      });
+
+      return wallGroup;
+    };
+
+    const farWall = buildWallWithWindows(-HALF_W + 0.05, false);
+    scene.add(farWall);
+
+    const nearWallGroup = buildWallWithWindows(HALF_W - 0.05, true);
+    nearWallGroupRef.current = nearWallGroup;
+    scene.add(nearWallGroup);
+
+    // Exterior Group for coach nameboard & roof ribs (hidden in cutaway)
+    const exteriorGroup = new THREE.Group();
+    const boardTex = trackTex(
+      createSignTexture(
+        `${coachLabel} • ${isVandeBharat ? 'VANDE BHARAT' : isLhb ? 'LHB' : 'ICF'}`,
+        isVandeBharat ? '#ea580c' : isLhb ? '#dc2626' : '#2563eb'
+      )
+    );
+    const sideSign = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(2.5, 0.45)),
+      trackMat(new THREE.MeshBasicMaterial({ map: boardTex }))
+    );
+    sideSign.position.set(HALF_W + 0.02, 0.56, 0);
+    sideSign.rotation.y = Math.PI / 2;
+    exteriorGroup.add(sideSign);
+    exteriorGroupRef.current = exteriorGroup;
+    scene.add(exteriorGroup);
+
+    // 6. Roof (Curved LHB/ICF Metallic Roof, or Transparent Vistadome Glass Roof!)
+    const roofGroup = new THREE.Group();
+    const roofMat =
+      normalizedClass === 'EV'
+        ? glassMat
+        : trackMat(
+            new THREE.MeshStandardMaterial({
+              color: isVandeBharat ? 0xe2e8f0 : isLhb ? 0x94a3b8 : 0x1e3a8a,
+              metalness: 0.48,
+              roughness: 0.4,
+            })
+          );
+    const roofGeo = trackGeo(new THREE.CylinderGeometry(HALF_W, HALF_W, totalLen, 18, 1, false, -Math.PI / 2, Math.PI));
+    roofGeo.rotateX(Math.PI / 2);
+    roofGeo.scale(1, 0.28, 1);
+    const roofMesh = new THREE.Mesh(roofGeo, roofMat);
+    roofMesh.position.set(0, WALL_H - 0.02, 0);
+    roofGroup.add(roofMesh);
+
+    // Corrugated LHB roof AC pods
+    if (isLhb && normalizedClass !== 'SL' && normalizedClass !== '2S' && normalizedClass !== 'EV') {
+      const acPodMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.5, roughness: 0.35 }));
+      const podGeo = trackGeo(new THREE.BoxGeometry(1.7, 0.24, 2.2));
+      [-totalLen * 0.28, totalLen * 0.28].forEach((pz) => {
+        const pod = new THREE.Mesh(podGeo, acPodMat);
+        pod.position.set(0, WALL_H + 0.42, pz);
+        roofGroup.add(pod);
+      });
+    }
+    roofGroupRef.current = roofGroup;
+    scene.add(roofGroup);
+
+    // 7. Build Real 3D Physical Berths / Cabins / Seats inside every Bay/Row!
+    berthPosesRef.current.clear();
+    berthMeshesRef.current.clear();
+
+    const cushionColor =
+      normalizedClass === '1A'
+        ? 0x7f1d1d
+        : normalizedClass === '2A'
+        ? 0x991b1b
+        : normalizedClass === '3E'
+        ? 0x0369a1
+        : isLhb
+        ? 0x1e3a8a
+        : 0x0f766e;
+
+    const baseCushionMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: cushionColor,
+        roughness: 0.65,
+        metalness: 0.08,
+      })
+    );
+    const frameMetalMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.72, roughness: 0.3 })
+    );
+    const partitionMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: normalizedClass === '1A' ? 0x78350f : 0x475569,
+        roughness: 0.7,
+      })
+    );
+    const chainMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85 }));
+    const pillowMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.82 }));
+
+    const registerBerth = (
+      unit: BerthUnit,
+      idx: number,
+      x: number,
+      y: number,
+      z: number,
+      w: number,
+      h: number,
+      d: number,
+      facingSignZ: number,
+      isSideBerth: boolean,
+      bayCenterZ: number
+    ) => {
+      const berthMat = baseCushionMat.clone();
+      materials.push(berthMat);
+
+      const group = new THREE.Group();
+      const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), berthMat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData = { seatNumber: unit.seat };
+      group.add(mesh);
+
+      // Aluminum edge rail on berth
+      const rail = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(isSideBerth ? 0.04 : w * 0.85, 0.04, isSideBerth ? d * 0.85 : 0.04)),
+        frameMetalMat
+      );
+      rail.position.set(
+        isSideBerth ? -w / 2 : 0,
+        h / 2 + 0.05,
+        isSideBerth ? 0 : facingSignZ * (d / 2)
+      );
+      group.add(rail);
+
+      // Subtle folded pillow near window end so bunk scale reads immediately
+      const pillow = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(isSideBerth ? w * 0.65 : 0.24, 0.055, isSideBerth ? 0.24 : d * 0.68)),
+        pillowMat
+      );
+      pillow.position.set(
+        isSideBerth ? 0 : -w / 2 + 0.17,
+        h / 2 + 0.035,
+        isSideBerth ? -d / 2 + 0.18 : 0
+      );
+      group.add(pillow);
+
+      // Middle Berth support chains
+      if (unit.label === 'MB') {
+        const chainGeo = trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.68, 6));
+        [-w * 0.38, w * 0.38].forEach((cx) => {
+          const ch = new THREE.Mesh(chainGeo, chainMat);
+          ch.position.set(cx, 0.34, facingSignZ * (d / 2 - 0.04));
+          group.add(ch);
+        });
+      }
+
+      // Crisp 3D Floating Berth Number Plate
+      const labelTex = trackTex(
+        createLabelTexture(
+          String(unit.seat),
+          unit.label,
+          unit.label === 'W' || unit.label === 'SL' || unit.label === 'SU' ? '#0c4a6e' : '#0f172a',
+          unit.label === 'W' || unit.label === 'SL' || unit.label === 'SU' ? '#38bdf8' : '#6366f1'
+        )
+      );
+      const plate = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(0.42, 0.26)),
+        trackMat(new THREE.MeshBasicMaterial({ map: labelTex, side: THREE.DoubleSide }))
+      );
+      plate.position.set(
+        isSideBerth ? -w / 2 - 0.03 : 0,
+        h / 2 + 0.16,
+        isSideBerth ? 0 : facingSignZ * (d / 2 + 0.02)
+      );
+      if (isSideBerth) {
+        plate.rotation.y = -Math.PI / 2;
+      } else if (facingSignZ < 0) {
+        plate.rotation.y = Math.PI;
+      }
+      group.add(plate);
+
+      group.position.set(x, y, z);
+      scene.add(group);
+
+      berthMeshesRef.current.set(unit.seat, { mesh, baseMat: berthMat });
+      berthPosesRef.current.set(unit.seat, {
+        seat: unit.seat,
+        containerIndex: idx,
+        worldPos: new THREE.Vector3(x, y, z),
+        lookTarget: new THREE.Vector3(x, y + 0.08, z),
+        bayZ: bayCenterZ,
+      });
+    };
+
+    const getHeightForBerthLabel = (label: BerthUnit['label'], isTwoTier: boolean): number => {
+      if (label === 'LB' || label === 'SL') return 0.44;
+      if (label === 'MB') return 1.18;
+      if (label === 'UB') return isTwoTier ? 1.72 : 1.92;
+      if (label === 'SU') return isTwoTier ? 1.72 : 1.84;
+      return 0.46;
+    };
+
+    containers.forEach((c, idx) => {
+      const zStart = -interiorLen / 2 + idx * unitStep;
+      const zCenter = zStart + unitStep / 2;
+
+      if (!isSeating) {
+        const isTwoTier = c.kind === 'TWO_TIER_6' || c.kind === 'TWO_TIER_4' || c.kind === 'FIRST_CABIN_4' || c.kind === 'FIRST_COUPE_2';
+        // Partition bulkhead between bays (on Main side)
+        const partWidth = normalizedClass === '1A' ? 2.28 : 1.76;
+        const partMesh = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(partWidth, WALL_H - 0.06, 0.06)),
+          partitionMat
+        );
+        partMesh.position.set(-HALF_W + 0.1 + partWidth / 2, WALL_H / 2, zStart);
+        scene.add(partMesh);
+
+        // If 1A Cabin/Coupe, add corridor privacy divider wall + door frame on +X side of cabin!
+        if (normalizedClass === '1A') {
+          const cabinWall = new THREE.Mesh(
+            trackGeo(new THREE.BoxGeometry(0.06, WALL_H - 0.1, unitStep * 0.55)),
+            partitionMat
+          );
+          cabinWall.position.set(aisleX - 0.38, WALL_H / 2, zStart + unitStep * 0.28);
+          scene.add(cabinWall);
+        }
+
+        // Main Left Berths (along zStart wall, facing +Z)
+        const berthW = normalizedClass === '1A' ? 2.0 : 1.62;
+        const berthD = 0.64;
+        const mainCenterX = -HALF_W + 0.16 + berthW / 2;
+
+        (c.mainLeft || []).forEach((u) => {
+          const y = getHeightForBerthLabel(u.label, isTwoTier);
+          registerBerth(u, idx, mainCenterX, y, zStart + 0.38, berthW, 0.11, berthD, 1, false, zCenter);
+        });
+
+        // Main Right Berths (along zStart + unitStep wall, facing -Z)
+        (c.mainRight || []).forEach((u) => {
+          const y = getHeightForBerthLabel(u.label, isTwoTier);
+          registerBerth(
+            u,
+            idx,
+            mainCenterX,
+            y,
+            zStart + unitStep - 0.38,
+            berthW,
+            0.11,
+            berthD,
+            -1,
+            false,
+            zCenter
+          );
+        });
+
+        // Side Berths (along +X side window wall!)
+        const sideW = 0.62;
+        const sideD = unitStep - 0.24;
+        const sideX = HALF_W - 0.14 - sideW / 2;
+        (c.side || []).forEach((u) => {
+          const y = getHeightForBerthLabel(u.label, isTwoTier);
+          registerBerth(u, idx, sideX, y, zCenter, sideW, 0.11, sideD, -1, true, zCenter);
+        });
+      } else {
+        // Seating Coach (2S / CC / EC / EV / EA): Contoured Chairs with Backrests!
+        const leftSeats = c.rowLeft || [];
+        const rightSeats = c.rowRight || [];
+
+        const renderSeatChair = (u: BerthUnit, xPos: number) => {
+          const chairMat = baseCushionMat.clone();
+          materials.push(chairMat);
+
+          const group = new THREE.Group();
+          const seatPan = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.4, 0.11, 0.42)), chairMat);
+          seatPan.position.set(0, 0.44, 0);
+          seatPan.castShadow = true;
+          seatPan.userData = { seatNumber: u.seat };
+          group.add(seatPan);
+
+          const backrest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 0.56, 0.1)), chairMat);
+          backrest.position.set(0, 0.72, 0.18);
+          backrest.rotation.x = 0.16;
+          backrest.userData = { seatNumber: u.seat };
+          group.add(backrest);
+
+          const labelTex = trackTex(
+            createLabelTexture(
+              String(u.seat),
+              u.label,
+              u.label === 'W' ? '#0c4a6e' : '#0f172a',
+              u.label === 'W' ? '#38bdf8' : '#6366f1'
+            )
+          );
+          const plate = new THREE.Mesh(
+            trackGeo(new THREE.PlaneGeometry(0.34, 0.21)),
+            trackMat(new THREE.MeshBasicMaterial({ map: labelTex, side: THREE.DoubleSide }))
+          );
+          plate.position.set(0, 1.12, 0.1);
+          group.add(plate);
+
+          group.position.set(xPos, 0, zCenter);
+          scene.add(group);
+
+          berthMeshesRef.current.set(u.seat, { mesh: seatPan, baseMat: chairMat });
+          berthPosesRef.current.set(u.seat, {
+            seat: u.seat,
+            containerIndex: idx,
+            worldPos: new THREE.Vector3(xPos, 0.6, zCenter),
+            lookTarget: new THREE.Vector3(xPos, 0.62, zCenter),
+            bayZ: zCenter,
+          });
+        };
+
+        // Left side (-1.42 to -0.40)
+        const leftSpan = 1.05;
+        leftSeats.forEach((u, sIdx) => {
+          const step = leftSpan / Math.max(1, leftSeats.length);
+          const x = -HALF_W + 0.22 + step * (sIdx + 0.5);
+          renderSeatChair(u, x);
+        });
+
+        // Right side (+0.40 to +1.42)
+        const rightSpan = 1.05;
+        rightSeats.forEach((u, sIdx) => {
+          const step = rightSpan / Math.max(1, rightSeats.length);
+          const x = 0.36 + step * (sIdx + 0.5);
+          renderSeatChair(u, x);
+        });
+      }
+    });
+
+    // 8. Golden Seat Beacon Ring + Emerald Aisle Path Group (updated dynamically)
+    const beaconMesh = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.22, 16, 16)),
+      trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xfbbf24,
+          transparent: true,
+          opacity: 0.85,
+        })
+      )
+    );
+    beaconMesh.visible = false;
+    scene.add(beaconMesh);
+    berthHighlightMeshRef.current = beaconMesh;
+
+    const pathGroup = new THREE.Group();
+    scene.add(pathGroup);
+    pathLineGroupRef.current = pathGroup;
+
+    // Set Initial Camera Framing
+    camera.position.set(11.5, 8.2, totalLen * 0.42);
+    controls.target.set(0, 1.0, 0);
+    controls.update();
+
+    // Click Raycaster to select any berth directly in 3D!
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let pointerDownXY = { x: 0, y: 0 };
+
+    const onPointerDown = (e: PointerEvent) => {
+      pointerDownXY = { x: e.clientX, y: e.clientY };
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const moved = Math.hypot(e.clientX - pointerDownXY.x, e.clientY - pointerDownXY.y);
+      if (moved > 8) return; // Ignore orbit drags
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const clickables = Array.from(berthMeshesRef.current.values()).map((v) => v.mesh);
+      const hits = raycaster.intersectObjects(clickables, false);
+      if (hits.length > 0) {
+        const seatNum = hits[0].object.userData?.seatNumber;
+        if (typeof seatNum === 'number') {
+          onSelectSeatRef.current(seatNum);
+        }
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+    // ResizeObserver for crisp responsiveness
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.max(300, entry.contentRect.width);
+        const h = Math.max(360, entry.contentRect.height);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
+    });
+    ro.observe(container);
+
+    // 60 FPS Render & Walkthrough Animation Loop
+    let rafId = 0;
+    const tmpPos = new THREE.Vector3();
+    const tmpLook = new THREE.Vector3();
+
+    const animate = (now: number) => {
+      rafId = window.requestAnimationFrame(animate);
+
+      // Gentle ambient motion for passing landscape outside (-X side)
+      sceneryGroup.children.forEach((child) => {
+        child.position.z += 0.045;
+        if (child.position.z > 36) child.position.z = -34;
+      });
+
+      // Gentle pulse on golden seat beacon
+      if (beaconMesh.visible) {
+        const s = 1 + 0.16 * Math.sin(now * 0.005);
+        beaconMesh.scale.setScalar(s);
+      }
+
+      // First-Person Door-to-Seat Walkthrough Spline
+      if (walkAnimRef.current.active && walkAnimRef.current.curve && walkAnimRef.current.lookCurve) {
+        const elapsed = now - walkAnimRef.current.startTime;
+        const rawT = Math.min(1, elapsed / walkAnimRef.current.durationMs);
+        // Smooth cubic-in-out easing
+        const t = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+        walkAnimRef.current.curve.getPointAt(t, tmpPos);
+        walkAnimRef.current.lookCurve.getPointAt(t, tmpLook);
+        camera.position.copy(tmpPos);
+        controls.target.copy(tmpLook);
+        if (walkBtnLabelRef.current) {
+          walkBtnLabelRef.current.textContent = rawT >= 1 ? 'Arrived at Seat' : `Walking ${Math.round(rawT * 100)}%...`;
+        }
+        if (rawT >= 1) {
+          walkAnimRef.current.active = false;
+        }
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    };
+    rafId = window.requestAnimationFrame(animate);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      controls.dispose();
+      geometries.forEach((g) => g.dispose());
+      materials.forEach((m) => m.dispose());
+      textures.forEach((t) => t.dispose());
+      renderer.dispose();
+    };
+  }, [containers, normalizedClass, isSeating, isLhb, isIcf, isVandeBharat, coachLabel, isNight]);
+
+  // Apply Camera Mode Visibility & Dynamic Shortest-Door Highlights whenever seat or cameraMode changes
+  useEffect(() => {
+    cameraModeRef.current = cameraMode;
+    selectedSeatRef.current = selectedSeat;
+
+    const showExterior = cameraMode === 'EXTERIOR';
+    if (roofGroupRef.current) roofGroupRef.current.visible = showExterior;
+    if (nearWallGroupRef.current) nearWallGroupRef.current.visible = showExterior;
+    if (exteriorGroupRef.current) exteriorGroupRef.current.visible = showExterior;
+
+    // Update berth glow colors
+    berthMeshesRef.current.forEach(({ baseMat }, seatNum) => {
+      if (baseMat instanceof THREE.MeshStandardMaterial) {
+        if (selectedSeat !== null && seatNum === selectedSeat) {
+          baseMat.emissive.setHex(0xd97706);
+          baseMat.emissiveIntensity = 0.85;
+        } else {
+          baseMat.emissive.setHex(0x000000);
+          baseMat.emissiveIntensity = 0;
+        }
+      }
+    });
+
+    // Update Front/Back door threshold glow
+    const shortestDoor = selectedLocation?.route.shortestDoor;
+    [
+      ['FRONT', doorMarkersRef.current.front],
+      ['BACK', doorMarkersRef.current.back],
+    ].forEach(([kind, mesh]) => {
+      if (mesh && mesh instanceof THREE.Mesh && mesh.material instanceof THREE.MeshStandardMaterial) {
+        if (shortestDoor === kind) {
+          mesh.material.color.setHex(0x10b981);
+          mesh.material.emissive.setHex(0x059669);
+          mesh.material.emissiveIntensity = 1.4;
+        } else {
+          mesh.material.color.setHex(0x1e293b);
+          mesh.material.emissive.setHex(0x000000);
+          mesh.material.emissiveIntensity = 0;
+        }
+      }
+    });
+
+    // Update Beacon & Glowing Floor Path from Shortest Door to Berth
+    const pose = selectedSeat !== null ? berthPosesRef.current.get(selectedSeat) : undefined;
+    const beacon = berthHighlightMeshRef.current;
+    const pathGroup = pathLineGroupRef.current;
+
+    if (pathGroup) {
+      while (pathGroup.children.length > 0) {
+        const ch = pathGroup.children[0];
+        pathGroup.remove(ch);
+        if (ch instanceof THREE.Mesh) {
+          ch.geometry.dispose();
+          if (ch.material instanceof THREE.Material) ch.material.dispose();
+        }
+      }
+    }
+
+    if (pose && beacon) {
+      beacon.visible = true;
+      beacon.position.set(
+        pose.worldPos.x,
+        cameraMode === 'EXTERIOR' ? WALL_H + 0.85 : pose.worldPos.y + 0.45,
+        pose.worldPos.z
+      );
+
+      if (pathGroup && selectedLocation) {
+        const { interiorLen, aisleX } = dimensionsRef.current;
+        const doorSignZ = selectedLocation.route.shortestDoor === 'FRONT' ? -1 : 1;
+        const doorZ = doorSignZ * (interiorLen / 2 + 1.12);
+        const startAisleZ = doorSignZ * (interiorLen / 2 + 0.25);
+
+        const stripMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
+        // Doorway threshold -> Aisle entry
+        const entryGeo = new THREE.BoxGeometry(Math.max(0.2, Math.abs(HALF_W - aisleX)), 0.04, 0.14);
+        const entryStrip = new THREE.Mesh(entryGeo, stripMat);
+        entryStrip.position.set((HALF_W + aisleX) / 2, 0.08, doorZ);
+        pathGroup.add(entryStrip);
+
+        // Door Z -> Aisle start
+        const lobbyLen = Math.abs(doorZ - startAisleZ);
+        const lobbyStrip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, lobbyLen), stripMat);
+        lobbyStrip.position.set(aisleX, 0.08, (doorZ + startAisleZ) / 2);
+        pathGroup.add(lobbyStrip);
+
+        // Aisle segment from Door end straight to Target Bay/Row Z
+        const aisleLen = Math.max(0.2, Math.abs(pose.bayZ - startAisleZ));
+        const aisleStrip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, aisleLen), stripMat);
+        aisleStrip.position.set(aisleX, 0.08, (startAisleZ + pose.bayZ) / 2);
+        pathGroup.add(aisleStrip);
+
+        // Side turn into exact berth X
+        const turnWidth = Math.max(0.18, Math.abs(pose.worldPos.x - aisleX));
+        const turnMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+        const turnStrip = new THREE.Mesh(new THREE.BoxGeometry(turnWidth, 0.05, 0.16), turnMat);
+        turnStrip.position.set((aisleX + pose.worldPos.x) / 2, 0.085, pose.worldPos.z);
+        pathGroup.add(turnStrip);
+      }
+    } else if (beacon) {
+      beacon.visible = false;
+    }
+
+    // Position / animate camera according to active CameraViewMode
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return;
+
+    const { totalLen, interiorLen, aisleX } = dimensionsRef.current;
+
+    if (walkBtnLabelRef.current && cameraMode !== 'WALK') {
+      walkBtnLabelRef.current.textContent = selectedLocation
+        ? `Walk from ${selectedLocation.route.shortestDoor === 'FRONT' ? 'Front' : 'Back'} Door`
+        : 'Walk Inside';
+    }
+
+    if (cameraMode === 'CUTAWAY') {
+      walkAnimRef.current.active = false;
+      const focusZ = pose ? pose.bayZ : 0;
+      camera.position.set(8.6, 6.8, focusZ + 6.8);
+      controls.target.set(0, 0.9, focusZ);
+      controls.update();
+    } else if (cameraMode === 'EXTERIOR') {
+      walkAnimRef.current.active = false;
+      camera.position.set(13.5, 5.2, totalLen * 0.48);
+      controls.target.set(0, 0.85, 0);
+      controls.update();
+    } else if (cameraMode === 'WALK') {
+      if (pose && selectedLocation) {
+        const doorSignZ = selectedLocation.route.shortestDoor === 'FRONT' ? -1 : 1;
+        const doorOutsideZ = doorSignZ * (interiorLen / 2 + 1.15);
+        const aisleEntryZ = doorSignZ * (interiorLen / 2 + 0.15);
+        const bayStandZ = pose.bayZ;
+        const eyeY = 1.48;
+
+        const curvePoints = [
+          new THREE.Vector3(HALF_W + 1.35, eyeY, doorOutsideZ),
+          new THREE.Vector3(HALF_W - 0.35, eyeY, doorOutsideZ),
+          new THREE.Vector3(aisleX, eyeY, aisleEntryZ),
+          new THREE.Vector3(aisleX, eyeY, (aisleEntryZ + bayStandZ) / 2),
+          new THREE.Vector3(aisleX, Math.max(1.22, Math.min(1.62, pose.worldPos.y + 0.32)), bayStandZ),
+        ];
+
+        const lookPoints = [
+          new THREE.Vector3(aisleX, 1.15, doorOutsideZ),
+          new THREE.Vector3(aisleX, 1.18, aisleEntryZ),
+          new THREE.Vector3(aisleX, 1.18, bayStandZ),
+          new THREE.Vector3(pose.worldPos.x * 0.55, pose.worldPos.y + 0.1, pose.worldPos.z),
+          pose.lookTarget.clone(),
+        ];
+
+        walkAnimRef.current = {
+          active: true,
+          startTime: performance.now(),
+          durationMs: 2500,
+          curve: new THREE.CatmullRomCurve3(curvePoints),
+          lookCurve: new THREE.CatmullRomCurve3(lookPoints),
+        };
+      } else {
+        // Default walk glance from Front Door down the aisle
+        walkAnimRef.current.active = false;
+        camera.position.set(aisleX, 1.45, -interiorLen / 2 - 1.1);
+        controls.target.set(aisleX, 1.1, 0);
+        controls.update();
+      }
+    }
+  }, [cameraMode, selectedSeat, selectedLocation, walkTriggerNonce]);
+
+  const handleReplayWalk = () => {
+    onChangeCameraMode('WALK');
+    // Re-trigger effect cleanly even if already in WALK
+    const pose = selectedSeat !== null ? berthPosesRef.current.get(selectedSeat) : undefined;
+    if (pose && selectedLocation) {
+      const { interiorLen, aisleX } = dimensionsRef.current;
+      const doorSignZ = selectedLocation.route.shortestDoor === 'FRONT' ? -1 : 1;
+      const doorOutsideZ = doorSignZ * (interiorLen / 2 + 1.15);
+      const aisleEntryZ = doorSignZ * (interiorLen / 2 + 0.15);
+      const bayStandZ = pose.bayZ;
+      const eyeY = 1.48;
+
+      walkAnimRef.current = {
+        active: true,
+        startTime: performance.now(),
+        durationMs: 2500,
+        curve: new THREE.CatmullRomCurve3([
+          new THREE.Vector3(HALF_W + 1.35, eyeY, doorOutsideZ),
+          new THREE.Vector3(HALF_W - 0.35, eyeY, doorOutsideZ),
+          new THREE.Vector3(aisleX, eyeY, aisleEntryZ),
+          new THREE.Vector3(aisleX, eyeY, (aisleEntryZ + bayStandZ) / 2),
+          new THREE.Vector3(aisleX, Math.max(1.22, Math.min(1.62, pose.worldPos.y + 0.32)), bayStandZ),
+        ]),
+        lookCurve: new THREE.CatmullRomCurve3([
+          new THREE.Vector3(aisleX, 1.15, doorOutsideZ),
+          new THREE.Vector3(aisleX, 1.18, aisleEntryZ),
+          new THREE.Vector3(aisleX, 1.18, bayStandZ),
+          new THREE.Vector3(pose.worldPos.x * 0.55, pose.worldPos.y + 0.1, pose.worldPos.z),
+          pose.lookTarget.clone(),
+        ]),
+      };
+    }
+  };
+
+  if (webglError) {
+    return (
+      <div className="bg-slate-950 border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-400">
+        {webglError}
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative rounded-2xl overflow-hidden border border-slate-700/80 bg-slate-950 shadow-2xl">
+      {/* Top Floating Camera Switcher Bar */}
+      <div className="p-2.5 sm:p-3 bg-slate-900/95 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => onChangeCameraMode('CUTAWAY')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+              cameraMode === 'CUTAWAY'
+                ? 'bg-indigo-600 text-white shadow'
+                : 'bg-slate-950 border border-slate-800 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>3D Cutaway</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleReplayWalk}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+              cameraMode === 'WALK'
+                ? 'bg-emerald-500 text-slate-950 shadow font-black'
+                : 'bg-slate-950 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-950/50'
+            }`}
+          >
+            <Footprints className="w-3.5 h-3.5" />
+            <span ref={walkBtnLabelRef}>
+              {selectedLocation
+                ? `Walk from ${selectedLocation.route.shortestDoor === 'FRONT' ? 'Front' : 'Back'} Door`
+                : 'Walk Inside'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeCameraMode('EXTERIOR')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+              cameraMode === 'EXTERIOR'
+                ? 'bg-red-600 text-white shadow'
+                : 'bg-slate-950 border border-slate-800 text-slate-300 hover:text-white'
+            }`}
+          >
+            <TrainIcon className="w-3.5 h-3.5" />
+            <span>Exterior {isVandeBharat ? 'Trainset' : isLhb ? 'LHB' : 'ICF'}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 text-[10px] text-slate-400 font-semibold">
+          <span className="hidden sm:inline-flex items-center gap-1">
+            <Camera className="w-3 h-3 text-indigo-400" /> Drag to orbit • Tap berth to select
+          </span>
+          {cameraMode === 'WALK' && (
+            <button
+              type="button"
+              onClick={handleReplayWalk}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+              title="Replay walkthrough from shortest door"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Replay</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Real WebGL 3D Canvas */}
+      <div
+        ref={mountRef}
+        className="w-full h-[400px] sm:h-[470px] cursor-grab active:cursor-grabbing relative touch-none"
+      />
+
+      {/* Bottom Subtle Legend */}
+      <div className="px-3 py-2 bg-slate-900/90 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+        <div className="flex items-center gap-3 flex-wrap">
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" /> Shortest Door &amp; Path
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-sm bg-amber-400 inline-block" /> Your Berth ({capacity} cap.)
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-sm bg-sky-400 inline-block" /> Panoramic Windows
+          </span>
+        </div>
+        <span className="inline-flex items-center gap-1 text-slate-300 font-bold">
+          <Eye className="w-3 h-3 text-indigo-400" /> Real-Time WebGL 3D
+        </span>
+      </div>
+    </div>
+  );
+};
+
+export default Coach3DViewer;

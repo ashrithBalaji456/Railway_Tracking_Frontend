@@ -411,6 +411,7 @@ const CoachLayout3D: React.FC<CoachLayout3DProps> = ({
             isIcf={isIcf}
             isVandeBharat={isVandeBharat}
             viewMode={viewMode}
+            onToggleViewMode={() => setViewMode(viewMode === '3D' ? '2D' : '3D')}
             selectedSeat={selectedSeat}
             onSelectSeat={setSelectedSeat}
           />
