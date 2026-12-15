@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  AlarmClock,
   ArrowLeft,
   ArrowRight,
   Bell,
@@ -32,10 +33,12 @@ import {
   type RouteNearbyConnections,
 } from '../utils/metroNearbyTransit';
 import { openGoogleMapsDirections, setCachedUserGps } from '../utils/googleMapsLinks';
+import { alarmAudioService } from '../utils/alarmAudioService';
 import MetroNetworkMap, { type LiveMetroRiderMarker } from '../components/MetroNetworkMap';
 import {
   ensureNativeLocationPermission,
   getNativeGpsLocation,
+  getNativeMetroState,
   isNativeApp,
   requestNativeNotificationPermission,
   sendPhoneNotification,
@@ -154,6 +157,9 @@ export default function MetroTrackingPage() {
 
   const [soundMuted, setSoundMuted] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(true);
+  const [wakeAlarmEnabled, setWakeAlarmEnabled] = useState(true);
+  const [wakeTriggerMode, setWakeTriggerMode] = useState<'ON_LEAVE_PREV' | 'AT_PREV_STOP'>('ON_LEAVE_PREV');
+  const [simSpeed, setSimSpeed] = useState<0.5 | 1 | 2>(1);
   const [showNearbyTransit, setShowNearbyTransit] = useState(true);
   const [nearbyConnections, setNearbyConnections] = useState<RouteNearbyConnections | null>(null);
   const [bottomSheetExpanded, setBottomSheetExpanded] = useState(false);
@@ -170,10 +176,21 @@ export default function MetroTrackingPage() {
   const sheetDidDragRef = useRef<boolean>(false);
   const activeMetroStopRef = useRef<HTMLDivElement | null>(null);
   const firedAlertKeysRef = useRef<Set<string>>(new Set());
+  const firedWakeKeysRef = useRef<Set<string>>(new Set());
   const prevGpsSampleRef = useRef<{ lat: number; lng: number; timeMs: number } | null>(null);
   const nativeBgStartedRef = useRef(false);
   const isSimulatingRef = useRef(isSimulating);
   isSimulatingRef.current = isSimulating;
+  const wakeAlarmEnabledRef = useRef(wakeAlarmEnabled);
+  wakeAlarmEnabledRef.current = wakeAlarmEnabled;
+  const wakeTriggerModeRef = useRef(wakeTriggerMode);
+  wakeTriggerModeRef.current = wakeTriggerMode;
+  const simSpeedRef = useRef(simSpeed);
+  simSpeedRef.current = simSpeed;
+  const soundMutedRef = useRef(soundMuted);
+  soundMutedRef.current = soundMuted;
+  const gpsStatusRef = useRef(gpsStatus);
+  gpsStatusRef.current = gpsStatus;
   const legIndexRef = useRef(0);
   const stopIndexRef = useRef(0);
   legIndexRef.current = legIndex;
@@ -182,6 +199,122 @@ export default function MetroTrackingPage() {
   const route = trip?.route ?? null;
   const activeLeg = route ? route.legs[Math.min(legIndex, route.legs.length - 1)] : null;
   const totalStopsInActiveLeg = activeLeg?.stopNames.length ?? 0;
+
+  // Compute flat index across all legs to sync with background MetroTrackingService
+  const getFlatStopIndex = useCallback(
+    (lIdx: number, sIdx: number) => {
+      if (!route) return 0;
+      let offset = 0;
+      for (let i = 0; i < lIdx && i < route.legs.length; i++) {
+        offset += route.legs[i].stopNames.length;
+      }
+      return offset + sIdx;
+    },
+    [route]
+  );
+
+  // Convert flat index from native MetroTrackingService back to { legIdx, stopIdx }
+  const flatToLegStop = useCallback(
+    (flatIdx: number) => {
+      if (!route || route.legs.length === 0) return { legIdx: 0, stopIdx: 0 };
+      let remaining = Math.max(0, flatIdx);
+      for (let i = 0; i < route.legs.length; i++) {
+        const len = route.legs[i].stopNames.length;
+        if (remaining < len) {
+          return { legIdx: i, stopIdx: remaining };
+        }
+        remaining -= len;
+      }
+      const lastLegIdx = route.legs.length - 1;
+      return {
+        legIdx: lastLegIdx,
+        stopIdx: Math.max(0, route.legs[lastLegIdx].stopNames.length - 1),
+      };
+    },
+    [route]
+  );
+
+  // Build flat stops metadata payload shared between live background GPS and lock-screen Demo Simulation
+  const buildFlatStops = useCallback(() => {
+    const flatStops: Array<Record<string, unknown>> = [];
+    if (!route) return flatStops;
+    route.legs.forEach((leg, lIdx) => {
+      const isLastLeg = lIdx >= route.legs.length - 1;
+      leg.stopNames.forEach((name, sIdx) => {
+        const coord = coordsMap.get(name.trim().toLowerCase());
+        const isOneBeforeInterchange =
+          Boolean(leg.interchangeNext) && sIdx === leg.stopNames.length - 2;
+        const isAtInterchange =
+          Boolean(leg.interchangeNext) && sIdx >= leg.stopNames.length - 1;
+        const isOneBeforeDest = isLastLeg && sIdx === leg.stopNames.length - 2;
+        const isFinalStop = isLastLeg && sIdx >= leg.stopNames.length - 1;
+        flatStops.push({
+          name,
+          lat: coord?.lat,
+          lng: coord?.lng,
+          isOneBeforeInterchange,
+          isAtInterchange,
+          isOneBeforeDest,
+          isFinalStop,
+          nextStopName: leg.alightAt,
+          interchangeToLine: leg.interchangeNext?.toLine ?? '',
+          interchangeToPlatform: leg.interchangeNext?.toPlatform ?? '',
+          walkMinutes: leg.interchangeNext?.walkMinutes ?? 3,
+        });
+      });
+    });
+    return flatStops;
+  }, [coordsMap, route]);
+
+  // Trigger full-screen continuous Metro wake-up alarm (works for BOTH Interchanges & Final Destination)
+  const triggerMetroWakeAlarm = useCallback(
+    (
+      currLegIdx: number,
+      targetStopIdxInLeg: number,
+      kind: 'interchange' | 'destination',
+      etaMinutes = 1
+    ) => {
+      if (!route || !city || !wakeAlarmEnabledRef.current || soundMuted) return;
+      const leg = route.legs[currLegIdx];
+      if (!leg) return;
+
+      const targetFlatIdx = getFlatStopIndex(currLegIdx, targetStopIdxInLeg);
+      const wakeKey = `wake-${targetFlatIdx}`;
+      if (firedWakeKeysRef.current.has(wakeKey)) return;
+      firedWakeKeysRef.current.add(wakeKey);
+
+      const targetStationName = leg.stopNames[targetStopIdxInLeg] ?? leg.alightAt;
+      const displayLine =
+        kind === 'interchange' && leg.interchangeNext
+          ? `Get down at ${targetStationName} -> ${leg.interchangeNext.toLine}`
+          : `Final Stop: ${targetStationName}`;
+
+      void alarmAudioService.startContinuousAlarm({
+        trainNumber: `${city.city} Metro`,
+        trainName: displayLine,
+        stationName: targetStationName,
+        stationCode: 'METRO',
+        platform:
+          kind === 'interchange' && leg.interchangeNext
+            ? leg.interchangeNext.toPlatform
+            : 'Destination',
+        distanceKm: 0.4,
+        etaMinutes,
+      });
+
+      // Mark dedupe key on Android background MetroTrackingService for live rides so it won't double-ring
+      if (isNativeApp() && !isSimulatingRef.current) {
+        const flatCurrIdx = getFlatStopIndex(currLegIdx, stopIndexRef.current);
+        void syncNativeMetroProgress(
+          flatCurrIdx,
+          wakeKey,
+          wakeAlarmEnabledRef.current,
+          wakeTriggerModeRef.current
+        );
+      }
+    },
+    [city, getFlatStopIndex, route, soundMuted]
+  );
 
   // Dispatch simple-English alerts both inside the app AND to the Android status bar
   const notifyPassenger = useCallback(
@@ -219,14 +352,19 @@ export default function MetroTrackingPage() {
         const phoneId = 8200 + (firedAlertKeysRef.current.size % 100);
         void sendPhoneNotification(title, message, phoneId);
       }
-      if (isNativeApp()) {
+      if (isNativeApp() && !isSimulatingRef.current) {
         let offset = 0;
         if (route) {
           for (let i = 0; i < legIndexRef.current && i < route.legs.length; i++) {
             offset += route.legs[i].stopNames.length;
           }
         }
-        void syncNativeMetroProgress(offset + stopIndexRef.current, key);
+        void syncNativeMetroProgress(
+          offset + stopIndexRef.current,
+          key,
+          wakeAlarmEnabledRef.current,
+          wakeTriggerModeRef.current
+        );
       }
     },
     [alertsEnabled, route, soundMuted]
@@ -276,7 +414,7 @@ export default function MetroTrackingPage() {
   // Evaluate 1-station-before interchange/destination and arrival alerts whenever progress changes
   const evaluateStationAlerts = useCallback(
     (currLegIdx: number, currStopIdx: number) => {
-      if (!route || !alertsEnabled) return;
+      if (!route || (!alertsEnabled && !wakeAlarmEnabledRef.current)) return;
       const leg = route.legs[currLegIdx];
       if (!leg) return;
 
@@ -289,40 +427,56 @@ export default function MetroTrackingPage() {
       }
 
       if (stopsLeftInLeg === 1 && leg.interchangeNext) {
-        notifyPassenger(
-          `pre-interchange-${flatIdx}`,
-          `Next stop: change line at ${leg.alightAt}`,
-          `Your current station is ${leg.stopNames[currStopIdx]}. Next station is ${leg.alightAt} — get down there and change to ${leg.interchangeNext.toLine}.`,
-          'amber',
-          true
-        );
+        if (alertsEnabled) {
+          notifyPassenger(
+            `pre-interchange-${flatIdx}`,
+            `Next stop: change line at ${leg.alightAt}`,
+            `Your current station is ${leg.stopNames[currStopIdx]}. Next station is ${leg.alightAt} — get down there and change to ${leg.interchangeNext.toLine}.`,
+            'amber',
+            true
+          );
+        }
+        if (wakeTriggerModeRef.current === 'AT_PREV_STOP') {
+          triggerMetroWakeAlarm(currLegIdx, leg.stopNames.length - 1, 'interchange', 2);
+        }
       } else if (stopsLeftInLeg === 0 && leg.interchangeNext) {
-        notifyPassenger(
-          `at-interchange-${flatIdx}`,
-          `Get down now — ${leg.alightAt}`,
-          `You are at ${leg.alightAt}. Get down here and walk ${leg.interchangeNext.walkMinutes} mins to ${leg.interchangeNext.toLine} (${leg.interchangeNext.toPlatform}).`,
-          'amber',
-          true
-        );
+        if (alertsEnabled) {
+          notifyPassenger(
+            `at-interchange-${flatIdx}`,
+            `Get down now — ${leg.alightAt}`,
+            `You are at ${leg.alightAt}. Get down here and walk ${leg.interchangeNext.walkMinutes} mins to ${leg.interchangeNext.toLine} (${leg.interchangeNext.toPlatform}).`,
+            'amber',
+            true
+          );
+        }
+        triggerMetroWakeAlarm(currLegIdx, leg.stopNames.length - 1, 'interchange', 0);
       } else if (stopsLeftInLeg === 1 && isLastLeg) {
-        notifyPassenger(
-          `pre-dest-${flatIdx}`,
-          `Next station is your last stop`,
-          `Your current station is ${leg.stopNames[currStopIdx]}. Next stop is ${leg.alightAt} — get ready to get down.`,
-          'amber',
-          true
-        );
+        if (alertsEnabled) {
+          notifyPassenger(
+            `pre-dest-${flatIdx}`,
+            `Next station is your last stop`,
+            `Your current station is ${leg.stopNames[currStopIdx]}. Next stop is ${leg.alightAt} — get ready to get down.`,
+            'amber',
+            true
+          );
+        }
+        if (wakeTriggerModeRef.current === 'AT_PREV_STOP') {
+          triggerMetroWakeAlarm(currLegIdx, leg.stopNames.length - 1, 'destination', 2);
+        }
       } else if (stopsLeftInLeg === 0 && isLastLeg) {
-        notifyPassenger(
-          `at-dest-${flatIdx}`,
-          `You reached ${leg.alightAt}`,
-          `This is your final station. Please get down here.`,
-          'emerald',
-          true
-        );
+        if (alertsEnabled) {
+          notifyPassenger(
+            `at-dest-${flatIdx}`,
+            `You reached ${leg.alightAt}`,
+            `This is your final station. Please get down here.`,
+            'emerald',
+            true
+          );
+        }
+        triggerMetroWakeAlarm(currLegIdx, leg.stopNames.length - 1, 'destination', 0);
       }
     },
-    [alertsEnabled, notifyPassenger, route]
+    [alertsEnabled, notifyPassenger, route, triggerMetroWakeAlarm]
   );
 
   // Helper to launch native Android background location service only when actually near this Metro city
@@ -333,37 +487,8 @@ export default function MetroTrackingPage() {
     if (!locGranted) return;
     nativeBgStartedRef.current = true;
 
-    const flatStops: Array<Record<string, unknown>> = [];
-    route.legs.forEach((leg, lIdx) => {
-      const isLastLeg = lIdx >= route.legs.length - 1;
-      leg.stopNames.forEach((name, sIdx) => {
-        const coord = coordsMap.get(name.trim().toLowerCase());
-        const isOneBeforeInterchange =
-          Boolean(leg.interchangeNext) && sIdx === leg.stopNames.length - 2;
-        const isAtInterchange =
-          Boolean(leg.interchangeNext) && sIdx >= leg.stopNames.length - 1;
-        const isOneBeforeDest = isLastLeg && sIdx === leg.stopNames.length - 2;
-        const isFinalStop = isLastLeg && sIdx >= leg.stopNames.length - 1;
-        flatStops.push({
-          name,
-          lat: coord?.lat,
-          lng: coord?.lng,
-          isOneBeforeInterchange,
-          isAtInterchange,
-          isOneBeforeDest,
-          isFinalStop,
-          nextStopName: leg.alightAt,
-          interchangeToLine: leg.interchangeNext?.toLine ?? '',
-          interchangeToPlatform: leg.interchangeNext?.toPlatform ?? '',
-          walkMinutes: leg.interchangeNext?.walkMinutes ?? 3,
-        });
-      });
-    });
-
-    let flatIdx = stopIndexRef.current;
-    for (let i = 0; i < legIndexRef.current && i < route.legs.length; i++) {
-      flatIdx += route.legs[i].stopNames.length;
-    }
+    const flatStops = buildFlatStops();
+    const flatIdx = getFlatStopIndex(legIndexRef.current, stopIndexRef.current);
 
     void startNativeMetroTracking(
       {
@@ -372,9 +497,11 @@ export default function MetroTrackingPage() {
         toStation: trip.toStation,
         stops: flatStops,
       },
-      flatIdx
+      flatIdx,
+      wakeAlarmEnabledRef.current && !soundMutedRef.current,
+      wakeTriggerModeRef.current
     );
-  }, [city, coordsMap, route, trip]);
+  }, [buildFlatStops, city, getFlatStopIndex, route, trip]);
 
   // Process any fresh GPS reading continuously along the active route polyline
   const handleGpsSample = useCallback(
@@ -452,6 +579,22 @@ export default function MetroTrackingPage() {
           evaluateStationAlerts(currLegIdx, nextStopIdx);
         }
 
+        // Fire continuous Wake-Up Alarm on departure from previous stop (~25% along final segment before Interchange or Final Destination)
+        const isLastSegmentOfLeg = snap.segmentIndex === leg.stopNames.length - 2;
+        const isLastLeg = currLegIdx >= route.legs.length - 1;
+        if (
+          wakeAlarmEnabledRef.current &&
+          wakeTriggerModeRef.current === 'ON_LEAVE_PREV' &&
+          isLastSegmentOfLeg &&
+          snap.segmentProgress >= 0.25
+        ) {
+          if (leg.interchangeNext) {
+            triggerMetroWakeAlarm(currLegIdx, leg.stopNames.length - 1, 'interchange', 1);
+          } else if (isLastLeg) {
+            triggerMetroWakeAlarm(currLegIdx, leg.stopNames.length - 1, 'destination', 1);
+          }
+        }
+
         // Auto-advance onto next leg ONLY after user walks near the next leg's corridor
         if (snap.activeStopIndex >= leg.stopNames.length - 1 && currLegIdx < route.legs.length - 1) {
           const nextLeg = route.legs[currLegIdx + 1];
@@ -474,27 +617,163 @@ export default function MetroTrackingPage() {
         }
       }
     },
-    [city, coordsMap, evaluateStationAlerts, notifyPassenger, route, startAndroidBgService, trip]
+    [city, coordsMap, evaluateStationAlerts, notifyPassenger, route, startAndroidBgService, triggerMetroWakeAlarm, trip]
   );
 
-  // Compute flat index across all legs to sync with background MetroTrackingService
-  const getFlatStopIndex = useCallback(
-    (lIdx: number, sIdx: number) => {
-      if (!route) return 0;
-      let offset = 0;
-      for (let i = 0; i < lIdx && i < route.legs.length; i++) {
-        offset += route.legs[i].stopNames.length;
-      }
-      return offset + sIdx;
-    },
-    [route]
-  );
-
-  // Smooth Simulation / Preview loop (lets riders far from city test smooth animation & alerts anytime)
+  // Smooth Simulation / Preview loop (runs natively inside MetroTrackingService on Android so it rings even when screen is locked)
   const simProgressRef = useRef(0);
   useEffect(() => {
     if (!isSimulating || !route) return;
     simProgressRef.current = segmentProgress;
+
+    if (isNativeApp()) {
+      let cancelled = false;
+      let pollTimer: number | null = null;
+      let lastBannerKey = '';
+
+      const updatePositionForSim = (currLIdx: number, currSIdx: number, t: number) => {
+        const leg = route.legs[currLIdx];
+        if (!leg) return;
+        const aName = leg.stopNames[currSIdx];
+        const bName = leg.stopNames[currSIdx + 1];
+        if (aName && bName) {
+          const aCoord = coordsMap.get(aName.trim().toLowerCase());
+          const bCoord = coordsMap.get(bName.trim().toLowerCase());
+          if (aCoord && bCoord) {
+            const iLat = aCoord.lat + t * (bCoord.lat - aCoord.lat);
+            const iLng = aCoord.lng + t * (bCoord.lng - aCoord.lng);
+            const snap = snapGpsToMetroRoute(coordsMap, leg, iLat, iLng, currSIdx);
+            if (snap) {
+              setSnappedPos({
+                lat: snap.snappedLat,
+                lng: snap.snappedLng,
+                bearingDeg: snap.bearingDeg,
+              });
+              setRemainingLegKm(snap.remainingLegKm);
+            } else {
+              setSnappedPos((prev) => ({
+                lat: iLat,
+                lng: iLng,
+                bearingDeg: prev?.bearingDeg ?? 0,
+              }));
+            }
+          }
+        } else if (aName) {
+          const sc = coordsMap.get(aName.trim().toLowerCase());
+          if (sc) {
+            setSnappedPos((prev) => ({
+              lat: sc.lat,
+              lng: sc.lng,
+              bearingDeg: prev?.bearingDeg ?? 0,
+            }));
+          }
+        }
+        const curveSpeed = t > 0 ? Math.round(14 + Math.sin(t * Math.PI) * 26) : 0;
+        setSpeedKmph(curveSpeed);
+      };
+
+      const updateUiBannerFromStop = (currLIdx: number, currSIdx: number) => {
+        const leg = route.legs[currLIdx];
+        if (!leg || !alertsEnabled) return;
+        const stopsLeftInLeg = Math.max(0, leg.stopNames.length - 1 - currSIdx);
+        const isLastLeg = currLIdx >= route.legs.length - 1;
+        const key = `${currLIdx}-${currSIdx}`;
+        if (key === lastBannerKey) return;
+        lastBannerKey = key;
+
+        if (stopsLeftInLeg === 1 && leg.interchangeNext) {
+          setAlertBanner({
+            title: `Next stop: change line at ${leg.alightAt}`,
+            message: `Your current station is ${leg.stopNames[currSIdx]}. Next station is ${leg.alightAt} — get down there and change to ${leg.interchangeNext.toLine}.`,
+            tone: 'amber',
+          });
+        } else if (stopsLeftInLeg === 0 && leg.interchangeNext) {
+          setAlertBanner({
+            title: `Get down now — ${leg.alightAt}`,
+            message: `You are at ${leg.alightAt}. Get down here and walk ${leg.interchangeNext.walkMinutes} mins to ${leg.interchangeNext.toLine} (${leg.interchangeNext.toPlatform}).`,
+            tone: 'amber',
+          });
+        } else if (stopsLeftInLeg === 1 && isLastLeg) {
+          setAlertBanner({
+            title: `Next station is your last stop`,
+            message: `Your current station is ${leg.stopNames[currSIdx]}. Next stop is ${leg.alightAt} — get ready to get down.`,
+            tone: 'amber',
+          });
+        } else if (stopsLeftInLeg === 0 && isLastLeg) {
+          setAlertBanner({
+            title: `You reached ${leg.alightAt}`,
+            message: `This is your final station. Please get down here.`,
+            tone: 'emerald',
+          });
+        } else if (currLIdx > 0 && currSIdx === 0) {
+          setAlertBanner({
+            title: `Changed to ${leg.lineName}`,
+            message: `Now on ${leg.lineName} towards ${leg.directionTerminal}.`,
+            tone: 'sky',
+          });
+        }
+      };
+
+      void (async () => {
+        await requestNativeNotificationPermission();
+        await ensureNativeLocationPermission();
+        if (cancelled || !city || !trip) return;
+
+        const flatStops = buildFlatStops();
+        const startFlatIdx = getFlatStopIndex(legIndexRef.current, stopIndexRef.current);
+        await startNativeMetroTracking(
+          {
+            city: city.city,
+            fromStation: trip.fromStation,
+            toStation: trip.toStation,
+            stops: flatStops,
+          },
+          startFlatIdx,
+          wakeAlarmEnabledRef.current && !soundMutedRef.current,
+          wakeTriggerModeRef.current,
+          {
+            simMode: true,
+            simSpeed: simSpeedRef.current,
+            simProgress: simProgressRef.current,
+            preserveFiredKeys: startFlatIdx > 0 || simProgressRef.current > 0,
+          }
+        );
+
+        if (cancelled) {
+          if (gpsStatusRef.current !== 'live') void stopNativeMetroTracking();
+          return;
+        }
+
+        pollTimer = window.setInterval(async () => {
+          if (cancelled) return;
+          const st = await getNativeMetroState();
+          if (cancelled || !st) return;
+
+          const { legIdx: nextL, stopIdx: nextS } = flatToLegStop(st.currentIndex);
+          const t = Math.max(0, Math.min(1, st.simProgress));
+          simProgressRef.current = t;
+          setLegIndex(nextL);
+          setStopIndex(nextS);
+          setSegmentIndex(nextS);
+          setSegmentProgress(t);
+          updatePositionForSim(nextL, nextS, t);
+          updateUiBannerFromStop(nextL, nextS);
+
+          if (st.simMode && !st.simActive) {
+            setSpeedKmph(0);
+            setIsSimulating(false);
+          }
+        }, 180);
+      })();
+
+      return () => {
+        cancelled = true;
+        if (pollTimer !== null) window.clearInterval(pollTimer);
+        if (gpsStatusRef.current !== 'live') {
+          void stopNativeMetroTracking();
+        }
+      };
+    }
 
     const timer = window.setInterval(() => {
       const currLegIdx = legIndexRef.current;
@@ -537,8 +816,25 @@ export default function MetroTrackingPage() {
         return;
       }
 
-      simProgressRef.current = Math.min(1, simProgressRef.current + 0.065);
+      const step = 0.065 * simSpeedRef.current;
+      simProgressRef.current = Math.min(1, simProgressRef.current + step);
       const t = simProgressRef.current;
+
+      // Fire continuous Wake-Up Alarm on departure from previous stop before Interchange or Final Destination
+      const isLastSegmentOfLeg = currStopIdx === leg.stopNames.length - 2;
+      const isLastLeg = currLegIdx >= route.legs.length - 1;
+      if (
+        wakeAlarmEnabledRef.current &&
+        wakeTriggerModeRef.current === 'ON_LEAVE_PREV' &&
+        isLastSegmentOfLeg &&
+        t >= 0.25
+      ) {
+        if (leg.interchangeNext) {
+          triggerMetroWakeAlarm(currLegIdx, leg.stopNames.length - 1, 'interchange', 1);
+        } else if (isLastLeg) {
+          triggerMetroWakeAlarm(currLegIdx, leg.stopNames.length - 1, 'destination', 1);
+        }
+      }
       const aName = leg.stopNames[currStopIdx];
       const bName = leg.stopNames[currStopIdx + 1];
       const aCoord = coordsMap.get(aName.trim().toLowerCase());
@@ -931,6 +1227,9 @@ export default function MetroTrackingPage() {
               type="button"
               onClick={() => {
                 if (!isSimulating && gpsStatus === 'away') {
+                  firedWakeKeysRef.current.clear();
+                  firedAlertKeysRef.current.clear();
+                  simProgressRef.current = 0;
                   setLegIndex(0);
                   setStopIndex(0);
                   setSegmentIndex(0);
@@ -950,7 +1249,19 @@ export default function MetroTrackingPage() {
 
             <button
               type="button"
-              onClick={() => setSoundMuted((v) => !v)}
+              onClick={() => {
+                const nextMuted = !soundMuted;
+                setSoundMuted(nextMuted);
+                if (isNativeApp()) {
+                  void syncNativeMetroProgress(
+                    -1,
+                    undefined,
+                    wakeAlarmEnabledRef.current && !nextMuted,
+                    wakeTriggerModeRef.current,
+                    { simSpeed: simSpeedRef.current }
+                  );
+                }
+              }}
               title={soundMuted ? 'Unmute sound' : 'Mute sound'}
               className="p-2 rounded-xl bg-slate-900 border border-slate-700/80 text-slate-300 hover:text-white cursor-pointer"
             >
@@ -974,6 +1285,118 @@ export default function MetroTrackingPage() {
       </header>
 
       <main className="max-w-4xl mx-auto px-3 sm:px-5 pt-3 space-y-3.5">
+        {/* Metro Wake Alarm Mode + Simulation Speed Controls */}
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/85 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !wakeAlarmEnabled;
+                setWakeAlarmEnabled(next);
+                if (isNativeApp()) {
+                  void syncNativeMetroProgress(
+                    -1,
+                    undefined,
+                    next && !soundMutedRef.current,
+                    wakeTriggerModeRef.current,
+                    { simSpeed: simSpeedRef.current }
+                  );
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
+                wakeAlarmEnabled
+                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                  : 'bg-slate-800/80 border-slate-700 text-slate-400'
+              }`}
+            >
+              <AlarmClock className="w-3.5 h-3.5" />
+              Wake Alarm: {wakeAlarmEnabled ? 'ON' : 'OFF'}
+            </button>
+
+            {wakeAlarmEnabled && (
+              <div className="inline-flex items-center rounded-xl bg-slate-950/80 border border-slate-800 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWakeTriggerMode('ON_LEAVE_PREV');
+                    if (isNativeApp()) {
+                      void syncNativeMetroProgress(
+                        -1,
+                        undefined,
+                        wakeAlarmEnabledRef.current && !soundMutedRef.current,
+                        'ON_LEAVE_PREV',
+                        { simSpeed: simSpeedRef.current }
+                      );
+                    }
+                  }}
+                  title="Ring loudly once train departs previous stop (for Interchanges & Final Stop)"
+                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
+                    wakeTriggerMode === 'ON_LEAVE_PREV'
+                      ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-500/40'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Leave Prev Stop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWakeTriggerMode('AT_PREV_STOP');
+                    if (isNativeApp()) {
+                      void syncNativeMetroProgress(
+                        -1,
+                        undefined,
+                        wakeAlarmEnabledRef.current && !soundMutedRef.current,
+                        'AT_PREV_STOP',
+                        { simSpeed: simSpeedRef.current }
+                      );
+                    }
+                  }}
+                  title="Ring 1 stop early at previous station"
+                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
+                    wakeTriggerMode === 'AT_PREV_STOP'
+                      ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-500/40'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  1 Stop Early
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-400">Sim Speed:</span>
+            <div className="inline-flex items-center rounded-xl bg-slate-950/80 border border-slate-800 p-0.5 text-[11px] font-bold">
+              {([0.5, 1, 2] as const).map((spd) => (
+                <button
+                  key={spd}
+                  type="button"
+                  onClick={() => {
+                    setSimSpeed(spd);
+                    if (isNativeApp()) {
+                      void syncNativeMetroProgress(
+                        -1,
+                        undefined,
+                        wakeAlarmEnabledRef.current && !soundMutedRef.current,
+                        wakeTriggerModeRef.current,
+                        { simSpeed: spd }
+                      );
+                    }
+                  }}
+                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
+                    simSpeed === spd
+                      ? 'bg-cyan-500 text-slate-950 font-extrabold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {spd}x
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
         {/* Honest Far-From-City GPS Explanation + Instant Demo Ride Button */}
         {gpsStatus === 'away' && distanceAwayKm !== null && !isSimulating && (
           <div className="rounded-2xl border border-amber-500/45 bg-amber-950/35 p-3.5 space-y-2.5 shadow-lg">
@@ -991,6 +1414,9 @@ export default function MetroTrackingPage() {
               <button
                 type="button"
                 onClick={() => {
+                  firedWakeKeysRef.current.clear();
+                  firedAlertKeysRef.current.clear();
+                  simProgressRef.current = 0;
                   setLegIndex(0);
                   setStopIndex(0);
                   setSegmentIndex(0);

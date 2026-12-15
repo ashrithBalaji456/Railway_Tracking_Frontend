@@ -95,8 +95,34 @@ export interface NativeAlarmPluginInterface {
   requestNotificationPermission(): Promise<{ requested: boolean }>;
   openNotificationSettings(): Promise<{ opened: boolean }>;
   sendTestNotification(options: { title?: string; body?: string; id?: number }): Promise<{ sent: boolean }>;
-  startNativeMetroTracking(options: { routeJson: string; currentIndex?: number }): Promise<{ started: boolean }>;
-  syncNativeMetroProgress(options: { currentIndex: number; firedKey?: string }): Promise<{ synced: boolean }>;
+  startNativeMetroTracking(options: {
+    routeJson: string;
+    currentIndex?: number;
+    wakeAlarmEnabled?: boolean;
+    wakeTriggerMode?: 'ON_LEAVE_PREV' | 'AT_PREV_STOP';
+    simMode?: boolean;
+    simSpeed?: number;
+    simProgress?: number;
+    preserveFiredKeys?: boolean;
+  }): Promise<{ started: boolean }>;
+  syncNativeMetroProgress(options: {
+    currentIndex?: number;
+    firedKey?: string;
+    wakeAlarmEnabled?: boolean;
+    wakeTriggerMode?: 'ON_LEAVE_PREV' | 'AT_PREV_STOP';
+    simSpeed?: number;
+    simActive?: boolean;
+    simProgress?: number;
+  }): Promise<{ synced: boolean }>;
+  getNativeMetroState(): Promise<{
+    active: boolean;
+    simMode: boolean;
+    simActive: boolean;
+    currentIndex: number;
+    simProgress: number;
+    simSpeed: number;
+    firedKeys: string;
+  }>;
   stopNativeMetroTracking(): Promise<{ stopped: boolean }>;
   setOnboardGpsAlarmState(options: { trainNumber: string; active: boolean; stationsJson?: string }): Promise<{ updated: boolean }>;
 }
@@ -499,12 +525,26 @@ export const sendPhoneNotification = async (
   return false;
 };
 
-export const startNativeMetroTracking = async (routePayload: unknown, currentIndex = 0) => {
+export const startNativeMetroTracking = async (
+  routePayload: unknown,
+  currentIndex = 0,
+  wakeAlarmEnabled = true,
+  wakeTriggerMode: 'ON_LEAVE_PREV' | 'AT_PREV_STOP' = 'ON_LEAVE_PREV',
+  simOptions?: {
+    simMode?: boolean;
+    simSpeed?: number;
+    simProgress?: number;
+    preserveFiredKeys?: boolean;
+  }
+) => {
   if (!isNativeApp()) return null;
   try {
     return await callNative<{ started: boolean }>('startNativeMetroTracking', {
       routeJson: JSON.stringify(routePayload),
       currentIndex,
+      wakeAlarmEnabled,
+      wakeTriggerMode,
+      ...(simOptions ?? {}),
     });
   } catch (e) {
     console.warn('Could not start native background Metro service:', e);
@@ -512,13 +552,43 @@ export const startNativeMetroTracking = async (routePayload: unknown, currentInd
   }
 };
 
-export const syncNativeMetroProgress = async (currentIndex: number, firedKey?: string) => {
+export const syncNativeMetroProgress = async (
+  currentIndex: number,
+  firedKey?: string,
+  wakeAlarmEnabled?: boolean,
+  wakeTriggerMode?: 'ON_LEAVE_PREV' | 'AT_PREV_STOP',
+  simOptions?: {
+    simSpeed?: number;
+    simActive?: boolean;
+    simProgress?: number;
+  }
+) => {
   if (!isNativeApp()) return null;
   try {
     return await callNative<{ synced: boolean }>('syncNativeMetroProgress', {
       currentIndex,
       ...(firedKey ? { firedKey } : {}),
+      ...(wakeAlarmEnabled !== undefined ? { wakeAlarmEnabled } : {}),
+      ...(wakeTriggerMode ? { wakeTriggerMode } : {}),
+      ...(simOptions ?? {}),
     });
+  } catch {
+    return null;
+  }
+};
+
+export const getNativeMetroState = async () => {
+  if (!isNativeApp()) return null;
+  try {
+    return await callNative<{
+      active: boolean;
+      simMode: boolean;
+      simActive: boolean;
+      currentIndex: number;
+      simProgress: number;
+      simSpeed: number;
+      firedKeys: string;
+    }>('getNativeMetroState');
   } catch {
     return null;
   }

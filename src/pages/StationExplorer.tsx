@@ -16,6 +16,7 @@ import { getStationCategory, getStationCoords } from '../utils/stationClusters';
 import { searchStationsFast, mergeAndRankStationResults } from '../utils/stationSearchHelper';
 import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
 import RakeTypeBadge from '../components/RakeTypeBadge';
+import DisruptionBadge from '../components/DisruptionBadge';
 
 interface CachedTimetable {
   station: any;
@@ -595,6 +596,11 @@ export default function StationExplorer() {
     const actDep = typeof trainOrStatus === 'object' && trainOrStatus !== null ? trainOrStatus.actualDeparture : null;
     const actArr = typeof trainOrStatus === 'object' && trainOrStatus !== null ? trainOrStatus.actualArrival : null;
     const isPassThrough = typeof trainOrStatus === 'object' && trainOrStatus !== null && trainOrStatus.passType === 'PASS_THROUGH';
+    const disStatus = typeof trainOrStatus === 'object' && trainOrStatus !== null ? trainOrStatus.disruptionStatus : null;
+
+    if (disStatus && String(disStatus).toUpperCase().includes('CANCEL') && !String(disStatus).toUpperCase().includes('PARTIAL')) {
+      return <DisruptionBadge status={disStatus} size="sm" />;
+    }
 
     let norm = (s || '').toUpperCase().replace('_', ' ');
     const isDepartedStatus = norm === 'DEPARTED';
@@ -1069,6 +1075,9 @@ export default function StationExplorer() {
                             <span className="font-bold text-indigo-400">{t.trainNumber}</span>
                             <h4 className="font-bold text-slate-100">{t.trainName}</h4>
                             <RakeTypeBadge rakeType={t.rakeType} size="xs" />
+                            {(dayFilter === 'ALL_DAYS' || dayFilter === 'TODAY' || selectedDayCode() === getRelativeDayCode(0)) && (
+                              <DisruptionBadge status={t.disruptionStatus} />
+                            )}
                             <span className="text-xs text-slate-550">({t.trainType})</span>
                           </div>
 
@@ -1094,6 +1103,11 @@ export default function StationExplorer() {
                               ))
                             )}
                           </div>
+                          {(dayFilter === 'ALL_DAYS' || dayFilter === 'TODAY' || selectedDayCode() === getRelativeDayCode(0)) && t.disruptionStatus && t.disruptionMessage && (
+                            <p className="text-[11px] font-medium text-rose-300/90 mt-1">
+                              {t.disruptionMessage}
+                            </p>
+                          )}
                         </div>
 
                         {/* Passage Timings & Badge */}
@@ -1172,6 +1186,7 @@ export default function StationExplorer() {
                         const allLive = liveData.trains;
                         const atStationCount = allLive.filter((tr: any) => tr.liveStatus === 'AT_STATION' || tr.liveStatus === 'ARRIVED').length;
                         const departedCount = allLive.filter((tr: any) => tr.liveStatus === 'DEPARTED').length;
+                        const disruptedCount = allLive.filter((tr: any) => Boolean(tr.disruptionStatus)).length;
                         return (
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-indigo-950/60 text-indigo-300 border border-indigo-500/30">
@@ -1180,6 +1195,11 @@ export default function StationExplorer() {
                             {atStationCount > 0 && (
                               <span className="text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-emerald-950/60 text-emerald-300 border border-emerald-500/30">
                                 {atStationCount} At Station
+                              </span>
+                            )}
+                            {disruptedCount > 0 && (
+                              <span className="text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-rose-950/70 text-rose-300 border border-rose-500/40">
+                                {disruptedCount} Disrupted
                               </span>
                             )}
                             {departedCount > 0 && (
@@ -1395,7 +1415,9 @@ export default function StationExplorer() {
                                 )}
                                 <span className="block font-extrabold text-lg text-slate-100">{expectedPassageTime}</span>
                               </div>
-                              <span className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">Expected</span>
+                              <span className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">
+                                {t.disruptionStatus === 'RESCHEDULED' ? 'Rescheduled' : 'Expected'}
+                              </span>
                             </div>
 
                             <div className="space-y-1 min-w-0 flex-1">
@@ -1444,11 +1466,19 @@ export default function StationExplorer() {
                                   </span>
                                 )}
                                 {renderLiveStatusBadge(t)}
+                                {t.disruptionStatus && !(String(t.disruptionStatus).toUpperCase().includes('CANCEL') && !String(t.disruptionStatus).toUpperCase().includes('PARTIAL')) && (
+                                  <DisruptionBadge status={t.disruptionStatus} size="sm" />
+                                )}
                                 {!isStopping && (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED') ? (
                                   <span className="text-amber-300/75 w-full sm:w-auto">(Halted temporarily due to crossing/signal)</span>
                                 ) : !isStopping ? (
                                   <span className="text-slate-500 w-full sm:w-auto">(Passes through without a scheduled halt)</span>
                                 ) : null}
+                                {t.disruptionStatus && t.disruptionMessage && (
+                                  <span className="block w-full text-[11px] font-medium text-rose-300/90 mt-0.5">
+                                    {t.disruptionMessage}
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -1509,7 +1539,9 @@ export default function StationExplorer() {
                               {delayVal !== null && delayVal !== undefined && t.liveStatus !== 'SCHEDULED' && (
                                 <div className="flex items-center gap-2 mt-1 sm:justify-end flex-wrap">
                                   <span className={`text-xs font-bold px-2 py-0.5 rounded ${delayVal > 0 ? 'bg-amber-950/40 text-amber-400 border border-amber-900/30' : 'bg-emerald-950/40 text-emerald-400 border border-emerald-900/30'}`}>
-                                    {formattedDelay}
+                                    {t.disruptionStatus === 'RESCHEDULED' && delayVal > 0
+                                      ? formattedDelay.replace('Delayed by', 'Rescheduled by')
+                                      : formattedDelay}
                                   </span>
                                 </div>
                               )}

@@ -1073,13 +1073,28 @@ public class NativeAlarmPlugin extends Plugin {
             return;
         }
 
-        context.getSharedPreferences(MetroTrackingService.PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
+        Boolean wakeAlarmEnabled = call.getBoolean("wakeAlarmEnabled", true);
+        String wakeTriggerMode = call.getString("wakeTriggerMode", "ON_LEAVE_PREV");
+        Boolean simMode = call.getBoolean("simMode", false);
+        Double simSpeed = call.getDouble("simSpeed", 1.0);
+        Double simProgress = call.getDouble("simProgress", 0.0);
+        Boolean preserveFiredKeys = call.getBoolean("preserveFiredKeys", false);
+
+        android.content.SharedPreferences prefs = context.getSharedPreferences(MetroTrackingService.PREFS_NAME, Context.MODE_PRIVATE);
+        android.content.SharedPreferences.Editor editor = prefs.edit()
                 .putBoolean("active", true)
                 .putString("routeJson", routeJson)
                 .putInt("currentIndex", call.getInt("currentIndex", 0))
-                .putString("firedKeys", "")
-                .apply();
+                .putBoolean("wakeAlarmEnabled", Boolean.TRUE.equals(wakeAlarmEnabled))
+                .putString("wakeTriggerMode", wakeTriggerMode != null ? wakeTriggerMode : "ON_LEAVE_PREV")
+                .putBoolean("simMode", Boolean.TRUE.equals(simMode))
+                .putBoolean("simActive", Boolean.TRUE.equals(simMode))
+                .putFloat("simSpeed", simSpeed != null ? simSpeed.floatValue() : 1.0f)
+                .putFloat("simProgress", simProgress != null ? simProgress.floatValue() : 0.0f);
+        if (!Boolean.TRUE.equals(preserveFiredKeys)) {
+            editor.putString("firedKeys", "");
+        }
+        editor.apply();
 
         Intent serviceIntent = new Intent(context, MetroTrackingService.class);
         try {
@@ -1099,11 +1114,36 @@ public class NativeAlarmPlugin extends Plugin {
     @PluginMethod
     public void syncNativeMetroProgress(PluginCall call) {
         Context context = getContext();
-        int currentIndex = call.getInt("currentIndex", 0);
+        int currentIndex = call.getInt("currentIndex", -1);
         String firedKey = call.getString("firedKey", "");
 
         android.content.SharedPreferences prefs = context.getSharedPreferences(MetroTrackingService.PREFS_NAME, Context.MODE_PRIVATE);
-        android.content.SharedPreferences.Editor editor = prefs.edit().putInt("currentIndex", currentIndex);
+        android.content.SharedPreferences.Editor editor = prefs.edit();
+        if (currentIndex >= 0) {
+            editor.putInt("currentIndex", currentIndex);
+        }
+        if (call.hasOption("wakeAlarmEnabled")) {
+            editor.putBoolean("wakeAlarmEnabled", Boolean.TRUE.equals(call.getBoolean("wakeAlarmEnabled", true)));
+        }
+        String modeOpt = call.getString("wakeTriggerMode", null);
+        if (modeOpt != null && !modeOpt.trim().isEmpty()) {
+            editor.putString("wakeTriggerMode", modeOpt.trim());
+        }
+        if (call.hasOption("simSpeed")) {
+            Double spd = call.getDouble("simSpeed", 1.0);
+            if (spd != null) {
+                editor.putFloat("simSpeed", spd.floatValue());
+            }
+        }
+        if (call.hasOption("simActive")) {
+            editor.putBoolean("simActive", Boolean.TRUE.equals(call.getBoolean("simActive", false)));
+        }
+        if (call.hasOption("simProgress")) {
+            Double prog = call.getDouble("simProgress", 0.0);
+            if (prog != null) {
+                editor.putFloat("simProgress", prog.floatValue());
+            }
+        }
         if (firedKey != null && !firedKey.trim().isEmpty()) {
             String prev = prefs.getString("firedKeys", "");
             if (prev == null || prev.isEmpty()) {
@@ -1172,6 +1212,21 @@ public class NativeAlarmPlugin extends Plugin {
 
         JSObject ret = new JSObject();
         ret.put("stopped", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getNativeMetroState(PluginCall call) {
+        Context context = getContext();
+        android.content.SharedPreferences prefs = context.getSharedPreferences(MetroTrackingService.PREFS_NAME, Context.MODE_PRIVATE);
+        JSObject ret = new JSObject();
+        ret.put("active", prefs.getBoolean("active", false));
+        ret.put("simMode", prefs.getBoolean("simMode", false));
+        ret.put("simActive", prefs.getBoolean("simActive", false));
+        ret.put("currentIndex", prefs.getInt("currentIndex", 0));
+        ret.put("simProgress", (double) prefs.getFloat("simProgress", 0.0f));
+        ret.put("simSpeed", (double) prefs.getFloat("simSpeed", 1.0f));
+        ret.put("firedKeys", prefs.getString("firedKeys", ""));
         call.resolve(ret);
     }
 }

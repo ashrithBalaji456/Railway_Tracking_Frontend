@@ -84,6 +84,11 @@ This documentation is engineered for frontend developers, mobile engineers, UI/U
 25. [Animated Bottom Navigation Dock, Full-Page Explorer Hub (`/explore`) & Zoom-Aware Live Radar (`/map`)](#25-animated-bottom-navigation-dock-full-page-explorer-hub-explore--zoom-aware-live-radar-map)
 26. [All-India Local/MEMU Finder & 18-City Metro Guide (`/local-metro`), Live Metro Tracker (`/metro/track`) & Background Android Service](#26-all-india-localmemu-finder--18-city-metro-guide-local-metro--search-ux-polish)
     - [26.12. 0-API Doze GPS Alarms, Plain-English Disruptions, Awake Notification, Phantom-Alarm Prevention & Lock-Screen Dismissal](#2612-0-api-doze-gps-alarms-plain-english-disruptions-awake-notification-phantom-alarm-prevention--lock-screen-dismissal)
+    - [26.13. Live Board Halt & Departed Badges, Per-Station Maps Links & Local 3-Bar Layout](#2613-live-board-halt--departed-badges-per-station-maps-links--local-3-bar-layout)
+    - [26.14. Race-Safe Search Ranking, Disruption Start-Date Pills & Instant Blog Stories](#2614-race-safe-search-ranking-disruption-start-date-pills--instant-blog-stories)
+    - [26.15. LHB/ICF Rake Badges, Three.js WebGL 3D Coach Layout, Seat Finder (`/seat-finder`) & Desktop Header Polish](#2615-lhbicf-rake-badges-threejs-webgl-3d-coach-layout-seat-finder-seat-finder--desktop-header-polish)
+    - [26.16. Continuous Metro Wake-Up Alarm (Interchanges & Final Stop), `0.5x` Sim Speed & Lock-Screen Demo Mode](#2616-continuous-metro-wake-up-alarm-interchanges--final-stop-05x-sim-speed--lock-screen-demo-mode)
+    - [26.17. Cross-Board Cancellation, Diversion & Rescheduled Badges (`DisruptionBadge`)](#2617-cross-board-cancellation-diversion--rescheduled-badges-disruptionbadge)
 
 ## 1. High-Level Architecture & User Interface Flow
 
@@ -4329,6 +4334,46 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
 - **Scoped Lock-Screen Dismissal (`MainActivity.java`, `NativeAlarmPlugin.java`, `StopAlarmReceiver.java`, `AlarmForegroundService.java`, `TrainDetails.tsx`):**
   - `MainActivity` enables `setShowWhenLocked(true)` / `setTurnScreenOn(true)` / `FLAG_KEEP_SCREEN_ON` **only** while an alarm is actively ringing (`AlarmSoundPlayer.getInstance().isPlaying()` or active `from_alarm` + `ringing_alarm_id`), removing permanent `FLAG_DISMISS_KEYGUARD`.
   - Stopping or snoozing an alarm invokes `MainActivity.dismissFromLockScreenIfLocked()`, which clears the lock-screen window flags and calls `moveTaskToBack(true)` whenever `KeyguardManager.isKeyguardLocked()` is true, returning immediately to the Android lock screen cleanly.
+
+### 26.13. Live Board Halt & Departed Badges, Per-Station Maps Links & Local 3-Bar Layout
+- **Live Station Board Telemetry Badges (`StationExplorer.tsx` — `c27fd60`, `c1f99e6`):**
+  - Renders `AT STATION • Xm` dwell elapsed timers (`getDepartedWindowInfo`), `HALTED (NON-STOP)` indicators for unscheduled pass-through halts, and `DEPARTED • Xm ago` pills controlled by a `Show Departed (N)` filter toggle.
+  - Placed stop/pass and live status badges side-by-side cleanly, deduplicated repeated endpoint labels (`formatEndpointLabel`), and widened mobile board cards.
+- **Per-Station Google Maps & Simplified Local Tab (`NearbyStationsPanel.tsx`, `MetroNetworkMap.tsx`, `JourneyPlanner.tsx`, `Home.tsx`, `LocalAndMetroPage.tsx` — `c32adbb`):**
+  - Added per-station Google Maps directions launchers via `NearbyStationsPanel.tsx` and synced `allStationsMeta.json` NSG station tiers with a compact 3-bar Local/Metro workflow.
+
+### 26.14. Race-Safe Search Ranking, Disruption Start-Date Pills & Instant Blog Stories
+- **Race-Safe Autocomplete & Exact Code Pinning (`stationSearchHelper.ts`, `Home.tsx`, `StationExplorer.tsx`, `TrainsBetweenStations.tsx` — `3004bac`):**
+  - Eliminated stale async response overwrites and enforced exact-code ranking so searching `MCI` stays pinned at position 1 ahead of prefix/substring matches (`MC*`).
+- **Disruptions Count Alignment & Rake Start-Date Badge (`DisruptionsPage.tsx` — `3004bac`):**
+  - Aligned displayed category summary counts with active date selections and added explicit `Started <date>` rake pills so multi-day trains disrupted today aren't mistaken for today's scheduled origin runs.
+- **Instant Story Hydration for Email Deep Links (`BlogDetail.tsx` — `dcdfa48`):**
+  - Hydrates bundled/cached story content synchronously before issuing background refresh calls so links clicked from weekly Brevo digest emails render immediately without flickering empty.
+
+### 26.15. LHB/ICF Rake Badges, Three.js WebGL 3D Coach Layout, Seat Finder (`/seat-finder`) & Desktop Header Polish
+- **LHB / ICF / Trainset Pills (`RakeTypeBadge.tsx`, `TrainDetails.tsx`, `StationExplorer.tsx`, `TrainsBetweenStations.tsx`, `JourneyPlanner.tsx`, `api.ts` — `ef1ad5a`):**
+  - Added `RakeTypeBadge` (`LHB` red, `ICF` blue, `TRAINSET` orange) alongside train names across boards, between-stations cards, and train details strictly when available (never rendering `null` / `N/A`), backed by `/api/v1/trains/{trainNumber}/coaches` and `/coaches/station/{stationCode}`.
+- **Three.js WebGL 3D Coach Viewer & Standalone Seat Finder (`Coach3DViewer.tsx`, `CoachCabinInterior.tsx`, `CoachLayout3D.tsx`, `SeatFinderPage.tsx`, `coachSeatLayouts.ts` — `ef1ad5a`, `d06180d`, `f1e2292`, `5f406c1`, `c109014`, `644df27`):**
+  - Supports overnight (`1A`, `2A`, `3A`, `3E`, `SL`, `HA`) and daytime (`2S`, `CC`, `EC`, Vande Bharat `CC`/`EC`, Vistadome `EV`) Indian Railways LHB & ICF berth counts and layouts.
+  - Features a curved glowing LHB (with horizontal stripes) / ICF night coach exterior, open vestibule doors with handle bars, **Open Top View** roof toggle, shortest-door animated camera path highlight, whole-berth glowing highlight box, side-berth dividers, and sharp depth-occluded `512x320` HD canvas berth sprites (`depthTest` + distance culling).
+- **Curved Dropdowns & Desktop Navigation Declutter (`CurvedSelect.tsx`, `Navbar.tsx`, `App.tsx`, `Footer.tsx`, pages — `f1e2292`, `d662b36`, `c109014`):**
+  - Replaced rigid native `<select>` controls on coach/filter selectors with `CurvedSelect.tsx` (aligned safely for mobile viewports), consolidated secondary desktop header items into a **More** dropdown in `Navbar.tsx`, and widened desktop containers without disturbing mobile spacing.
+
+### 26.16. Continuous Metro Wake-Up Alarm (Interchanges & Final Stop), `0.5x` Sim Speed & Lock-Screen Demo Mode
+- **Metro Wake-Up Alarm (`MetroTrackingPage.tsx`, `MetroTrackingService.java`, `NativeAlarmPlugin.java`, `nativeAlarmBridge.ts`):**
+  - Launches full-screen continuous `AlarmForegroundService` (`'METRO'` identity, `ACQUIRE_CAUSES_WAKEUP` + lock-screen overlay) for **both Interchange stations and Final Destination**.
+  - Supports **Wake Alarm: ON/OFF**, trigger mode **`Leave Prev Stop`** (`ON_LEAVE_PREV`: fires once departing the prior stop — `>= 250 m` past previous station / `<= 650 m` to target / `75s` underground-tunnel GPS fallback on live rides; `segmentProgress >= 0.25` in simulation) vs **`1 Stop Early`** (`AT_PREV_STOP`), and **`0.5x` | `1x` | `2x`** simulation speeds.
+  - Synchronizes fired alarm keys (`wake-${flatIdx}`) between JS and `MetroTrackingService` so live rides never double-ring, while leaving mainline train alarm services (`AdaptiveAlarmManager`, `AdaptiveSyncReceiver`, `AdaptiveTrackingService`) untouched.
+- **Lock-Screen Background Demo Simulation:**
+  - On native Android (`isNativeApp()`), `MetroTrackingPage` delegates Demo Simulation progression to `MetroTrackingService` (`simMode` + `simSpeed` + `PARTIAL_WAKE_LOCK` `180ms` native handler) and polls `getNativeMetroState` when awake, ensuring simulated alarms ring loudly even while the phone screen is locked/off.
+
+### 26.17. Cross-Board Cancellation, Diversion & Rescheduled Badges (`DisruptionBadge`)
+- **Unified Disruption Badge Component (`src/components/DisruptionBadge.tsx`):**
+  - Renders color-coded `CANCELLED`, `PARTIAL CANCEL`, `DIVERTED`, `RESCHEDULED`, or `DISRUPTED` pills plus optional concise reason lines.
+- **Integrated Across All Discovery Surfaces:**
+  - **`StationExplorer.tsx`:** Shows `CANCELLED` directly in place of misleading `UPCOMING`/`SCHEDULED` status badges on Live Board, renders `{N} Disrupted` summary pill, labels `RESCHEDULED` clock/delay pills clearly (`Rescheduled` + `Rescheduled by X hrs Y mins`), and surfaces today's disruptions on Scheduled Board when viewing Today / All Days.
+  - **`TrainsBetweenStations.tsx`:** Displays disruption status and reason independently on Direct cards as well as Leg 1 and Leg 2 of Connecting route cards.
+  - **`LocalAndMetroPage.tsx`:** Shows disruption badges and notes on city, station, and between-station local/MEMU cards while skipping cancelled services when highlighting the green `NEXT` upcoming train.
 
 
 

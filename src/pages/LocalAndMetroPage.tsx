@@ -45,6 +45,7 @@ import { ACTIVE_METRO_RIDE_STORAGE_KEY } from './MetroTrackingPage';
 import { openGoogleMapsDirections, setCachedUserGps } from '../utils/googleMapsLinks';
 import alarmAudioService from '../utils/alarmAudioService';
 import { sendPhoneNotification } from '../utils/nativeAlarmBridge';
+import DisruptionBadge from '../components/DisruptionBadge';
 
 interface SuburbanCityItem {
   city: string;
@@ -61,6 +62,8 @@ interface SuburbanTrainItem {
   sourceStation?: string;
   destinationStation?: string;
   scheduledTime?: string;
+  disruptionStatus?: string | null;
+  disruptionMessage?: string | null;
 }
 
 const CITY_TERMINALS: Record<string, { code: string; name: string }> = {
@@ -303,6 +306,8 @@ const LocalAndMetroPage: React.FC = () => {
               sourceStation: `${j.originStationName || j.originStationCode} (${j.originStationCode})`,
               destinationStation: `${j.destinationStationName || j.destinationStationCode} (${j.destinationStationCode})`,
               scheduledTime: dep,
+              disruptionStatus: j.firstTrainDisruptionStatus ?? null,
+              disruptionMessage: j.firstTrainDisruptionMessage ?? null,
             });
           }
           mapped.sort((a, b) => (parseHhMmToMinutes(a.scheduledTime) ?? 9999) - (parseHhMmToMinutes(b.scheduledTime) ?? 9999));
@@ -361,6 +366,8 @@ const LocalAndMetroPage: React.FC = () => {
   const nextUpcomingTrainNumber = useMemo(() => {
     let firstUpcoming: string | null = null;
     for (const tr of displayedLocalTrains) {
+      const ds = String(tr.disruptionStatus || '').toUpperCase();
+      if (ds.includes('CANCEL') && !ds.includes('PARTIAL')) continue;
       const m = parseHhMmToMinutes(tr.scheduledTime);
       if (m !== null && m >= nowMinutes) {
         firstUpcoming = tr.trainNumber;
@@ -1305,8 +1312,10 @@ const LocalAndMetroPage: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {displayedLocalTrains.map((tr) => {
                 const mins = parseHhMmToMinutes(tr.scheduledTime);
-                const isNextNow = tr.trainNumber === nextUpcomingTrainNumber;
-                const isPast = mins !== null && mins < nowMinutes;
+                const isCancelledTrain = String(tr.disruptionStatus || '').toUpperCase().includes('CANCEL')
+                  && !String(tr.disruptionStatus || '').toUpperCase().includes('PARTIAL');
+                const isNextNow = !isCancelledTrain && tr.trainNumber === nextUpcomingTrainNumber;
+                const isPast = !isCancelledTrain && mins !== null && mins < nowMinutes;
 
                 return (
                   <button
@@ -1330,6 +1339,7 @@ const LocalAndMetroPage: React.FC = () => {
                         <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
                           {tr.lineTag}
                         </span>
+                        <DisruptionBadge status={tr.disruptionStatus} />
                         {tr.scheduledTime && (
                           <span
                             className={`text-xs font-extrabold flex items-center gap-1 px-2 py-0.5 rounded ${
@@ -1352,6 +1362,11 @@ const LocalAndMetroPage: React.FC = () => {
                       {(tr.sourceStation || tr.destinationStation) && (
                         <div className="text-[11px] text-slate-400 mt-0.5">
                           {tr.sourceStation || '—'} → {tr.destinationStation || '—'}
+                        </div>
+                      )}
+                      {tr.disruptionStatus && tr.disruptionMessage && (
+                        <div className="text-[10px] font-medium text-rose-300/90 mt-1 line-clamp-2">
+                          {tr.disruptionMessage}
                         </div>
                       )}
                     </div>

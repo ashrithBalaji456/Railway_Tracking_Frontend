@@ -10,6 +10,7 @@ import { searchStationsFast, mergeAndRankStationResults, TOTAL_STATIONS_COUNT } 
 import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
 import NearbyStationsPanel from '../components/NearbyStationsPanel';
 import RakeTypeBadge from '../components/RakeTypeBadge';
+import DisruptionBadge from '../components/DisruptionBadge';
 
 export default function TrainsBetweenStations() {
   const { language } = useLanguage();
@@ -1113,6 +1114,7 @@ export default function TrainsBetweenStations() {
                             <span className="font-extrabold text-white inline-flex items-center gap-1.5 flex-wrap">
                               <span>{t.firstTrainNumber} - {translateName(t.firstTrainName, language)}</span>
                               <RakeTypeBadge rakeType={t.firstTrainRakeType} size="xs" />
+                              <DisruptionBadge status={t.firstTrainDisruptionStatus} />
                             </span>
                             <span className="text-[11px] text-slate-300 font-semibold shrink-0">{formatTimeToAMPM(t.originDepartureTime)} → {formatTimeToAMPM(t.transferArrivalTime)}</span>
                           </div>
@@ -1140,6 +1142,11 @@ export default function TrainsBetweenStations() {
                             </span>
                             <span>{formatDistanceKm(t.firstLegDistanceKm)}</span>
                           </div>
+                          {t.firstTrainDisruptionStatus && t.firstTrainDisruptionMessage && (
+                            <p className="text-[10px] font-medium text-rose-300/90 pt-0.5">
+                              {t.firstTrainDisruptionMessage}
+                            </p>
+                          )}
                         </div>
 
                         {/* Layover indicator */}
@@ -1154,6 +1161,7 @@ export default function TrainsBetweenStations() {
                             <span className="font-extrabold text-white inline-flex items-center gap-1.5 flex-wrap">
                               <span>{t.secondTrainNumber} - {translateName(t.secondTrainName, language)}</span>
                               <RakeTypeBadge rakeType={t.secondTrainRakeType} size="xs" />
+                              <DisruptionBadge status={t.secondTrainDisruptionStatus} />
                             </span>
                             <span className="text-[11px] text-slate-300 font-semibold shrink-0">{formatTimeToAMPM(t.transferDepartureTime)} → {formatTimeToAMPM(t.destinationArrivalTime)}</span>
                           </div>
@@ -1181,6 +1189,11 @@ export default function TrainsBetweenStations() {
                             </span>
                             <span>{formatDistanceKm(t.secondLegDistanceKm)}</span>
                           </div>
+                          {t.secondTrainDisruptionStatus && t.secondTrainDisruptionMessage && (
+                            <p className="text-[10px] font-medium text-rose-300/90 pt-0.5">
+                              {t.secondTrainDisruptionMessage}
+                            </p>
+                          )}
                         </div>
 
                         {/* Total journey duration */}
@@ -1239,10 +1252,16 @@ export default function TrainsBetweenStations() {
                           <div className="font-extrabold text-white text-xs sm:text-sm tracking-wide inline-flex items-center gap-1.5 flex-wrap">
                             <span>{t.firstTrainNumber}</span>
                             <RakeTypeBadge rakeType={t.firstTrainRakeType} size="xs" />
+                            <DisruptionBadge status={t.firstTrainDisruptionStatus} />
                           </div>
                           <h3 className="text-xs text-slate-200 font-medium truncate mt-0.5">
                             {translateName(t.firstTrainName, language)}
                           </h3>
+                          {t.firstTrainDisruptionStatus && t.firstTrainDisruptionMessage && (
+                            <p className="text-[11px] font-medium text-rose-300/90 mt-1 line-clamp-2">
+                              {t.firstTrainDisruptionMessage}
+                            </p>
+                          )}
                         </div>
                         <span className="bg-slate-900 border border-slate-700/60 text-slate-400 px-2.5 py-0.5 rounded-md text-[10px] font-semibold tracking-wide uppercase shrink-0">
                           {category}

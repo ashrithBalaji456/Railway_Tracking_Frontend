@@ -19,6 +19,7 @@ import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -57,6 +58,15 @@ public class MetroTrackingService extends Service {
     private String cityName = "Metro";
     private String destinationName = "Destination";
     private int currentFlatIndex = 0;
+    private boolean wakeAlarmEnabled = true;
+    private String wakeTriggerMode = "ON_LEAVE_PREV";
+    private boolean simMode = false;
+    private boolean simActive = false;
+    private float simSpeed = 1.0f;
+    private float simProgress = 0.0f;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable tunnelWakeFallbackRunnable = null;
+    private Runnable simLoopRunnable = null;
     private final Set<String> firedKeys = new HashSet<>();
 
     @Override
@@ -95,6 +105,12 @@ public class MetroTrackingService extends Service {
                 return START_NOT_STICKY;
             }
             currentFlatIndex = Math.max(0, Math.min(stopsArray.length() - 1, prefs.getInt("currentIndex", 0)));
+            wakeAlarmEnabled = prefs.getBoolean("wakeAlarmEnabled", true);
+            wakeTriggerMode = prefs.getString("wakeTriggerMode", "ON_LEAVE_PREV");
+            simMode = prefs.getBoolean("simMode", false);
+            simActive = prefs.getBoolean("simActive", false);
+            simSpeed = prefs.getFloat("simSpeed", 1.0f);
+            simProgress = prefs.getFloat("simProgress", 0.0f);
             loadFiredKeys(prefs.getString("firedKeys", ""));
         } catch (Exception e) {
             Log.e(TAG, "Invalid metro route JSON: " + e.getMessage());
@@ -117,7 +133,19 @@ public class MetroTrackingService extends Service {
             startForeground(STATUS_NOTIFICATION_ID, statusNotif);
         }
 
-        startGpsUpdates();
+        cancelSimLoop();
+        if (simMode) {
+            if (locationManager != null && locationListener != null) {
+                try {
+                    locationManager.removeUpdates(locationListener);
+                } catch (Exception ignored) {}
+            }
+            if (simActive) {
+                startSimLoop();
+            }
+        } else {
+            startGpsUpdates();
+        }
         return START_STICKY;
     }
 
@@ -195,14 +223,236 @@ public class MetroTrackingService extends Service {
             updateStatusNotification();
             checkAndTriggerStopAlerts(currentFlatIndex);
         }
+
+        evaluateMetroDepartureWakeAlarm(userLat, userLng);
+    }
+
+    private void evaluateMetroDepartureWakeAlarm(double userLat, double userLng) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        wakeAlarmEnabled = prefs.getBoolean("wakeAlarmEnabled", true);
+        wakeTriggerMode = prefs.getString("wakeTriggerMode", "ON_LEAVE_PREV");
+        if (!wakeAlarmEnabled || !"ON_LEAVE_PREV".equals(wakeTriggerMode)) return;
+        if (stopsArray == null || currentFlatIndex >= stopsArray.length() - 1) return;
+
+        JSONObject curr = stopsArray.optJSONObject(currentFlatIndex);
+        JSONObject next = stopsArray.optJSONObject(currentFlatIndex + 1);
+        if (curr == null || next == null) return;
+
+        boolean nextIsInterchange = next.optBoolean("isAtInterchange", false)
+                || curr.optBoolean("isOneBeforeInterchange", false);
+        boolean nextIsFinal = next.optBoolean("isFinalStop", false)
+                || curr.optBoolean("isOneBeforeDest", false);
+        if (!nextIsInterchange && !nextIsFinal) return;
+
+        double prevLat = curr.optDouble("lat", Double.NaN);
+        double prevLng = curr.optDouble("lng", Double.NaN);
+        double nextLat = next.optDouble("lat", Double.NaN);
+        double nextLng = next.optDouble("lng", Double.NaN);
+
+        boolean departedPrev = !Double.isNaN(prevLat) && !Double.isNaN(prevLng)
+                && haversineKm(userLat, userLng, prevLat, prevLng) >= 0.25;
+        boolean approachingTarget = !Double.isNaN(nextLat) && !Double.isNaN(nextLng)
+                && haversineKm(userLat, userLng, nextLat, nextLng) <= 0.65;
+
+        if (departedPrev || approachingTarget) {
+            cancelTunnelFallback();
+            int targetIdx = currentFlatIndex + 1;
+            String targetName = next.optString("name", destinationName);
+            if (nextIsInterchange) {
+                String nextLine = curr.optString("interchangeToLine", next.optString("interchangeToLine", ""));
+                String nextPlat = curr.optString("interchangeToPlatform", next.optString("interchangeToPlatform", ""));
+                launchMetroWakeAlarm(
+                        "wake-" + targetIdx,
+                        "Change Line at Next Stop: " + targetName,
+                        "Metro left " + curr.optString("name", "previous stop") + ". Get down at " + targetName
+                                + (nextLine.isEmpty() ? " to change lines." : " for " + nextLine + "."),
+                        targetName,
+                        nextLine.isEmpty() ? "Metro Interchange" : nextLine,
+                        nextPlat
+                );
+            } else {
+                launchMetroWakeAlarm(
+                        "wake-" + targetIdx,
+                        "Get Ready — Arriving at " + targetName,
+                        "Metro departed " + curr.optString("name", "previous stop") + ". Prepare to get down at " + targetName + ".",
+                        targetName,
+                        "Final Metro Stop",
+                        ""
+                );
+            }
+        }
+    }
+
+    private void cancelTunnelFallback() {
+        if (tunnelWakeFallbackRunnable != null) {
+            mainHandler.removeCallbacks(tunnelWakeFallbackRunnable);
+            tunnelWakeFallbackRunnable = null;
+        }
+    }
+
+    private void cancelSimLoop() {
+        if (simLoopRunnable != null) {
+            mainHandler.removeCallbacks(simLoopRunnable);
+            simLoopRunnable = null;
+        }
+    }
+
+    private void startSimLoop() {
+        cancelSimLoop();
+        simLoopRunnable = new Runnable() {
+            @Override
+            public void run() {
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                boolean active = prefs.getBoolean("active", false);
+                simMode = prefs.getBoolean("simMode", false);
+                simActive = prefs.getBoolean("simActive", false);
+                simSpeed = prefs.getFloat("simSpeed", 1.0f);
+                wakeAlarmEnabled = prefs.getBoolean("wakeAlarmEnabled", true);
+                wakeTriggerMode = prefs.getString("wakeTriggerMode", "ON_LEAVE_PREV");
+
+                if (!active || !simMode || !simActive || stopsArray == null || stopsArray.length() == 0) {
+                    cancelSimLoop();
+                    return;
+                }
+
+                JSONObject curr = stopsArray.optJSONObject(currentFlatIndex);
+                if (curr == null) {
+                    prefs.edit().putBoolean("simActive", false).apply();
+                    cancelSimLoop();
+                    return;
+                }
+
+                boolean currIsInterchange = curr.optBoolean("isAtInterchange", false);
+                if (currentFlatIndex >= stopsArray.length() - 1 || currIsInterchange) {
+                    if (currIsInterchange && currentFlatIndex + 1 < stopsArray.length()) {
+                        currentFlatIndex += 1;
+                        simProgress = 0.0f;
+                        prefs.edit()
+                                .putInt("currentIndex", currentFlatIndex)
+                                .putFloat("simProgress", 0.0f)
+                                .apply();
+                        updateStatusNotification();
+                        checkAndTriggerStopAlerts(currentFlatIndex);
+                        mainHandler.postDelayed(this, 180L);
+                        return;
+                    } else {
+                        simActive = false;
+                        simProgress = 0.0f;
+                        prefs.edit()
+                                .putBoolean("simActive", false)
+                                .putFloat("simProgress", 0.0f)
+                                .apply();
+                        updateStatusNotification();
+                        cancelSimLoop();
+                        return;
+                    }
+                }
+
+                float step = 0.065f * Math.max(0.25f, Math.min(4.0f, simSpeed));
+                simProgress = Math.min(1.0f, simProgress + step);
+
+                JSONObject next = stopsArray.optJSONObject(currentFlatIndex + 1);
+                boolean nextIsInterchange = curr.optBoolean("isOneBeforeInterchange", false)
+                        || (next != null && next.optBoolean("isAtInterchange", false));
+                boolean nextIsFinal = curr.optBoolean("isOneBeforeDest", false)
+                        || (next != null && next.optBoolean("isFinalStop", false));
+
+                if (wakeAlarmEnabled && "ON_LEAVE_PREV".equals(wakeTriggerMode)
+                        && (nextIsInterchange || nextIsFinal) && simProgress >= 0.25f) {
+                    int targetIdx = currentFlatIndex + 1;
+                    String targetName = next != null ? next.optString("name", destinationName) : destinationName;
+                    if (nextIsInterchange) {
+                        String nextLine = curr.optString("interchangeToLine", next != null ? next.optString("interchangeToLine", "") : "");
+                        String nextPlat = curr.optString("interchangeToPlatform", next != null ? next.optString("interchangeToPlatform", "") : "");
+                        launchMetroWakeAlarm(
+                                "wake-" + targetIdx,
+                                "Change Line at Next Stop: " + targetName,
+                                "Metro left " + curr.optString("name", "previous stop") + ". Get down at " + targetName
+                                        + (nextLine.isEmpty() ? " to change lines." : " for " + nextLine + "."),
+                                targetName,
+                                nextLine.isEmpty() ? "Metro Interchange" : nextLine,
+                                nextPlat
+                        );
+                    } else {
+                        launchMetroWakeAlarm(
+                                "wake-" + targetIdx,
+                                "Get Ready — Arriving at " + targetName,
+                                "Metro departed " + curr.optString("name", "previous stop") + ". Prepare to get down at " + targetName + ".",
+                                targetName,
+                                "Final Metro Stop",
+                                ""
+                        );
+                    }
+                }
+
+                if (simProgress >= 0.99f) {
+                    currentFlatIndex = Math.min(stopsArray.length() - 1, currentFlatIndex + 1);
+                    simProgress = 0.0f;
+                    prefs.edit()
+                            .putInt("currentIndex", currentFlatIndex)
+                            .putFloat("simProgress", 0.0f)
+                            .apply();
+                    updateStatusNotification();
+                    checkAndTriggerStopAlerts(currentFlatIndex);
+                } else {
+                    prefs.edit().putFloat("simProgress", simProgress).apply();
+                }
+
+                mainHandler.postDelayed(this, 180L);
+            }
+        };
+        mainHandler.postDelayed(simLoopRunnable, 180L);
+    }
+
+    private void scheduleTunnelWakeFallback(final int targetIdx, final String title, final String body, final String targetName, final String lineName, final String platform) {
+        cancelTunnelFallback();
+        tunnelWakeFallbackRunnable = () -> {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            if (!prefs.getBoolean("active", false) || !prefs.getBoolean("wakeAlarmEnabled", true)) return;
+            launchMetroWakeAlarm("wake-" + targetIdx, title, body, targetName, lineName, platform);
+        };
+        // Underground tunnel GPS-loss safety trigger (~75s after entering previous station)
+        mainHandler.postDelayed(tunnelWakeFallbackRunnable, 75_000L);
+    }
+
+    private void launchMetroWakeAlarm(String key, String title, String body, String stationName, String lineName, String platform) {
+        loadFiredKeys(getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("firedKeys", ""));
+        if (firedKeys.contains(key)) return;
+        firedKeys.add(key);
+        saveFiredKeys();
+
+        try {
+            Intent alarmIntent = new Intent(this, AlarmForegroundService.class);
+            alarmIntent.putExtra("alarmId", "METRO_" + (stationName != null ? stationName.toUpperCase() : "STOP"));
+            alarmIntent.putExtra("title", title);
+            alarmIntent.putExtra("body", body);
+            alarmIntent.putExtra("trainNumber", cityName + " Metro");
+            alarmIntent.putExtra("trainName", lineName != null ? lineName : "Metro Wake Alarm");
+            alarmIntent.putExtra("stationCode", "METRO");
+            alarmIntent.putExtra("stationName", stationName != null ? stationName : destinationName);
+            alarmIntent.putExtra("platform", platform != null ? platform : "");
+            alarmIntent.putExtra("triggerMinutes", 1);
+            alarmIntent.putExtra("isTestAlarm", false);
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(alarmIntent);
+            } else {
+                startService(alarmIntent);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "AlarmForegroundService fallback to notification in MetroTrackingService: " + e.getMessage());
+            fireMetroAlert(key, title, body, true);
+        }
     }
 
     private void checkAndTriggerStopAlerts(int idx) {
         JSONObject curr = stopsArray.optJSONObject(idx);
         if (curr == null) return;
 
-        // Reload firedKeys from prefs so UI actions stay synchronized
+        // Reload firedKeys & wake preferences from prefs so UI actions stay synchronized
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        wakeAlarmEnabled = prefs.getBoolean("wakeAlarmEnabled", true);
+        wakeTriggerMode = prefs.getString("wakeTriggerMode", "ON_LEAVE_PREV");
         loadFiredKeys(prefs.getString("firedKeys", ""));
 
         String currName = curr.optString("name", "");
@@ -216,33 +466,45 @@ public class MetroTrackingService extends Service {
         int walkMins = curr.optInt("walkMinutes", 3);
 
         if (isOneBeforeInterchange) {
-            fireMetroAlert(
-                "pre-interchange-" + idx,
-                "Next stop: change line at " + nextStation,
-                "Now at " + currName + ". Next stop is " + nextStation + " — get down there and change to " + nextLine + ".",
-                true
-            );
+            String title = "Next stop: change line at " + nextStation;
+            String body = "Now at " + currName + ". Next stop is " + nextStation + " — get down there and change to " + nextLine + ".";
+            if (wakeAlarmEnabled && "AT_PREV_STOP".equals(wakeTriggerMode)) {
+                launchMetroWakeAlarm("wake-" + (idx + 1), title, body, nextStation, nextLine.isEmpty() ? "Metro Interchange" : nextLine, nextPlat);
+            } else {
+                fireMetroAlert("pre-interchange-" + idx, title, body, true);
+                if (wakeAlarmEnabled) {
+                    scheduleTunnelWakeFallback(idx + 1, "Change Line at Next Stop: " + nextStation, body, nextStation, nextLine.isEmpty() ? "Metro Interchange" : nextLine, nextPlat);
+                }
+            }
         } else if (isAtInterchange) {
-            fireMetroAlert(
-                "at-interchange-" + idx,
-                "Get down now — " + currName,
-                "You reached " + currName + ". Get down and walk ~" + walkMins + " mins to " + nextLine + " (" + nextPlat + ").",
-                true
-            );
+            cancelTunnelFallback();
+            String title = "Get down now — " + currName;
+            String body = "You reached " + currName + ". Get down and walk ~" + walkMins + " mins to " + nextLine + " (" + nextPlat + ").";
+            if (wakeAlarmEnabled) {
+                launchMetroWakeAlarm("wake-" + idx, title, body, currName, nextLine.isEmpty() ? "Metro Interchange" : nextLine, nextPlat);
+            } else {
+                fireMetroAlert("at-interchange-" + idx, title, body, true);
+            }
         } else if (isOneBeforeDest) {
-            fireMetroAlert(
-                "pre-dest-" + idx,
-                "Your stop is next — get ready",
-                "Now at " + currName + ". Next stop is " + destinationName + " — get ready to get down.",
-                true
-            );
+            String title = "Your stop is next — get ready";
+            String body = "Now at " + currName + ". Next stop is " + destinationName + " — get ready to get down.";
+            if (wakeAlarmEnabled && "AT_PREV_STOP".equals(wakeTriggerMode)) {
+                launchMetroWakeAlarm("wake-" + (idx + 1), title, body, destinationName, "Final Metro Stop", "");
+            } else {
+                fireMetroAlert("pre-dest-" + idx, title, body, true);
+                if (wakeAlarmEnabled) {
+                    scheduleTunnelWakeFallback(idx + 1, "Get Ready — Arriving at " + destinationName, body, destinationName, "Final Metro Stop", "");
+                }
+            }
         } else if (isFinalStop) {
-            fireMetroAlert(
-                "at-dest-" + idx,
-                "You reached " + currName,
-                "This is your final station (" + currName + "). Please get down now.",
-                true
-            );
+            cancelTunnelFallback();
+            String title = "You reached " + currName;
+            String body = "This is your final station (" + currName + "). Please get down now.";
+            if (wakeAlarmEnabled) {
+                launchMetroWakeAlarm("wake-" + idx, title, body, currName, "Final Metro Stop", "");
+            } else {
+                fireMetroAlert("at-dest-" + idx, title, body, true);
+            }
         }
     }
 
@@ -314,7 +576,10 @@ public class MetroTrackingService extends Service {
         stopIntent.setAction(ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 8903, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        String title = "🚇 " + cityName + " Metro tracking on";
+        String spdLabel = simSpeed <= 0.6f ? "0.5x" : (simSpeed >= 1.5f ? "2x" : "1x");
+        String title = simMode
+                ? "🧪 Demo Sim (" + spdLabel + "): " + cityName + " Metro"
+                : "🚇 " + cityName + " Metro tracking on";
         String body = (currName.isEmpty() ? "Heading to " : "Now at " + currName + " • Next: ") + nextName;
 
         return new NotificationCompat.Builder(this, CHANNEL_STATUS_ID)
@@ -393,9 +658,13 @@ public class MetroTrackingService extends Service {
     }
 
     private void stopMetroServiceCleanly() {
+        cancelTunnelFallback();
+        cancelSimLoop();
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("active", false)
+                .putBoolean("simMode", false)
+                .putBoolean("simActive", false)
                 .apply();
         if (locationManager != null && locationListener != null) {
             try {
@@ -413,6 +682,8 @@ public class MetroTrackingService extends Service {
 
     @Override
     public void onDestroy() {
+        cancelTunnelFallback();
+        cancelSimLoop();
         if (locationManager != null && locationListener != null) {
             try {
                 locationManager.removeUpdates(locationListener);
