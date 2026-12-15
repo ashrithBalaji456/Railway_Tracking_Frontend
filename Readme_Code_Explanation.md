@@ -89,6 +89,7 @@ This documentation is engineered for frontend developers, mobile engineers, UI/U
     - [26.15. LHB/ICF Rake Badges, Three.js WebGL 3D Coach Layout, Seat Finder (`/seat-finder`) & Desktop Header Polish](#2615-lhbicf-rake-badges-threejs-webgl-3d-coach-layout-seat-finder-seat-finder--desktop-header-polish)
     - [26.16. Continuous Metro Wake-Up Alarm (Interchanges & Final Stop), `0.5x` Sim Speed & Lock-Screen Demo Mode](#2616-continuous-metro-wake-up-alarm-interchanges--final-stop-05x-sim-speed--lock-screen-demo-mode)
     - [26.17. Cross-Board Cancellation, Diversion & Rescheduled Badges (`DisruptionBadge`)](#2617-cross-board-cancellation-diversion--rescheduled-badges-disruptionbadge)
+    - [26.18. Diverted-Route Skipped Stops, Generic Cabin Snapping, Live Pin-Until-Rejoin & Diverted Timeline Progress (`DisruptionsPage`, `TrainDetails`, `api.ts`)](#2618-diverted-route-skipped-stops-generic-cabin-snapping-live-pin-until-rejoin--diverted-timeline-progress-disruptionspage-traindetails-apits)
 
 ## 1. High-Level Architecture & User Interface Flow
 
@@ -4374,6 +4375,17 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - **`StationExplorer.tsx`:** Shows `CANCELLED` directly in place of misleading `UPCOMING`/`SCHEDULED` status badges on Live Board, renders `{N} Disrupted` summary pill, labels `RESCHEDULED` clock/delay pills clearly (`Rescheduled` + `Rescheduled by X hrs Y mins`), and surfaces today's disruptions on Scheduled Board when viewing Today / All Days.
   - **`TrainsBetweenStations.tsx`:** Displays disruption status and reason independently on Direct cards as well as Leg 1 and Leg 2 of Connecting route cards.
   - **`LocalAndMetroPage.tsx`:** Shows disruption badges and notes on city, station, and between-station local/MEMU cards while skipping cancelled services when highlighting the green `NEXT` upcoming train.
+
+### 26.18. Diverted-Route Skipped Stops, Generic Cabin Snapping, Live Pin-Until-Rejoin & Diverted Timeline Progress (`DisruptionsPage`, `TrainDetails`, `api.ts`)
+- **`DisruptionsPage.tsx` & `types/index.ts`:**
+  - Extended `TrainException` with `skippedStations?: string[]`, updated `spanMatch` (`(?:to|-|and)`) to split sector chips on `"and"` advisories cleanly, preserved `"Diverted: Between ... via ..."` descriptions, and rendered **`Skipped: ...`** station summaries inside diverted alert cards.
+- **Generic Off-Route Cabin Resolution (`api.ts`, `TrainDetails.tsx`):**
+  - Added session-cached `getStationCoordsCached(...)` (`/api/v1/stations/{code}` fallback to `/api/v1/stations?query=...`, caching misses too) so whenever one diversion boundary is an off-route cabin (`fromIdx < 0` or `toIdx < 0`), `divertedRouteInfo` snaps it generically to the nearest on-route main halt within `<= 100 km` on the open side.
+- **Timetable Strike-Through, Clean Diverted View & Pin-Until-Rejoin (`TrainDetails.tsx`):**
+  - Strikes through both main `HALT` rows and `PASS` non-stopping stations inside `divertedRouteInfo.skippedSeqSet` (`Skipped (Diverted)` badges, deduplicated intermediate badge via `!isPassDivertedSkipped`, amber `Skipped (Diverted)` indicator on collapsed blocks inside the span).
+  - Updated `effectiveTimelineStations` (`Show Diverted Route`) with a `Bypassed Route` summary divider bar (`isBypassedBanner`), collapsed non-stopping diverted corridor stations based on live activity (`isSignificantDivertedStop`), removed copied entry distances and gastronomy stall badges on diverted stops, and hid `Set Alarm` on bypass placeholders.
+  - Updated `diversionLiveState` so `reachedToOrBeyond` runs **before** checking diverted `viaList` stops (immediately releasing downstream tracking once past `toIdx`, e.g., at `Dwarapudi` near `Samalkot`), selects the **latest** active diverted stop when still inside the corridor, pins cleanly at `fromCode` until `toIdx` when no diverted corridor progress exists yet, aligns `bottomSheetTelemetry` (`skippedCodeSet` + `nextStopName`), and resolves `bubbleTimelineIdx` (`itemIdx < bubbleTimelineIdx`) so passed diverted stops render as **`DEPARTED`** rather than `UPCOMING`.
+
 
 
 
