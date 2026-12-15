@@ -48,6 +48,7 @@ import {
   stopNativeMetroTracking,
   syncNativeMetroProgress,
 } from '../utils/nativeAlarmBridge';
+import { formatDurationInHours } from '../utils/liveStatusUtils';
 
 export const ACTIVE_METRO_RIDE_STORAGE_KEY = 'rt_active_metro_ride_v1';
 
@@ -444,7 +445,7 @@ export default function MetroTrackingPage() {
           notifyPassenger(
             `at-interchange-${flatIdx}`,
             `Get down now — ${leg.alightAt}`,
-            `You are at ${leg.alightAt}. Get down here and walk ${leg.interchangeNext.walkMinutes} mins to ${leg.interchangeNext.toLine} (${leg.interchangeNext.toPlatform}).`,
+            `You are at ${leg.alightAt}. Get down here and walk ${formatDurationInHours(leg.interchangeNext.walkMinutes)} to ${leg.interchangeNext.toLine} (${leg.interchangeNext.toPlatform}).`,
             'amber',
             true
           );
@@ -690,7 +691,7 @@ export default function MetroTrackingPage() {
         } else if (stopsLeftInLeg === 0 && leg.interchangeNext) {
           setAlertBanner({
             title: `Get down now — ${leg.alightAt}`,
-            message: `You are at ${leg.alightAt}. Get down here and walk ${leg.interchangeNext.walkMinutes} mins to ${leg.interchangeNext.toLine} (${leg.interchangeNext.toPlatform}).`,
+            message: `You are at ${leg.alightAt}. Get down here and walk ${formatDurationInHours(leg.interchangeNext.walkMinutes)} to ${leg.interchangeNext.toLine} (${leg.interchangeNext.toPlatform}).`,
             tone: 'amber',
           });
         } else if (stopsLeftInLeg === 1 && isLastLeg) {
@@ -1547,7 +1548,7 @@ export default function MetroTrackingPage() {
               Live Route Map
             </span>
             <span className="text-[11px] text-slate-400">
-              {totalRemainingKm > 0 ? `${totalRemainingKm} km left` : 'Arrived'} · ~{dynamicMinutesLeft} min
+              {totalRemainingKm > 0 ? `${totalRemainingKm} km left` : 'Arrived'} · ~{formatDurationInHours(dynamicMinutesLeft)}
             </span>
           </div>
           <MetroNetworkMap
@@ -2043,8 +2044,8 @@ export default function MetroTrackingPage() {
                   >
                     <Clock className="w-3.5 h-3.5" />
                     <span>
-                      {dynamicMinutesLeft > 0 ? `~${dynamicMinutesLeft}m` : 'Here'}
-                      {interchangeExtraMinutes > 0 ? ` (+${interchangeExtraMinutes}m change)` : ''}
+                      {dynamicMinutesLeft > 0 ? `~${formatDurationInHours(dynamicMinutesLeft)}` : 'Here'}
+                      {interchangeExtraMinutes > 0 ? ` (+${formatDurationInHours(interchangeExtraMinutes)} change)` : ''}
                     </span>
                   </span>
 

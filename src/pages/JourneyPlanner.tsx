@@ -15,6 +15,13 @@ import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleM
 import NearbyStationsPanel from '../components/NearbyStationsPanel';
 import RakeTypeBadge from '../components/RakeTypeBadge';
 import CurvedSelect from '../components/CurvedSelect';
+import { formatDelayInHours, formatDurationInHours } from '../utils/liveStatusUtils';
+import { useModalBackGesture } from '../utils/modalBackGesture';
+
+const JOURNEY_CACHE_TTL_MS = 10 * 60 * 1000;
+const journeyPlanCache = new Map<string, { journeys: any[]; srcStation: any; dstStation: any; timestamp: number }>();
+const journeyOverlayCache = new Map<string, { data: Record<string, number>; timestamp: number }>();
+const journeyStationMetaCache = new Map<string, any>();
 
 // Bholu Elephant Mascot SVG Illustration
 function ElephantMascot() {
@@ -114,6 +121,7 @@ export default function JourneyPlanner() {
 
   // Email Itinerary Modal State
   const [emailModalJourney, setEmailModalJourney] = useState<any | null>(null);
+  useModalBackGesture(Boolean(emailModalJourney), () => setEmailModalJourney(null));
   const [emailInput, setEmailInput] = useState('');
   const [emailStatus, setEmailStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [isSendingEmail, setIsSendingEmail] = useState(false);
@@ -175,17 +183,34 @@ export default function JourneyPlanner() {
     if (dt) setTravelDate(dt);
 
     if (src && dst) {
+      const cacheKey = `${src.toUpperCase()}|${dst.toUpperCase()}|${dt || ''}|${nb || ''}`;
+      const cachedPlan = journeyPlanCache.get(cacheKey);
+      if (cachedPlan && Date.now() - cachedPlan.timestamp < JOURNEY_CACHE_TTL_MS) {
+        setSelectedSource(cachedPlan.srcStation);
+        setSourceQuery(`${cachedPlan.srcStation.stationName} (${cachedPlan.srcStation.stationCode})`);
+        setSelectedDest(cachedPlan.dstStation);
+        setDestQuery(`${cachedPlan.dstStation.stationName} (${cachedPlan.dstStation.stationCode})`);
+        setJourneys(cachedPlan.journeys);
+        setSearched(true);
+        setLoading(false);
+        return;
+      }
+
       (async () => {
         setLoading(true);
         setError('');
         try {
+          const cachedS = journeyStationMetaCache.get(src.toUpperCase());
+          const cachedD = journeyStationMetaCache.get(dst.toUpperCase());
           const [sRes, dRes]: any = await Promise.all([
-            api.get(`/api/v1/stations?query=${src}`),
-            api.get(`/api/v1/stations?query=${dst}`)
+            cachedS ? Promise.resolve({ data: [cachedS] }) : api.get(`/api/v1/stations?query=${src}`),
+            cachedD ? Promise.resolve({ data: [cachedD] }) : api.get(`/api/v1/stations?query=${dst}`)
           ]);
 
           const sMatch = sRes?.data?.find((s: any) => s.stationCode.toUpperCase() === src.toUpperCase()) || sRes?.data?.[0] || { stationCode: src.toUpperCase(), stationName: src.toUpperCase() };
           const dMatch = dRes?.data?.find((s: any) => s.stationCode.toUpperCase() === dst.toUpperCase()) || dRes?.data?.[0] || { stationCode: dst.toUpperCase(), stationName: dst.toUpperCase() };
+          journeyStationMetaCache.set(src.toUpperCase(), sMatch);
+          journeyStationMetaCache.set(dst.toUpperCase(), dMatch);
 
           setSelectedSource(sMatch);
           setSourceQuery(`${sMatch.stationName} (${sMatch.stationCode})`);
@@ -197,6 +222,12 @@ export default function JourneyPlanner() {
           if (planRes.success && planRes.data) {
             setJourneys(planRes.data);
             setSearched(true);
+            journeyPlanCache.set(cacheKey, {
+              journeys: planRes.data,
+              srcStation: sMatch,
+              dstStation: dMatch,
+              timestamp: Date.now()
+            });
           }
         } catch (err: any) {
           setError(err.message || 'Failed to search trains between stations.');
@@ -318,7 +349,7 @@ export default function JourneyPlanner() {
   };
 
   const formatCompactDuration = (mins?: number) => {
-    if (!mins || mins <= 0) return '0m';
+    if (!mins || mins <= 0) return '0h 0m';
     const days = Math.floor(mins / 1440);
     const remMins = mins % 1440;
     const hours = Math.floor(remMins / 60);
@@ -326,10 +357,7 @@ export default function JourneyPlanner() {
     if (days > 0) {
       return `${days} day${days > 1 ? 's' : ''} ${hours}h ${m}m`;
     }
-    if (hours > 0) {
-      return `${hours}h ${m}m`;
-    }
-    return `${m}m`;
+    return `${hours}h ${m}m`;
   };
 
   const formatKm = (km?: number | null, fallbackMinutes?: number) => {
@@ -372,7 +400,7 @@ export default function JourneyPlanner() {
     const delay = getTypicalDelayMinutes(j.firstTrainNumber);
     if (delay > 0) {
       const destName = translateName(j.destinationStationName, language) || j.destinationStationCode;
-      return `Train ${j.firstTrainNumber} usually runs ${delay}m late into ${destName} (${j.destinationStationCode}).`;
+      return `Train ${j.firstTrainNumber} usually runs ${formatDelayInHours(delay)} late into ${destName} (${j.destinationStationCode}).`;
     }
     return null;
   };
@@ -382,13 +410,11 @@ export default function JourneyPlanner() {
     const code = j.transferStationCode;
     const train1 = j.firstTrainNumber;
     const delay = getTypicalDelayMinutes(train1) || 35;
-    const delayHours = Math.floor(delay / 60);
-    const delayMins = delay % 60;
-    const delayText = delayHours > 0 ? `${delayHours}h ${delayMins}m` : `${delayMins}m`;
+    const delayText = formatDelayInHours(delay);
 
     const layover = j.layoverMinutes || 180;
     const buffer = Math.max(15, layover - delay);
-    const bufferText = formatCompactDuration(buffer);
+    const bufferText = formatDurationInHours(buffer);
     const nextTrain = j.secondTrainNumber;
     const nextTime = formatTimeToAMPM(j.transferDepartureTime);
     return `Change at ${stationName} (${code}). Train ${train1} usually runs ${delayText} late, leaving you ${bufferText} to switch. If missed, the next train is ${nextTrain} at ${nextTime}.`;
@@ -420,14 +446,21 @@ export default function JourneyPlanner() {
     setShowOverlay(true);
     if (Object.keys(overlayData).length > 0) return;
 
+    const trainNumbers: string[] = [];
+    journeys.forEach((j) => {
+      if (j.firstTrainNumber) trainNumbers.push(j.firstTrainNumber);
+      if (j.secondTrainNumber) trainNumbers.push(j.secondTrainNumber);
+    });
+    const unique = Array.from(new Set(trainNumbers));
+    const overlayKey = `${unique.join(',')}|${travelDate}`;
+    const cachedOverlay = journeyOverlayCache.get(overlayKey);
+    if (cachedOverlay && Date.now() - cachedOverlay.timestamp < JOURNEY_CACHE_TTL_MS) {
+      setOverlayData(cachedOverlay.data);
+      return;
+    }
+
     setLoadingOverlay(true);
     try {
-      const trainNumbers: string[] = [];
-      journeys.forEach((j) => {
-        if (j.firstTrainNumber) trainNumbers.push(j.firstTrainNumber);
-        if (j.secondTrainNumber) trainNumbers.push(j.secondTrainNumber);
-      });
-      const unique = Array.from(new Set(trainNumbers));
       const res: any = await getJourneyOverlay({ trains: unique, date: travelDate });
       const delaysMap: Record<string, number> = {};
       if (res?.data?.delays) {
@@ -437,6 +470,7 @@ export default function JourneyPlanner() {
           }
         });
       }
+      journeyOverlayCache.set(overlayKey, { data: delaysMap, timestamp: Date.now() });
       setOverlayData(delaysMap);
     } catch (e) {
       console.warn('Could not fetch journey delay overlay:', e);
@@ -560,7 +594,7 @@ export default function JourneyPlanner() {
   });
 
   return (
-    <div className="max-w-5xl lg:max-w-[1520px] mx-auto px-3 sm:px-4 py-6 sm:py-12 space-y-6 sm:space-y-8 relative">
+    <div className="w-full px-0 sm:px-4 py-3 sm:py-8 space-y-5 sm:space-y-8 relative">
       {/* Background Glow Accents */}
       <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-blue-500/5 rounded-full blur-[120px] pointer-events-none animate-glow-pulse" />
       <div className="absolute bottom-10 right-1/4 w-[400px] h-[400px] bg-indigo-500/5 rounded-full blur-[100px] pointer-events-none" />
@@ -631,7 +665,7 @@ export default function JourneyPlanner() {
       </div>
 
       {/* Query Form Box - Styled matching RailRadar Multi-City Planner */}
-      <div ref={formRef} className="bg-[#0b1329] border border-slate-800 rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-5 sm:space-y-6 relative shadow-2xl max-w-2xl lg:max-w-4xl mx-auto backdrop-blur-xl">
+      <div ref={formRef} className="bg-[#0b1329] border-y sm:border border-slate-800 rounded-none sm:rounded-3xl p-4 sm:p-7 space-y-5 sm:space-y-6 relative shadow-2xl w-full lg:max-w-4xl mx-auto backdrop-blur-xl">
         <div className="text-base sm:text-lg font-bold text-slate-200 pb-2 border-b border-slate-800">
           Multi-City Journey Planner
         </div>
@@ -1659,8 +1693,15 @@ export default function JourneyPlanner() {
 
       {/* Email Itinerary Modal */}
       {emailModalJourney && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5">
+        <div
+          data-modal-open="true"
+          onClick={() => setEmailModalJourney(null)}
+          className="fixed inset-0 z-[110] flex items-center justify-center p-0 sm:p-4 bg-slate-950/90 backdrop-blur-sm animate-fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border-0 sm:border border-slate-800 rounded-none sm:rounded-2xl max-w-none sm:max-w-md w-full h-[100dvh] sm:h-auto p-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl space-y-5 flex flex-col justify-center"
+          >
             <div className="flex items-start justify-between">
               <div className="space-y-1">
                 <div className="inline-flex items-center space-x-1.5 text-xs font-bold text-blue-400 uppercase tracking-widest">
@@ -1673,6 +1714,8 @@ export default function JourneyPlanner() {
               </div>
               <button
                 onClick={() => setEmailModalJourney(null)}
+                data-modal-close="true"
+                aria-label="Close"
                 className="text-slate-500 hover:text-white text-sm p-1 cursor-pointer"
               >
                 ✕

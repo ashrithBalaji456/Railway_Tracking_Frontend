@@ -1,4 +1,7 @@
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { useModalBackGesture } from '../utils/modalBackGesture';
+import { formatDurationInHours } from '../utils/liveStatusUtils';
 import {
   X,
   Bell,
@@ -85,27 +88,7 @@ export default function NotificationPreferencesModal({ isOpen, onClose }: Notifi
     };
   }, []);
 
-  // Initial load from localStorage & API
-  useEffect(() => {
-    if (!isOpen) return;
-
-    // Intercept Android hardware back gesture to close modal and prevent app exit
-    const handleAndroidBack = (e: Event) => {
-      e.preventDefault();
-      if (isSoundManagerOpen) {
-        setIsSoundManagerOpen(false);
-      } else if (isLockScreenTesterOpen) {
-        setIsLockScreenTesterOpen(false);
-      } else {
-        onClose();
-      }
-    };
-
-    window.addEventListener('app:android-back', handleAndroidBack);
-    return () => {
-      window.removeEventListener('app:android-back', handleAndroidBack);
-    };
-  }, [isOpen, onClose, isSoundManagerOpen, isLockScreenTesterOpen]);
+  useModalBackGesture(isOpen && !isSoundManagerOpen && !isLockScreenTesterOpen, onClose);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -231,23 +214,27 @@ export default function NotificationPreferencesModal({ isOpen, onClose }: Notifi
 
   if (!isOpen) return null;
 
-  return (
-    <div data-modal-open="true" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
+  return createPortal(
+    <div
+      data-modal-open="true"
+      onClick={onClose}
+      className="fixed inset-0 z-[110] flex items-center justify-center p-0 sm:p-4 bg-slate-950/90 backdrop-blur-md animate-in fade-in duration-200"
+    >
       <div 
-        className="w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="w-full max-w-none sm:max-w-2xl h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[90vh] bg-slate-900 border-0 sm:border border-slate-800 rounded-none sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] sm:pt-0 sm:pb-0"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="p-6 bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 border-b border-slate-800/80 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+        <div className="p-4 sm:p-6 bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 border-b border-slate-800/80 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
               <Bell className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+            <div className="min-w-0">
+              <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2 truncate">
                 Alerts & Preferences Center
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 truncate">
                 Manage your travel reminders, night alarms, and notification channels
               </p>
             </div>
@@ -256,24 +243,24 @@ export default function NotificationPreferencesModal({ isOpen, onClose }: Notifi
             onClick={onClose}
             data-modal-close="true"
             aria-label="Close"
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex border-b border-slate-800/80 bg-slate-950/40 px-6 pt-3 gap-2">
+        <div className="flex border-b border-slate-800/80 bg-slate-950/40 px-3 sm:px-6 pt-3 gap-1 sm:gap-2 shrink-0">
           <button
             onClick={() => setActiveTab('preferences')}
-            className={`pb-3 px-4 text-xs font-semibold flex items-center gap-2 border-b-2 transition-all ${
+            className={`pb-3 px-2 sm:px-4 text-xs font-semibold flex items-center gap-1.5 sm:gap-2 border-b-2 transition-all flex-1 sm:flex-initial justify-center cursor-pointer ${
               activeTab === 'preferences'
                 ? 'border-indigo-500 text-indigo-400'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Sliders className="w-4 h-4" />
-            Notification Rules & Channels
+            <Sliders className="w-4 h-4 shrink-0" />
+            <span className="truncate">Notification Rules</span>
           </button>
           <button
             onClick={() => {
@@ -281,22 +268,22 @@ export default function NotificationPreferencesModal({ isOpen, onClose }: Notifi
               if (email.trim()) fetchActiveReminders(email.trim());
               checkArmedAlarm();
             }}
-            className={`pb-3 px-4 text-xs font-semibold flex items-center gap-2 border-b-2 transition-all relative ${
+            className={`pb-3 px-2 sm:px-4 text-xs font-semibold flex items-center gap-1.5 sm:gap-2 border-b-2 transition-all relative flex-1 sm:flex-initial justify-center cursor-pointer ${
               activeTab === 'activeReminders'
                 ? 'border-indigo-500 text-indigo-400'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Clock className="w-4 h-4" />
-            Active Reminders & Alarms
+            <Clock className="w-4 h-4 shrink-0" />
+            <span className="truncate">Active Alarms</span>
             {(reminders.length > 0 || armedAlarms.length > 0) && (
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             )}
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-6 flex-1 custom-scrollbar">
+        <div className="p-3.5 sm:p-6 overflow-y-auto space-y-5 sm:space-y-6 flex-1 custom-scrollbar">
           {activeTab === 'preferences' ? (
             <form onSubmit={handleSavePreferences} className="space-y-6">
               {/* Identity & Channels */}
@@ -417,7 +404,7 @@ export default function NotificationPreferencesModal({ isOpen, onClose }: Notifi
                         </div>
                       </div>
                       <span className="text-xs font-bold text-amber-400 px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-500/20">
-                        {delayAlertThresholdMinutes} mins
+                        {formatDurationInHours(delayAlertThresholdMinutes)}
                       </span>
                     </div>
 
@@ -433,7 +420,7 @@ export default function NotificationPreferencesModal({ isOpen, onClose }: Notifi
                               : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white hover:border-slate-600'
                           }`}
                         >
-                          {mins} mins delay
+                          {formatDurationInHours(mins)} delay
                         </button>
                       ))}
                     </div>
@@ -529,7 +516,7 @@ export default function NotificationPreferencesModal({ isOpen, onClose }: Notifi
                             Lock-Screen Device Push Alerts
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            Plays audio chime & shows native OS notification when delay &gt; {delayAlertThresholdMinutes}m
+                            Plays audio chime & shows native OS notification when delay &gt; {formatDurationInHours(delayAlertThresholdMinutes)}
                           </div>
                         </div>
                         {webNotificationService.getPermission() === 'granted' ? (
@@ -660,10 +647,7 @@ export default function NotificationPreferencesModal({ isOpen, onClose }: Notifi
                           </div>
                           <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1">
                             <span>
-                              Trigger: <strong>{(() => {
-                                const m = alarm.triggerMinutes || 30;
-                                return m >= 60 ? (m % 60 === 0 ? `${m / 60} hour${m > 60 ? 's' : ''}` : `${(m / 60).toFixed(1)} hours`) : `${m} mins`;
-                              })()}</strong> prior
+                              Trigger: <strong>{formatDurationInHours(alarm.triggerMinutes || 30)}</strong> prior
                             </span>
                             <span>
                               Tone: <strong className="text-slate-200">
@@ -819,7 +803,8 @@ export default function NotificationPreferencesModal({ isOpen, onClose }: Notifi
         selectedCustomSoundId={selectedCustomSoundId}
       />
         </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

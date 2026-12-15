@@ -239,8 +239,8 @@ export default function Blogs() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 pb-20 pt-4 px-3 sm:px-6 lg:px-8 xl:px-10">
-      <div className="max-w-[1560px] w-full mx-auto space-y-8">
+    <div className="min-h-screen bg-slate-950 text-slate-100 pb-20 pt-3 sm:pt-4 px-1.5 sm:px-6 lg:px-8 xl:px-10">
+      <div className="w-full space-y-8">
         
         {/* Header Title & Subtitle */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-800/80 pb-6">

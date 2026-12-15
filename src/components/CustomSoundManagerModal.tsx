@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { useModalBackGesture } from '../utils/modalBackGesture';
 import { 
   Music, 
   Upload, 
@@ -33,6 +35,8 @@ export default function CustomSoundManagerModal({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useModalBackGesture(isOpen, onClose);
 
   const loadSounds = async () => {
     try {
@@ -148,9 +152,16 @@ export default function CustomSoundManagerModal({
     await loadSounds();
   };
 
-  return (
-    <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-4 animate-in fade-in duration-200">
-      <div className="bg-slate-900 border border-indigo-500/30 rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-5 shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh]">
+  return createPortal(
+    <div
+      data-modal-open="true"
+      onClick={onClose}
+      className="fixed inset-0 bg-slate-950/90 backdrop-blur-md flex items-center justify-center z-[120] p-0 sm:p-4 animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-slate-900 border-0 sm:border border-indigo-500/30 rounded-none sm:rounded-2xl max-w-none sm:max-w-lg w-full h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[90vh] px-3.5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-6 space-y-4 sm:space-y-5 shadow-2xl relative overflow-hidden flex flex-col"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
           <div className="flex items-center gap-3">
@@ -169,6 +180,8 @@ export default function CustomSoundManagerModal({
           <button
             type="button"
             onClick={onClose}
+            data-modal-close="true"
+            aria-label="Close"
             className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -390,6 +403,7 @@ export default function CustomSoundManagerModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

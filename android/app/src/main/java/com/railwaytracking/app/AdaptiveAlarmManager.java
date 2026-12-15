@@ -43,12 +43,74 @@ public class AdaptiveAlarmManager {
     public static final String TELEMETRY_CHANNEL_ID = "railtrack_live_telemetry_v2";
 
     private static AdaptiveAlarmManager instance;
+    private static final Object SYNC_COORD_LOCK = new Object();
 
     public static synchronized AdaptiveAlarmManager getInstance() {
         if (instance == null) {
             instance = new AdaptiveAlarmManager();
         }
         return instance;
+    }
+
+    /**
+     * Atomically checks if a live sync for this train/alarm already occurred within minGapMs.
+     * Returns 0 if this caller reserved the slot and may proceed; otherwise returns positive deferMs.
+     */
+    public static long tryReserveSyncSlot(Context context, String trainNumber, String alarmId, long minGapMs) {
+        if (context == null) return 0L;
+        String cleanTrain = trainNumber != null ? trainNumber.trim() : "";
+        String trainSyncKey = "lastTrainSyncMillis_" + cleanTrain;
+        synchronized (SYNC_COORD_LOCK) {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            long trainLastSync = cleanTrain.isEmpty() ? 0L : prefs.getLong(trainSyncKey, 0L);
+
+            JSONObject alarmsMap = getAlarmsMap(prefs);
+            JSONObject alarmObj = alarmId != null ? alarmsMap.optJSONObject(alarmId) : null;
+            long alarmLastSync = alarmObj != null ? alarmObj.optLong("lastSyncMillis", 0L) : 0L;
+            long latestSync = Math.max(trainLastSync, alarmLastSync);
+
+            if (latestSync > 0 && (now - latestSync) < minGapMs) {
+                return Math.max(30_000L, 120_000L - (now - latestSync));
+            }
+
+            SharedPreferences.Editor ed = prefs.edit();
+            if (!cleanTrain.isEmpty()) {
+                ed.putLong(trainSyncKey, now);
+            }
+            if (alarmObj != null) {
+                try {
+                    alarmObj.put("lastSyncMillis", now);
+                    alarmsMap.put(alarmId, alarmObj);
+                    ed.putString(PREF_ALARMS_MAP, alarmsMap.toString());
+                } catch (Exception ignored) {}
+            }
+            ed.putLong("lastSyncMillis", now);
+            ed.apply();
+            return 0L;
+        }
+    }
+
+    public static void clearSyncSlotOnFailure(Context context, String trainNumber, String alarmId) {
+        if (context == null) return;
+        String cleanTrain = trainNumber != null ? trainNumber.trim() : "";
+        synchronized (SYNC_COORD_LOCK) {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences.Editor ed = prefs.edit();
+            if (!cleanTrain.isEmpty()) {
+                ed.remove("lastTrainSyncMillis_" + cleanTrain);
+            }
+            JSONObject alarmsMap = getAlarmsMap(prefs);
+            JSONObject alarmObj = alarmId != null ? alarmsMap.optJSONObject(alarmId) : null;
+            if (alarmObj != null) {
+                try {
+                    alarmObj.put("lastSyncMillis", 0L);
+                    alarmsMap.put(alarmId, alarmObj);
+                    ed.putString(PREF_ALARMS_MAP, alarmsMap.toString());
+                } catch (Exception ignored) {}
+            }
+            ed.apply();
+        }
     }
 
     public static String buildAlarmId(String trainNumber, String stationCode) {
@@ -166,7 +228,8 @@ public class AdaptiveAlarmManager {
                     .putString("journeyDate", journeyDate != null ? journeyDate : "")
                     .putString("backendUrl", backendUrl != null ? backendUrl : "https://railway-tracking-backend-gwa2.onrender.com")
                     .putLong("targetTriggerMillis", targetTriggerMillis)
-                    .putLong("lastSyncMillis", System.currentTimeMillis());
+                    .putLong("lastSyncMillis", System.currentTimeMillis())
+                    .putLong("lastTrainSyncMillis_" + (trainNumber != null ? trainNumber.trim() : ""), System.currentTimeMillis());
             if (currentDistanceKm > 0) {
                 editor.putFloat("lastKnownDistanceKm", (float) currentDistanceKm);
             }

@@ -11,6 +11,11 @@ import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleM
 import NearbyStationsPanel from '../components/NearbyStationsPanel';
 import RakeTypeBadge from '../components/RakeTypeBadge';
 import DisruptionBadge from '../components/DisruptionBadge';
+import { formatDurationInHours } from '../utils/liveStatusUtils';
+
+const BETWEEN_CACHE_TTL_MS = 10 * 60 * 1000;
+const betweenPlanCache = new Map<string, { trains: any[]; srcStation: any; dstStation: any; timestamp: number }>();
+const betweenStationCache = new Map<string, any>();
 
 export default function TrainsBetweenStations() {
   const { language } = useLanguage();
@@ -84,14 +89,9 @@ export default function TrainsBetweenStations() {
     return `${hours}:${minutes} ${ampm}`;
   };
 
-  // Format duration into compact string e.g. "2h 8m"
+  // Format duration strictly in hours + mins e.g. "0h 45m", "2h 8m"
   const formatDurationCompact = (mins?: number) => {
-    if (!mins || mins <= 0) return '0m';
-    const hours = Math.floor(mins / 60);
-    const m = mins % 60;
-    if (hours > 0 && m > 0) return `${hours}h ${m}m`;
-    if (hours > 0) return `${hours}h`;
-    return `${m}m`;
+    return formatDurationInHours(mins);
   };
 
   // Format distance in km
@@ -247,13 +247,23 @@ export default function TrainsBetweenStations() {
     return Array.from(map.values()).map(v => v.item);
   };
 
-  // Fetch trains function with optional nearby cluster expansion
-  const fetchTrainsBetween = async (srcCode: string, dstCode: string, dateParamStr: string, useNearby?: boolean) => {
+  // Fetch trains function with optional nearby cluster expansion (cached to prevent extra API calls on Back)
+  const fetchTrainsBetween = async (srcCode: string, dstCode: string, dateParamStr: string, useNearby?: boolean, forceRefresh = false) => {
     if (!srcCode || !dstCode) return;
+    const nearbyActive = useNearby !== undefined ? useNearby : searchNearby;
+    const cacheKey = `${srcCode.toUpperCase()}|${dstCode.toUpperCase()}|${dateParamStr || ''}|${nearbyActive}`;
+    const cached = !forceRefresh ? betweenPlanCache.get(cacheKey) : undefined;
+    if (cached && Date.now() - cached.timestamp < BETWEEN_CACHE_TTL_MS) {
+      setTrains(cached.trains);
+      setSearched(true);
+      setLoading(false);
+      setError('');
+      return cached.trains;
+    }
+
     setLoading(true);
     setError('');
     setSearched(true);
-    const nearbyActive = useNearby !== undefined ? useNearby : searchNearby;
     try {
       const dateQuery = dateParamStr ? `&date=${dateParamStr}` : '';
 
@@ -262,7 +272,15 @@ export default function TrainsBetweenStations() {
         `/api/v1/journey/plan?source=${srcCode}&destination=${dstCode}${dateQuery}&nearby=${nearbyActive}`
       );
       const data = response?.data || (Array.isArray(response) ? response : []);
-      setTrains(deduplicateJourneys(data, srcCode, dstCode));
+      const deduped = deduplicateJourneys(data, srcCode, dstCode);
+      setTrains(deduped);
+      betweenPlanCache.set(cacheKey, {
+        trains: deduped,
+        srcStation: selectedSource,
+        dstStation: selectedDest,
+        timestamp: Date.now()
+      });
+      return deduped;
     } catch (err: any) {
       setError(err.message || 'Failed to fetch trains between stations.');
       setTrains([]);
@@ -271,7 +289,7 @@ export default function TrainsBetweenStations() {
     }
   };
 
-  // Initial load from URL search params
+  // Initial load from URL search params (hits cache immediately on Back with zero extra API calls)
   useEffect(() => {
     const src = searchParams.get('source');
     const dst = searchParams.get('destination');
@@ -283,24 +301,49 @@ export default function TrainsBetweenStations() {
     setTravelDate(dt);
 
     if (src && dst) {
+      const cacheKey = `${src.toUpperCase()}|${dst.toUpperCase()}|${dt || ''}|${nearbyVal}`;
+      const cached = betweenPlanCache.get(cacheKey);
+      if (cached && Date.now() - cached.timestamp < BETWEEN_CACHE_TTL_MS && cached.srcStation && cached.dstStation) {
+        setSelectedSource(cached.srcStation);
+        setSourceQuery(`${cached.srcStation.stationName} (${cached.srcStation.stationCode})`);
+        setSelectedDest(cached.dstStation);
+        setDestQuery(`${cached.dstStation.stationName} (${cached.dstStation.stationCode})`);
+        setTrains(cached.trains);
+        setSearched(true);
+        setLoading(false);
+        return;
+      }
+
       (async () => {
         setLoading(true);
         setError('');
         try {
+          const cachedS = betweenStationCache.get(src.toUpperCase());
+          const cachedD = betweenStationCache.get(dst.toUpperCase());
           const [sRes, dRes]: any = await Promise.all([
-            api.get(`/api/v1/stations?query=${src}`),
-            api.get(`/api/v1/stations?query=${dst}`)
+            cachedS ? Promise.resolve({ data: [cachedS] }) : api.get(`/api/v1/stations?query=${src}`),
+            cachedD ? Promise.resolve({ data: [cachedD] }) : api.get(`/api/v1/stations?query=${dst}`)
           ]);
 
           const sMatch = sRes?.data?.find((s: any) => s.stationCode.toUpperCase() === src.toUpperCase()) || sRes?.data?.[0] || { stationCode: src.toUpperCase(), stationName: src.toUpperCase() };
           const dMatch = dRes?.data?.find((s: any) => s.stationCode.toUpperCase() === dst.toUpperCase()) || dRes?.data?.[0] || { stationCode: dst.toUpperCase(), stationName: dst.toUpperCase() };
+          betweenStationCache.set(src.toUpperCase(), sMatch);
+          betweenStationCache.set(dst.toUpperCase(), dMatch);
 
           setSelectedSource(sMatch);
           setSourceQuery(`${sMatch.stationName} (${sMatch.stationCode})`);
           setSelectedDest(dMatch);
           setDestQuery(`${dMatch.stationName} (${dMatch.stationCode})`);
 
-          await fetchTrainsBetween(src, dst, dt, nearbyVal);
+          const loaded = await fetchTrainsBetween(src, dst, dt, nearbyVal);
+          if (loaded) {
+            betweenPlanCache.set(cacheKey, {
+              trains: loaded,
+              srcStation: sMatch,
+              dstStation: dMatch,
+              timestamp: Date.now()
+            });
+          }
         } catch (err: any) {
           setError(err.message || 'Failed to load stations.');
         } finally {
@@ -543,7 +586,7 @@ export default function TrainsBetweenStations() {
   };
 
   return (
-    <div className="max-w-5xl lg:max-w-[1520px] mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-4 sm:space-y-6 relative text-slate-200">
+    <div className="w-full px-0 sm:px-4 py-3 sm:py-6 space-y-4 sm:space-y-6 relative text-slate-200">
       {/* Top Header Row with Back to Home & Action Pills */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
         {/* Left: Back to Home + Route Title */}

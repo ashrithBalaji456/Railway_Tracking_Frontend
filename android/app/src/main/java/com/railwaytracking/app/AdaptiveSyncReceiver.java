@@ -142,10 +142,10 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
             }
         }
 
-        // Guard against duplicate background wakes within the backend's 2-minute cache window
-        if (lastSyncMillis > 0 && (now - lastSyncMillis) < 90_000L) {
-            long deferMs = Math.max(30_000L, 120_000L - (now - lastSyncMillis));
-            Log.d(TAG, "Skipping duplicate sync for [" + finalAlarmId + "] (synced " + ((now - lastSyncMillis) / 1000) + "s ago). Next in " + (deferMs / 1000) + "s.");
+        // Atomic cross-component guard against duplicate background wakes within the backend's 2-minute cache window
+        long deferMs = AdaptiveAlarmManager.tryReserveSyncSlot(context, trainNumber, finalAlarmId, 90_000L);
+        if (deferMs > 0L) {
+            Log.d(TAG, "Skipping duplicate sync for [" + finalAlarmId + "]. Next in " + (deferMs / 1000) + "s.");
             AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, deferMs);
             releaseLocks(wakeLock, screenLock);
             return;
@@ -177,6 +177,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
 
                 int responseCode = conn.getResponseCode();
                 if (responseCode != 200) {
+                    AdaptiveAlarmManager.clearSyncSlotOnFailure(context, trainNumber, finalAlarmId);
                     Log.w(TAG, "Live status HTTP failed with code: " + responseCode + " for train " + trainNumber + ". Retrying in 3 mins.");
                     AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 3 * 60 * 1000L);
                     return;
@@ -194,6 +195,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
 
                 JSONObject root = new JSONObject(sb.toString());
                 if (!root.optBoolean("success", false) || !root.has("data")) {
+                    AdaptiveAlarmManager.clearSyncSlotOnFailure(context, trainNumber, finalAlarmId);
                     Log.w(TAG, "Backend returned unsuccessful live payload for train " + trainNumber + ". Retrying in 10 mins.");
                     AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 10 * 60 * 1000L);
                     return;

@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { useModalBackGesture } from '../utils/modalBackGesture';
 import { 
   X, 
   Clock, 
@@ -43,6 +45,8 @@ export default function AlarmCockpitModal({ isOpen, onClose }: AlarmCockpitModal
   const [notifTestStatus, setNotifTestStatus] = useState<string | null>(null);
   const [isLockTestModalOpen, setIsLockTestModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useModalBackGesture(isOpen && !isLockTestModalOpen, onClose);
 
   const loadSounds = async () => {
     try {
@@ -236,23 +240,30 @@ export default function AlarmCockpitModal({ isOpen, onClose }: AlarmCockpitModal
     }
   };
 
-  return (
-    <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-4 animate-in fade-in duration-200">
-      <div className="bg-slate-900 border border-amber-500/30 rounded-2xl max-w-xl w-full p-5 sm:p-6 space-y-5 shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh]">
+  return createPortal(
+    <div
+      data-modal-open="true"
+      onClick={onClose}
+      className="fixed inset-0 bg-slate-950/90 backdrop-blur-md flex items-center justify-center z-[110] p-0 sm:p-4 animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-slate-900 border-0 sm:border border-amber-500/30 rounded-none sm:rounded-2xl max-w-none sm:max-w-xl w-full h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[90vh] px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-6 space-y-4 sm:space-y-5 shadow-2xl relative overflow-hidden flex flex-col"
+      >
         {/* Glow corner */}
         <div className="absolute top-0 right-0 w-44 h-44 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
 
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-gradient-to-br from-amber-500/20 to-orange-500/20 text-amber-400 rounded-xl border border-amber-500/30">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 bg-gradient-to-br from-amber-500/20 to-orange-500/20 text-amber-400 rounded-xl border border-amber-500/30 shrink-0">
               <Clock className="w-5 h-5 text-amber-400" />
             </div>
-            <div>
-              <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+            <div className="min-w-0">
+              <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2 truncate">
                 <span>Alarm Center & Audio Settings</span>
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 truncate">
                 Manage custom MP3 ringtones, test lock-screen timers, and preview alarms
               </p>
             </div>
@@ -260,7 +271,9 @@ export default function AlarmCockpitModal({ isOpen, onClose }: AlarmCockpitModal
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition cursor-pointer"
+            data-modal-close="true"
+            aria-label="Close"
+            className="text-slate-400 hover:text-white p-2 rounded-lg hover:bg-slate-800 transition cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -270,21 +283,21 @@ export default function AlarmCockpitModal({ isOpen, onClose }: AlarmCockpitModal
         <div className="flex border-b border-slate-800 shrink-0">
           {[
             { id: 'sounds' as const, label: '🎵 MP3 & Ringtones', icon: Music },
-            { id: 'lockTest' as const, label: '⏰ Lock-Screen Test (2m)', icon: Smartphone },
+            { id: 'lockTest' as const, label: '⏰ Lock Test (0h 2m)', icon: Smartphone },
             { id: 'instantTest' as const, label: '🔔 Instant Test', icon: Volume2 }
           ].map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex-1 pb-2.5 text-xs font-bold border-b-2 transition flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`flex-1 pb-2.5 px-1 text-[11px] sm:text-xs font-bold border-b-2 transition flex items-center justify-center gap-1 cursor-pointer ${
                 activeTab === tab.id
                   ? 'border-amber-400 text-amber-300'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
-              <tab.icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
+              <tab.icon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{tab.label}</span>
             </button>
           ))}
         </div>
@@ -711,7 +724,8 @@ export default function AlarmCockpitModal({ isOpen, onClose }: AlarmCockpitModal
         selectedToneType={alarmTone}
         selectedCustomSoundId={selectedCustomSoundId}
       />
-    </div>
+    </div>,
+    document.body
   );
 }
 

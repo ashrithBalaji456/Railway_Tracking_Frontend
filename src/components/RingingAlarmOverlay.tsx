@@ -1,4 +1,5 @@
 import { Bell, AlertOctagon, Check, Luggage, Volume2, Train, Clock } from 'lucide-react';
+import { formatDurationInHours } from '../utils/liveStatusUtils';
 
 interface RingingAlarmOverlayProps {
   isOpen: boolean;
@@ -77,7 +78,7 @@ export default function RingingAlarmOverlay({
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-black/50 border border-white/20 rounded-2xl p-4">
           <div className="text-center">
             <span className="block text-[11px] text-slate-300 uppercase font-bold">Estimated Time</span>
-            <span className="text-2xl sm:text-3xl font-black text-amber-300">~{etaMinutes}m</span>
+            <span className="text-2xl sm:text-3xl font-black text-amber-300">~{formatDurationInHours(etaMinutes)}</span>
           </div>
           {distanceKm != null && distanceKm > 0 && (
             <div className="text-center">

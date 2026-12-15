@@ -24,6 +24,8 @@ import {
 import type { TrainException, TrainExceptionSummary, TrainBetweenStations } from '../types';
 import DisruptionAlertModal from '../components/DisruptionAlertModal';
 import CurvedSelect from '../components/CurvedSelect';
+import { formatDelayInHours, formatDurationInHours } from '../utils/liveStatusUtils';
+import { useModalBackGesture } from '../utils/modalBackGesture';
 
 export default function DisruptionsPage() {
   const navigate = useNavigate();
@@ -42,6 +44,7 @@ export default function DisruptionsPage() {
 
   // Modal for Alternative Trains
   const [altModalOpen, setAltModalOpen] = useState<boolean>(false);
+  useModalBackGesture(altModalOpen, () => setAltModalOpen(false));
   const [altLoading, setAltLoading] = useState<boolean>(false);
   const [altError, setAltError] = useState<string>('');
   const [altTrains, setAltTrains] = useState<TrainBetweenStations[]>([]);
@@ -305,15 +308,14 @@ export default function DisruptionsPage() {
     if (hrsLateMatch) {
       const totalMins = parseInt(hrsLateMatch[1], 10) * 60 + parseInt(hrsLateMatch[2], 10);
       if (totalMins > 0) {
-        delayChip = totalMins >= 60
-          ? `+${Math.floor(totalMins / 60)}h ${totalMins % 60 > 0 ? `${totalMins % 60}m` : ''}`.trim() + ' Late'
-          : `+${totalMins}m Late`;
+        delayChip = `${formatDelayInHours(totalMins, { includeSign: true })} Late`;
       }
       bodyText = bodyText.replace(hrsLateMatch[0], '').trim();
     } else {
       const minsLateMatch = bodyText.match(/\(?\s*(\d+)\s*min(?:s|utes?)?\s*late\s*\)?/i);
       if (minsLateMatch) {
-        delayChip = `+${minsLateMatch[1]}m Late`;
+        const parsedM = parseInt(minsLateMatch[1], 10);
+        delayChip = `${formatDelayInHours(parsedM, { includeSign: true })} Late`;
         bodyText = bodyText.replace(minsLateMatch[0], '').trim();
       }
     }
@@ -608,7 +610,7 @@ export default function DisruptionsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-7xl lg:max-w-[1520px] mx-auto px-1 sm:px-2">
+    <div className="space-y-5 w-full px-0 sm:px-2">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -654,7 +656,7 @@ export default function DisruptionsPage() {
               Cached •{' '}
               {Math.max(1, Math.round((Date.now() - lastSyncedAt) / 60000)) <= 1
                 ? 'Just updated'
-                : `${Math.round((Date.now() - lastSyncedAt) / 60000)}m ago`}
+                : `${formatDurationInHours(Math.round((Date.now() - lastSyncedAt) / 60000))} ago`}
             </span>
           )}
           <button
@@ -1141,8 +1143,15 @@ export default function DisruptionsPage() {
 
       {/* Alternative Trains Modal */}
       {altModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+        <div
+          data-modal-open="true"
+          onClick={() => setAltModalOpen(false)}
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border-0 sm:border border-slate-800 rounded-none sm:rounded-2xl w-full max-w-none sm:max-w-2xl h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[85vh] flex flex-col overflow-hidden shadow-2xl pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] sm:pt-0 sm:pb-0"
+          >
             {/* Modal Header */}
             <div className="p-4 border-b border-slate-800 flex items-center justify-between">
               <div>
@@ -1156,6 +1165,8 @@ export default function DisruptionsPage() {
               </div>
               <button
                 onClick={() => setAltModalOpen(false)}
+                data-modal-close="true"
+                aria-label="Close"
                 className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white"
               >
                 ✕

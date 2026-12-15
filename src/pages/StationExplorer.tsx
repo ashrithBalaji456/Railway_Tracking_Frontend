@@ -9,7 +9,8 @@ import RecentSearchesDropdown from '../components/RecentSearchesDropdown';
 import { getStationDisplayName } from '../utils/stationUtils';
 import { getStationGastronomy, STATION_GASTRONOMY } from '../data/stationGastronomy';
 import { STATION_AMENITIES, type StationAmenity, getStationAmenitiesForStation, getStationCategoryDetails } from '../data/stationAmenities';
-import { getDepartedWindowInfo, formatTimeForDisplay } from '../utils/liveStatusUtils';
+import { getDepartedWindowInfo, formatTimeForDisplay, formatDelayInHours, formatDurationInHours } from '../utils/liveStatusUtils';
+import { useModalBackGesture } from '../utils/modalBackGesture';
 import { X, Mail, Send, MessageSquare } from 'lucide-react';
 import whatsappShareService from '../utils/whatsappShareService';
 import { getStationCategory, getStationCoords } from '../utils/stationClusters';
@@ -31,15 +32,37 @@ interface CachedLiveBoard {
 
 const LIVE_BOARD_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const TIMETABLE_TTL_MS = 30 * 60 * 1000;  // 30 minutes
+const WEATHER_TTL_MS = 15 * 60 * 1000;    // 15 minutes
+const FAVORITES_TTL_MS = 5 * 60 * 1000;   // 5 minutes
 
 const stationTimetableCache = new Map<string, CachedTimetable>();
 const stationLiveBoardCache = new Map<string, CachedLiveBoard>();
+const stationWeatherCache = new Map<string, { data: any; timestamp: number }>();
+const stationScrollCache = new Map<string, number>();
+let cachedFavoritesEntry: { token: string; map: Map<string, number>; timestamp: number } | null = null;
 const inFlightTimetable = new Map<string, Promise<any>>();
 const inFlightLiveBoard = new Map<string, Promise<any>>();
+
+type BoardMode = 'SCHEDULED' | 'LIVE' | 'FOOD' | 'FACILITIES';
+
+function parseBoardModeParam(raw: string | null): BoardMode {
+  const upper = (raw || '').trim().toUpperCase();
+  if (upper === 'LIVE' || upper === 'FOOD' || upper === 'FACILITIES' || upper === 'SCHEDULED') {
+    return upper;
+  }
+  return 'SCHEDULED';
+}
+
+function parseLiveHoursParam(raw: string | null): number {
+  const n = Number(raw);
+  return [2, 4, 6, 8].includes(n) ? n : 4;
+}
 
 export default function StationExplorer() {
   const [searchParams, setSearchParams] = useSearchParams();
   const stationCodeParam = searchParams.get('code') || '';
+  const modeParam = searchParams.get('mode');
+  const hoursParam = searchParams.get('hours');
 
   const [stationQuery, setStationQuery] = useState('');
   const [stationsList, setStationsList] = useState<any[]>([]);
@@ -47,7 +70,7 @@ export default function StationExplorer() {
   const [showStationDrop, setShowStationDrop] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
-  const [boardMode, setBoardMode] = useState<'SCHEDULED' | 'LIVE' | 'FOOD' | 'FACILITIES'>('SCHEDULED');
+  const [boardMode, setBoardMode] = useState<BoardMode>(() => parseBoardModeParam(modeParam));
   const [selectedAmenityModal, setSelectedAmenityModal] = useState<StationAmenity | null>(null);
 
   const resolvedStationCategory = getStationCategory(
@@ -65,9 +88,9 @@ export default function StationExplorer() {
   const [amenityFilter, setAmenityFilter] = useState<string>('ALL');
   const [weather, setWeather] = useState<{ temperature: number; windspeed: number; weathercode: number } | null>(null);
   const [selectedGastronomyCode, setSelectedGastronomyCode] = useState<string | null>(null);
-  const [liveHours, setLiveHours] = useState(4);
+  const [liveHours, setLiveHours] = useState<number>(() => parseLiveHoursParam(hoursParam));
   const [showDepartedOnLive, setShowDepartedOnLive] = useState(true);
-  const latestRequestedHoursRef = useRef<number>(4);
+  const latestRequestedHoursRef = useRef<number>(parseLiveHoursParam(hoursParam));
   const liveRequestSeqRef = useRef<number>(0);
   const [liveData, setLiveData] = useState<any>(null);
   const [liveLoading, setLiveLoading] = useState(false);
@@ -79,6 +102,51 @@ export default function StationExplorer() {
 
   // Email Station Live Board State
   const [showEmailModal, setShowEmailModal] = useState(false);
+
+  useModalBackGesture(Boolean(selectedAmenityModal), () => setSelectedAmenityModal(null));
+  useModalBackGesture(showEmailModal, () => {
+    setShowEmailModal(false);
+    setEmailStatus(null);
+  });
+
+  // Keep boardMode & liveHours synced with URL query params across browser/Android Back transitions
+  useEffect(() => {
+    const parsedMode = parseBoardModeParam(modeParam);
+    const parsedHours = parseLiveHoursParam(hoursParam);
+    setBoardMode((prev) => (prev !== parsedMode ? parsedMode : prev));
+    setLiveHours((prev) => (prev !== parsedHours ? parsedHours : prev));
+    latestRequestedHoursRef.current = parsedHours;
+  }, [modeParam, hoursParam]);
+
+  const switchBoardMode = (nextMode: BoardMode) => {
+    setBoardMode(nextMode);
+    if (stationCodeParam) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set('code', stationCodeParam.trim().toUpperCase());
+      nextParams.set('mode', nextMode);
+      if (nextMode === 'LIVE') {
+        nextParams.set('hours', String(liveHours));
+      } else {
+        nextParams.delete('hours');
+      }
+      setSearchParams(nextParams, { replace: true });
+    }
+  };
+
+  const switchLiveHours = (hours: number) => {
+    if (liveHours === hours) return;
+    setLiveData(null);
+    setLiveLoading(true);
+    setLiveHours(hours);
+    latestRequestedHoursRef.current = hours;
+    if (stationCodeParam) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set('code', stationCodeParam.trim().toUpperCase());
+      nextParams.set('mode', 'LIVE');
+      nextParams.set('hours', String(hours));
+      setSearchParams(nextParams, { replace: true });
+    }
+  };
   const [emailAddress, setEmailAddress] = useState<string>(localStorage.getItem('email') || '');
   const [emailSending, setEmailSending] = useState(false);
   const [emailStatus, setEmailStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -114,12 +182,19 @@ export default function StationExplorer() {
   };
 
   const [trains, setTrains] = useState<any[]>([]);
-  // Fetch Live Station Weather via Open-Meteo
+  // Fetch Live Station Weather via Open-Meteo (with 15m cache to avoid extra calls on Back)
   useEffect(() => {
     if (!selectedStation?.latitude || !selectedStation?.longitude) {
       setWeather(null);
       return;
     }
+    const codeKey = (selectedStation.stationCode || '').trim().toUpperCase();
+    const cachedW = codeKey ? stationWeatherCache.get(codeKey) : undefined;
+    if (cachedW && Date.now() - cachedW.timestamp < WEATHER_TTL_MS) {
+      setWeather(cachedW.data);
+      return;
+    }
+
     let isMounted = true;
     const fetchWeather = async () => {
       try {
@@ -130,6 +205,9 @@ export default function StationExplorer() {
           const data = await res.json();
           if (data?.current_weather) {
             setWeather(data.current_weather);
+            if (codeKey) {
+              stationWeatherCache.set(codeKey, { data: data.current_weather, timestamp: Date.now() });
+            }
           }
         }
       } catch (err) {
@@ -205,9 +283,7 @@ export default function StationExplorer() {
   const formatDelay = (minutes: number | null | undefined) => {
     if (minutes === null || minutes === undefined) return 'Scheduled';
     if (minutes <= 0) return 'On Time';
-    const hrs = Math.floor(minutes / 60);
-    const mins = minutes % 60;
-    return hrs > 0 ? `Delayed by ${hrs} hr${hrs > 1 ? 's' : ''} ${mins} min${mins > 1 ? 's' : ''}` : `Delayed by ${mins} mins`;
+    return `Delayed by ${formatDelayInHours(minutes)}`;
   };
 
   const dayCode = selectedDayCode();
@@ -223,7 +299,7 @@ export default function StationExplorer() {
   const [isFavorite, setIsFavorite] = useState(false);
   const [favoriteId, setFavoriteId] = useState<number | null>(null);
 
-  // Check if station is favorited on load
+  // Check if station is favorited on load (with 5m cache to avoid extra API calls on Back)
   useEffect(() => {
     const token = localStorage.getItem('accessToken');
     if (!token || !stationCodeParam) {
@@ -232,20 +308,32 @@ export default function StationExplorer() {
       return;
     }
 
+    const cleanCode = stationCodeParam.trim().toLowerCase();
+    if (
+      cachedFavoritesEntry &&
+      cachedFavoritesEntry.token === token &&
+      Date.now() - cachedFavoritesEntry.timestamp < FAVORITES_TTL_MS
+    ) {
+      const favId = cachedFavoritesEntry.map.get(cleanCode);
+      setIsFavorite(favId !== undefined);
+      setFavoriteId(favId ?? null);
+      return;
+    }
+
     const checkFavorite = async () => {
       try {
         const response: any = await api.get('/api/v1/favorites');
         if (response.success && response.data) {
-          const match = response.data.find(
-            (f: any) => f.favoriteType === 'STATION' && f.itemCode.toLowerCase() === stationCodeParam.toLowerCase()
-          );
-          if (match) {
-            setIsFavorite(true);
-            setFavoriteId(match.id);
-          } else {
-            setIsFavorite(false);
-            setFavoriteId(null);
+          const favMap = new Map<string, number>();
+          for (const f of response.data) {
+            if (f.favoriteType === 'STATION' && f.itemCode) {
+              favMap.set(String(f.itemCode).trim().toLowerCase(), f.id);
+            }
           }
+          cachedFavoritesEntry = { token, map: favMap, timestamp: Date.now() };
+          const favId = favMap.get(cleanCode);
+          setIsFavorite(favId !== undefined);
+          setFavoriteId(favId ?? null);
         }
       } catch (err) {
         console.error('Error checking favorite status', err);
@@ -254,6 +342,19 @@ export default function StationExplorer() {
 
     checkFavorite();
   }, [stationCodeParam]);
+
+  // Restore scroll position when returning to a cached station board
+  useEffect(() => {
+    if (!stationCodeParam) return;
+    const scrollKey = `${stationCodeParam.trim().toUpperCase()}_${boardMode}`;
+    const savedY = stationScrollCache.get(scrollKey);
+    if (savedY !== undefined && savedY > 0) {
+      stationScrollCache.delete(scrollKey);
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: savedY, behavior: 'auto' });
+      });
+    }
+  }, [stationCodeParam, boardMode, liveData, trains.length]);
 
   const handleToggleFavorite = async () => {
     const token = localStorage.getItem('accessToken');
@@ -268,6 +369,7 @@ export default function StationExplorer() {
         if (response.success) {
           setIsFavorite(false);
           setFavoriteId(null);
+          cachedFavoritesEntry?.map.delete(selectedStation.stationCode.trim().toLowerCase());
         }
       } else {
         const response: any = await api.post('/api/v1/favorites/station', {
@@ -277,6 +379,7 @@ export default function StationExplorer() {
         if (response.success && response.data) {
           setIsFavorite(true);
           setFavoriteId(response.data.id);
+          cachedFavoritesEntry?.map.set(selectedStation.stationCode.trim().toLowerCase(), response.data.id);
         }
       }
     } catch (err: any) {
@@ -573,7 +676,9 @@ export default function StationExplorer() {
       subtitle: match ? [match.district, match.state].filter(Boolean).filter((x: string) => x !== '-').join(', ') : undefined,
     });
 
-    setSearchParams({ code: cleanCode });
+    const nextParams: Record<string, string> = { code: cleanCode, mode: boardMode };
+    if (boardMode === 'LIVE') nextParams.hours = String(liveHours);
+    setSearchParams(nextParams);
     setStationQuery('');
     setStationsList([]);
     setShowStationDrop(false);
@@ -632,7 +737,7 @@ export default function StationExplorer() {
     if (norm === 'ARRIVED' || norm === 'AT STATION') {
       const arrWindow = actArr ? getDepartedWindowInfo(actArr, 180) : null;
       const haltElapsed = arrWindow && arrWindow.elapsedMinutes !== null && arrWindow.elapsedMinutes >= 0
-        ? `${arrWindow.elapsedMinutes}m`
+        ? formatDurationInHours(arrWindow.elapsedMinutes)
         : null;
       if (isPassThrough) {
         return (
@@ -707,9 +812,9 @@ export default function StationExplorer() {
   };
 
   return (
-    <div className="max-w-6xl lg:max-w-[1520px] mx-auto -mx-2 sm:mx-auto px-0 sm:px-4 py-2 sm:py-8 space-y-3 sm:space-y-6">
+    <div className="w-full px-0 sm:px-4 py-2 sm:py-6 space-y-3 sm:space-y-6">
       {/* Back to previous page button */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between px-2 sm:px-0">
         <button
           onClick={() => navigate(-1)}
           className="flex items-center space-x-2 text-slate-400 hover:text-slate-200 transition-colors text-xs sm:text-sm font-semibold cursor-pointer bg-slate-900/40 border border-slate-800/80 px-3 py-1.5 rounded-lg hover:bg-slate-900"
@@ -720,7 +825,7 @@ export default function StationExplorer() {
       </div>
 
       {/* Search Header */}
-      <div className="bg-slate-900 border border-slate-800 p-4 sm:p-6 rounded-xl shadow-lg">
+      <div className="bg-slate-900 border-y sm:border border-slate-800 p-3.5 sm:p-6 rounded-none sm:rounded-xl shadow-lg">
         <h2 className="text-xl font-bold text-slate-100 mb-4 flex items-center space-x-2">
           <Building2 className="h-5 w-5 text-indigo-400" />
           <span>Select Station to Explore</span>
@@ -800,7 +905,7 @@ export default function StationExplorer() {
       {selectedStation ? (
         <div className="space-y-6">
           {/* Station Metadata Card */}
-          <div className="bg-slate-900 border border-slate-800 p-6 rounded-xl shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="bg-slate-900 border-y sm:border border-slate-800 p-4 sm:p-6 rounded-none sm:rounded-xl shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -896,7 +1001,7 @@ export default function StationExplorer() {
             {/* Board Mode Switcher */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 border-b border-slate-800 bg-slate-950/70 p-2">
               <button
-                onClick={() => setBoardMode('SCHEDULED')}
+                onClick={() => switchBoardMode('SCHEDULED')}
                 className={`min-w-0 px-2.5 py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-between gap-1.5 ${boardMode === 'SCHEDULED'
                     ? 'border-indigo-500 text-indigo-400 bg-indigo-950/20'
                     : 'border-transparent text-slate-450 hover:text-slate-200 hover:bg-slate-900/60'
@@ -916,7 +1021,7 @@ export default function StationExplorer() {
                 )}
               </button>
               <button
-                onClick={() => setBoardMode('LIVE')}
+                onClick={() => switchBoardMode('LIVE')}
                 className={`min-w-0 px-2.5 py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-between gap-1.5 ${boardMode === 'LIVE'
                     ? 'border-indigo-500 text-indigo-400 bg-indigo-950/20'
                     : 'border-transparent text-slate-450 hover:text-slate-200 hover:bg-slate-900/60'
@@ -936,7 +1041,7 @@ export default function StationExplorer() {
                 )}
               </button>
               <button
-                onClick={() => setBoardMode('FOOD')}
+                onClick={() => switchBoardMode('FOOD')}
                 className={`min-w-0 px-2.5 py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-between gap-1.5 ${boardMode === 'FOOD'
                     ? 'border-amber-500 text-amber-400 bg-amber-950/20'
                     : 'border-transparent text-slate-450 hover:text-slate-200 hover:bg-slate-900/60'
@@ -951,7 +1056,7 @@ export default function StationExplorer() {
                 </span>
               </button>
               <button
-                onClick={() => setBoardMode('FACILITIES')}
+                onClick={() => switchBoardMode('FACILITIES')}
                 className={`min-w-0 px-2.5 py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm font-bold tracking-wide transition-all border-b-2 cursor-pointer flex items-center justify-between gap-1.5 ${boardMode === 'FACILITIES'
                     ? 'border-emerald-500 text-emerald-400 bg-emerald-950/20'
                     : 'border-transparent text-slate-450 hover:text-slate-200 hover:bg-slate-900/60'
@@ -992,7 +1097,7 @@ export default function StationExplorer() {
                     ))}
                     <button
                       type="button"
-                      onClick={() => setBoardMode('FACILITIES')}
+                      onClick={() => switchBoardMode('FACILITIES')}
                       className="text-[10px] font-bold text-indigo-400 hover:underline px-1.5 py-0.5"
                     >
                       All Facilities →
@@ -1154,6 +1259,9 @@ export default function StationExplorer() {
 
                             <button
                               onClick={() => {
+                                if (stationCodeParam) {
+                                  stationScrollCache.set(`${stationCodeParam.trim().toUpperCase()}_${boardMode}`, window.scrollY);
+                                }
                                 const stn = selectedStation?.stationCode;
                                 const q = stn ? `?station=${encodeURIComponent(stn)}` : '';
                                 navigate(`/trains/${t.trainNumber}${q}`);
@@ -1213,7 +1321,7 @@ export default function StationExplorer() {
                                 }`}
                                 title="Toggle recently departed trains (last 20 mins)"
                               >
-                                {showDepartedOnLive ? `Departed (20m): ${departedCount}` : `Show Departed (${departedCount})`}
+                                {showDepartedOnLive ? `Departed (0h 20m): ${departedCount}` : `Show Departed (${departedCount})`}
                               </button>
                             )}
                           </div>
@@ -1284,12 +1392,7 @@ export default function StationExplorer() {
                         {[2, 4, 6, 8].map((hours) => (
                           <button
                             key={hours}
-                            onClick={() => {
-                              if (liveHours === hours) return;
-                              setLiveData(null);
-                              setLiveLoading(true);
-                              setLiveHours(hours);
-                            }}
+                            onClick={() => switchLiveHours(hours)}
                             className={`px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${liveHours === hours
                                 ? 'bg-indigo-600 text-white shadow-md'
                                 : 'text-slate-400 hover:text-slate-205'
@@ -1573,6 +1676,9 @@ export default function StationExplorer() {
 
                               <button
                                 onClick={() => {
+                                  if (stationCodeParam) {
+                                    stationScrollCache.set(`${stationCodeParam.trim().toUpperCase()}_${boardMode}`, window.scrollY);
+                                  }
                                   let dateStr = t.journeyDate;
                                   if (!dateStr) {
                                     const dayOffset = (t.arrivalDay && t.arrivalDay > 1) ? t.arrivalDay - 1 : 0;
@@ -1897,8 +2003,15 @@ export default function StationExplorer() {
 
       {/* Station Amenity Detail Modal */}
       {selectedAmenityModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fadeIn">
-          <div className="bg-slate-900 border border-emerald-500/40 rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl space-y-4 animate-scaleUp">
+        <div
+          data-modal-open="true"
+          onClick={() => setSelectedAmenityModal(null)}
+          className="fixed inset-0 z-[110] flex items-center justify-center p-0 sm:p-4 bg-slate-950/90 backdrop-blur-md animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border-0 sm:border border-emerald-500/40 rounded-none sm:rounded-3xl max-w-none sm:max-w-lg w-full h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[90vh] overflow-y-auto shadow-2xl space-y-4 animate-scaleUp pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] sm:pt-0 sm:pb-0"
+          >
             <div className="relative h-48 sm:h-56 bg-slate-950">
               <img
                 src={selectedAmenityModal.imageUrl}
@@ -1913,6 +2026,8 @@ export default function StationExplorer() {
               <button
                 type="button"
                 onClick={() => setSelectedAmenityModal(null)}
+                data-modal-close="true"
+                aria-label="Close"
                 className="absolute top-3 right-3 p-1.5 rounded-full bg-slate-950/80 hover:bg-slate-900 text-slate-300 hover:text-white transition cursor-pointer border border-slate-700"
               >
                 <X className="w-4 h-4" />
@@ -1962,8 +2077,18 @@ export default function StationExplorer() {
 
       {/* Email Station Live Board Modal */}
       {showEmailModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-slate-900 border border-purple-500/30 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl relative">
+        <div
+          data-modal-open="true"
+          onClick={() => {
+            setShowEmailModal(false);
+            setEmailStatus(null);
+          }}
+          className="fixed inset-0 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center z-[110] p-0 sm:p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border-0 sm:border border-purple-500/30 rounded-none sm:rounded-2xl max-w-none sm:max-w-md w-full h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[90vh] overflow-y-auto p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 space-y-4 shadow-2xl relative"
+          >
             <div className="flex items-start justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 bg-purple-950/70 border border-purple-500/30 rounded-xl text-purple-300">
@@ -1978,6 +2103,8 @@ export default function StationExplorer() {
               </div>
               <button
                 type="button"
+                data-modal-close="true"
+                aria-label="Close"
                 onClick={() => {
                   setShowEmailModal(false);
                   setEmailStatus(null);

@@ -358,15 +358,17 @@ Railway_Tracking_Frontend/
 ```text
 src/
 ├── components/            # Reusable UI components
+│   ├── AlarmCockpitModal.tsx # Portal-rendered full-screen mobile Alarms & MP3 Ringtone cockpit
 │   ├── AndroidBackButtonHandler.tsx # Android native predictive back & gesture handler
 │   ├── AnimatedRailIcons.tsx # Animated SVGs for BottomNavDock & Explorer Hub cards
 │   ├── BottomNavDock.tsx  # 5-slot floating bottom navigation dock with Alerts badge
-│   ├── Footer.tsx         # Responsive footer with links
+│   ├── Footer.tsx         # Responsive full-width footer
 │   ├── MetroNetworkMap.tsx # Liquid-glass Leaflet metro map with glowing corridors, directional arrows & node labels
-│   ├── Navbar.tsx         # Header navigation, disruptions indicator & mobile drawer
+│   ├── Navbar.tsx         # Header navigation, portal modals & mobile drawer with back-gesture dismissal
+│   ├── NotificationPreferencesModal.tsx # Portal-rendered full-screen mobile Alerts & Preferences center
 │   ├── PermissionPromptBanner.tsx # Android notifications, lock-screen overlay & unrestricted battery prompt
 │   ├── ProtectedRoute.tsx # Route authentication guard
-│   ├── RailAiWidget.tsx   # Floating interactive Gemini AI Assistant chatbot
+│   ├── RailAiWidget.tsx   # Floating interactive Gemini AI Assistant chatbot with back-gesture support
 │   ├── RecentSearchesBar.tsx # Quick-tap search query chips
 │   ├── RecentSearchesDropdown.tsx # Full recent searches management overlay
 │   ├── StationWakeUpAlarmModal.tsx # Dynamic ETA & station landmark alarm configurator with battery check
@@ -384,9 +386,9 @@ src/
 │   ├── MapTracker.tsx     # Liquid-glass Regional Live Radar & single-train GPS tracking with glowing corridors/arrows
 │   ├── Register.tsx       # Account creation & registration
 │   ├── SearchHistoryPage.tsx # Synced user search records
-│   ├── StationExplorer.tsx# Station live boards (arrivals/departures)
-│   ├── TrainDetails.tsx   # Live timetable with mini-map, offline GPS drawer toggle, non-running schedule banner & auto-scroll
-│   └── TrainsBetweenStations.tsx # Typing-triggered station search, Popular Corridors & direct/connecting results
+│   ├── StationExplorer.tsx# Station boards with URL-synced Live/Timetable state & zero-extra-API Back cache
+│   ├── TrainDetails.tsx   # Live timetable with strict hours/mins delay formatting, mini-map, offline GPS & back-safe modals
+│   └── TrainsBetweenStations.tsx # Typing-triggered station search, Popular Corridors & cached direct/connecting results
 ├── services/
 │   ├── api.ts             # Axios client, interceptors, 10-min disruptions cache & getViewportRadar
 │   ├── searchHistoryService.ts # Hybrid local storage & backend synced history
@@ -397,7 +399,9 @@ src/
 │   └── metroSystemsData.ts # Offline 854-station / 18-city Indian Metro & RRTS corridor dataset
 └── utils/
     ├── alarmAudioService.ts # Web Audio alarms, WakeLock & native sound bridge
+    ├── liveStatusUtils.ts # Strict hours+minutes delay/duration formatters (formatDelayInHours, formatDurationInHours) & delay color helpers
     ├── metroRouter.ts     # GPS nearest metro finder & multi-route planner (Fewest Exchanges & Fastest / Alternate)
+    ├── modalBackGesture.ts # LIFO modal/drawer stack supporting Android native back & mobile browser edge-swipe back
     ├── nativeAlarmBridge.ts # Capacitor NativeAlarm JNI wrapper (adaptive alarms, battery exemption & sendPhoneNotification)
     ├── offlineGpsTrainTracker.ts # Offline route coordinate resolver & GPS-to-track snapper (zero internet)
     ├── runningDaysUtils.ts # Running-days schedule parser & prev/next operating date calculator
@@ -459,12 +463,17 @@ npx cap open android      # opens Android Studio
 Config in use: app id `com.railwaytracking.app`, app name `Railway Tracking`, web assets from `dist`, `androidScheme: 'https'`.
 
 Native alarm & background sync subsystem (`android/app/src/main/java/com/railwaytracking/app/`):
-- `AdaptiveAlarmManager.java` & `AdaptiveSyncReceiver.java`: Doze-exempt `AlarmManager.setAlarmClock()` adaptive polling (`60m → 45m → 20m → 10m → 5m → 3m → 2m → 1m → 45s / 30s` via `computeAdaptivePollIntervalMillis`), remaining-distance approach cadence, Smart Origin Sleep Back-Off (`30–90m` until `30m` before origin start for unstarted trains), and midnight `12:00 AM` / AM-PM / ISO time parsing (`parseHourMinute`).
+- `AdaptiveAlarmManager.java` & `AdaptiveSyncReceiver.java`: Doze-exempt `AlarmManager.setAlarmClock()` adaptive polling (`60m → 45m → 20m → 10m → 5m → 3m → 2m → 1m → 45s / 30s` via `computeAdaptivePollIntervalMillis`), remaining-distance approach cadence, Smart Origin Sleep Back-Off (`30–90m` until `30m` before origin start for unstarted trains), atomic cross-poller `tryReserveSyncSlot` deduplication (`90s` window shared with `AdaptiveTrackingService`), and midnight `12:00 AM` / AM-PM / ISO time parsing (`parseHourMinute`).
 - `AdaptiveTrackingService.java`: `dataSync` foreground Night Guardian service with `45s` timeouts for Render cold-start resilience and persistent telemetry notifications.
 - `NativeAlarmPlugin.java`: Capacitor bridge exposing adaptive arming, exact-alarm checks, notification/overlay permissions, `requestBatteryOptimizationExemption()`, native runtime GPS (`ensureLocationPermission`, `startNativeGpsWatch`, `getNativeGpsLocation`, `stopNativeGpsWatch`) backed by `LocationManager.GPS_PROVIDER`, plus background Metro trip tracking (`startNativeMetroTracking`, `syncNativeMetroProgress`, `stopNativeMetroTracking`).
 - `MetroTrackingService.java`: `location` Foreground Service (`START_STICKY` + partial wake lock) that continues watching GPS along the active Metro route when the phone screen is off or the UI is closed, firing high-priority heads-up phone notifications & chimes 1 stop before an interchange or final destination.
 - `TrainDetails.tsx`, `TrainRouteMiniMap.tsx` & `RailAiWidget.tsx`: parallel `/details` + `/route` fetching, date-specific `/live` guarded by `runningDaysUtils.ts`, on-demand **Check Punctuality Stats** (`/delay`), timetable **Day 1 / Day 2 / Day 3 transition dividers** with calendar dates, draggable/expandable live journey bottom sheet (distance covered/left on glowing progress track, speed, origin/destination/next-stop ETAs, circular refresh), enlarged `w-14 h-8` offline GPS inside-train slider drawer, isolated `z-10` mini-map stacking context, and `requestAnimationFrame` persistent-marker arrow smoothing.
 - `LocalAndMetroPage.tsx`, `MetroTrackingPage.tsx`, `MetroNetworkMap.tsx`, `metroRouter.ts` & `metroNearbyTransit.ts`: collapsible line station accordions on the main Metro directory, **Track My Train** redirect to `/metro/track` (top Current ➔ Next Station cards with arrows, compact live mini-map with smoothly gliding arrow, vertical colored line timeline across all stops with smooth train icon slider, draggable bottom live speed/stops/distance dock with interchange buffer ETHs, 1-stop pre-arrival alerts both in-app & on Android status bar, and nearby Bus Stops & Indian Railway stations beside each stop), plus simplified plain-English notification copy across JS and Android Java services.
+- **Mobile UI Polish, Portal Full-Screen Modals, Back-Gesture Navigation & Strict Hours Formatting** (`Navbar.tsx`, `AlarmCockpitModal.tsx`, `NotificationPreferencesModal.tsx`, `modalBackGesture.ts`, `StationExplorer.tsx`, `TrainDetails.tsx`, `TrainsBetweenStations.tsx`, `JourneyPlanner.tsx`, `MapTracker.tsx`, `liveStatusUtils.ts`, `App.tsx`):
+  - **Portal Full-Screen Mobile Modals:** Moved Alarms, Preferences, Sound Manager, Lock-Screen Tester, Wake-Up Alarm, Food on Track, Disruption Alert, and Welcome Guide modals into `document.body` React Portals (`100dvh` full-screen on mobile) so they are never clipped in half by `<nav>`'s `backdrop-blur` containing block.
+  - **Unified Back Gesture & Zero-Extra-API Back Return:** LIFO `useModalBackGesture` hook handles both Capacitor Android hardware/edge-swipe back and mobile browser `popstate` back gestures to close open modals/drawers cleanly; `StationExplorer.tsx` syncs `mode` (`LIVE`/`SCHEDULED`/`FOOD`/`FACILITIES`) and `hours` (`2`/`4`/`6`/`8`) in URL query params with cached weather, favorites, timetable, and live-board data (and cached results in `TrainsBetweenStations.tsx` and `JourneyPlanner.tsx`) so clicking **Track Live** from Live Station Board and pressing Back stays on Live Station Board with zero duplicate API calls.
+  - **Strict Hours Formatting & Semantic Delay Colors:** Standardized all delays, delayed starts, halts, durations, layovers, and ETAs to `Xh Ym` (`formatDelayInHours` / `formatDurationInHours`) across UI, notifications, and WhatsApp shares, and ensured delayed trains (including Delayed Start and small 1–10m delays) never display in green (`getDelayTextColorClass`).
+  - **Edge-to-Edge Full-Width Pages:** Removed excess outer horizontal padding (`px-0` on mobile `<main>`) and restrictive mobile `max-w-*` wrappers across all pages.
 - Reliable Alarm Screen Wake, 0-API Doze GPS, Phantom-Alarm Guard, Awake Notification & Lock-Screen Dismissal (`AdaptiveAlarmManager.java`, `AlarmReceiver.java`, `AdaptiveSyncReceiver.java`, `AdaptiveTrackingService.java`, `AlarmForegroundService.java`, `StopAlarmReceiver.java`, `MainActivity.java`, `ActiveAlarmBanner.tsx`, `RingingAlarmOverlay.tsx`): silent `IMPORTANCE_LOW` telemetry notifications (`TELEMETRY_CHANNEL_ID`) with distance-estimated ETA when a past clock ETA is exceeded, distance-driven Landmark polling (`2m` at ~10 km → `60s` ≤5 km → `30s` ≤2 km) + 0-API background `evaluateOfflineGpsForAlarm()` when onboard GPS mode is enabled, `START_NOT_STICKY` + `BOOT_COMPLETED` / blank-intent / `ACTION_PREWAKE` / legacy-`8801` cleanup preventing phantom blank alarms on app open, instant `"✅ You're Awake • Alarm Stopped"` confirmation notification when dismissed, and scoped `setShowWhenLocked` + `MainActivity.dismissFromLockScreenIfLocked()` so stopping/snoozing a ringing alarm while the phone is locked returns directly to the Android lock screen.
 
 > ⚠️ The `cap` commands above are the standard Capacitor CLI workflow. Verify them against the [Capacitor docs](https://capacitorjs.com/docs) for version 8.

@@ -162,6 +162,7 @@ public class AdaptiveTrackingService extends Service {
                 }
 
                 long minIntervalAcrossAlarms = 60 * 60 * 1000L;
+                java.util.HashMap<String, JSONObject> passLiveCache = new java.util.HashMap<>();
                 Iterator<String> keys = alarmsMap.keys();
                 while (keys.hasNext()) {
                     String alarmId = keys.next();
@@ -214,39 +215,55 @@ public class AdaptiveTrackingService extends Service {
                         continue;
                     }
 
-                    StringBuilder urlBuilder = new StringBuilder(backendUrl)
-                            .append("/api/v1/trains/")
-                            .append(trainNumber)
-                            .append("/live");
+                    String passKey = trainNumber.trim() + "|" + journeyDate.trim();
+                    JSONObject root = passLiveCache.get(passKey);
+                    if (root == null) {
+                        long deferMs = AdaptiveAlarmManager.tryReserveSyncSlot(this, trainNumber, alarmId, 90_000L);
+                        if (deferMs > 0L) {
+                            Log.d(TAG, "Skipping duplicate service sync for [" + alarmId + "]. Next check in " + (deferMs / 1000) + "s.");
+                            minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, deferMs);
+                            continue;
+                        }
 
-                    if (!journeyDate.isEmpty()) {
-                        urlBuilder.append("?journeyDate=").append(journeyDate.trim());
+                        StringBuilder urlBuilder = new StringBuilder(backendUrl)
+                                .append("/api/v1/trains/")
+                                .append(trainNumber)
+                                .append("/live");
+
+                        if (!journeyDate.isEmpty()) {
+                            urlBuilder.append("?journeyDate=").append(journeyDate.trim());
+                        }
+
+                        URL url = new URL(urlBuilder.toString());
+                        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                        conn.setRequestMethod("GET");
+                        conn.setConnectTimeout(45000);
+                        conn.setReadTimeout(45000);
+                        conn.setRequestProperty("Accept", "application/json");
+
+                        int responseCode = conn.getResponseCode();
+                        if (responseCode != 200) {
+                            AdaptiveAlarmManager.clearSyncSlotOnFailure(this, trainNumber, alarmId);
+                            Log.w(TAG, "Live check HTTP " + responseCode + " for train " + trainNumber + ". Retrying in 2 mins.");
+                            currentPollIntervalMs = Math.min(currentPollIntervalMs, 2 * 60 * 1000L);
+                            continue;
+                        }
+
+                        BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            sb.append(line);
+                        }
+                        reader.close();
+
+                        root = new JSONObject(sb.toString());
+                        if (!root.optBoolean("success", false) || !root.has("data")) {
+                            AdaptiveAlarmManager.clearSyncSlotOnFailure(this, trainNumber, alarmId);
+                            continue;
+                        }
+                        passLiveCache.put(passKey, root);
                     }
-
-                    URL url = new URL(urlBuilder.toString());
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(45000);
-                    conn.setReadTimeout(45000);
-                    conn.setRequestProperty("Accept", "application/json");
-
-                    int responseCode = conn.getResponseCode();
-                    if (responseCode != 200) {
-                        Log.w(TAG, "Live check HTTP " + responseCode + " for train " + trainNumber + ". Retrying in 2 mins.");
-                        currentPollIntervalMs = Math.min(currentPollIntervalMs, 2 * 60 * 1000L);
-                        continue;
-                    }
-
-                    BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        sb.append(line);
-                    }
-                    reader.close();
-
-                    JSONObject root = new JSONObject(sb.toString());
-                    if (!root.optBoolean("success", false) || !root.has("data")) continue;
 
                     JSONObject data = root.getJSONObject("data");
                     int currentDelay = data.optInt("delayMinutes", 0);

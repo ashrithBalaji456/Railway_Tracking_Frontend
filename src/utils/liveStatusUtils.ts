@@ -89,7 +89,7 @@ export function getDepartedWindowInfo(
   return {
     isWithinWindow,
     elapsedMinutes: elapsedMinutes >= 0 ? elapsedMinutes : null,
-    formattedElapsed: elapsedMinutes >= 0 ? `${elapsedMinutes}m ago` : undefined
+    formattedElapsed: elapsedMinutes >= 0 ? `${Math.floor(elapsedMinutes / 60)}h ${elapsedMinutes % 60}m ago` : undefined
   };
 }
 
@@ -116,17 +116,13 @@ export function formatTimeForDisplay(tStr?: string | null): string {
 }
 
 /**
- * Formats train delay minutes into a human-friendly format:
+ * Formats train delay strictly in hours + minutes:
  * - <= 0 or null -> 'On Time'
- * - < 60 -> '+45m'
- * - >= 60 -> '+14h 48m' (or '+14h' if remainder is 0)
+ * - > 0 -> '+0h 45m', '+18h 6m' (or '+18h 0m')
  */
 export function formatDelayDisplay(minutes?: number | null): string {
-  if (minutes == null || minutes <= 0) return 'On Time';
-  if (minutes < 60) return `+${minutes}m`;
-  const hrs = Math.floor(minutes / 60);
-  const remMins = minutes % 60;
-  return remMins > 0 ? `+${hrs}h ${remMins}m` : `+${hrs}h`;
+  if (minutes == null || !Number.isFinite(Number(minutes)) || Number(minutes) <= 0) return 'On Time';
+  return formatDelayInHours(minutes, { includeSign: true, zeroText: 'On Time' });
 }
 
 /**
@@ -143,6 +139,29 @@ export function formatDelayInHours(
   const remMins = rounded % 60;
   const sign = options?.includeSign ? '+' : '';
   return `${sign}${hrs}h ${remMins}m`;
+}
+
+/**
+ * Formats any duration (travel time, halt time, ETA, layover) strictly in hours + minutes (e.g., 45 -> "0h 45m", 1086 -> "18h 6m").
+ */
+export function formatDurationInHours(minutes?: number | null, options?: { zeroText?: string }): string {
+  if (minutes == null || !Number.isFinite(Number(minutes))) return options?.zeroText ?? '0h 0m';
+  const rounded = Math.max(0, Math.round(Number(minutes)));
+  if (rounded === 0) return options?.zeroText ?? '0h 0m';
+  const hrs = Math.floor(rounded / 60);
+  const remMins = rounded % 60;
+  return `${hrs}h ${remMins}m`;
+}
+
+/**
+ * Returns semantic Tailwind text color class for delay values.
+ * Never returns green for positive delay!
+ */
+export function getDelayTextColorClass(delayMinutes?: number | null): string {
+  const d = Number(delayMinutes ?? 0);
+  if (!Number.isFinite(d) || d <= 0) return 'text-emerald-400';
+  if (d >= 120) return 'text-rose-400';
+  return 'text-amber-400';
 }
 
 /**

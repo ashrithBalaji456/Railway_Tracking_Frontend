@@ -96,7 +96,7 @@ export default function ForgotPassword() {
   };
 
   return (
-    <div className="max-w-md w-full mx-auto my-6 sm:my-12 bg-slate-900 border border-slate-800 p-4 sm:p-8 rounded-xl shadow-xl shadow-slate-950/50">
+    <div className="max-w-md w-full mx-auto my-2 sm:my-12 bg-transparent sm:bg-slate-900 border-0 sm:border sm:border-slate-800 px-3 py-6 sm:p-8 rounded-none sm:rounded-xl sm:shadow-xl sm:shadow-slate-950/50">
       
       {/* Header */}
       <div className="text-center mb-6">

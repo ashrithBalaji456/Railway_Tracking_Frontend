@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { useModalBackGesture } from '../utils/modalBackGesture';
 import { 
   X, 
   CheckCircle2, 
@@ -38,20 +40,7 @@ export default function WelcomeGuideModal({ isOpen, onClose, onMarkAsRead }: Wel
     }
   }, [isOpen]);
 
-  // Intercept Android hardware back gesture to close modal without marking as read
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleAndroidBack = (e: Event) => {
-      e.preventDefault();
-      onClose();
-    };
-
-    window.addEventListener('app:android-back', handleAndroidBack);
-    return () => {
-      window.removeEventListener('app:android-back', handleAndroidBack);
-    };
-  }, [isOpen, onClose]);
+  useModalBackGesture(isOpen, onClose);
 
   // IntersectionObserver to detect when user reaches the end of the document
   useEffect(() => {
@@ -92,14 +81,15 @@ export default function WelcomeGuideModal({ isOpen, onClose, onMarkAsRead }: Wel
 
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <div 
       data-modal-open="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-xl animate-in fade-in duration-200"
+      onClick={onClose}
+      className="fixed inset-0 z-[110] flex items-center justify-center p-0 sm:p-4 bg-slate-950/90 backdrop-blur-xl animate-in fade-in duration-200"
     >
       {/* Modal Dialog Container */}
       <div 
-        className="relative w-full max-w-4xl bg-slate-900/95 border border-indigo-500/30 rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[88vh] text-slate-100"
+        className="relative w-full max-w-none sm:max-w-4xl h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[88vh] bg-slate-900/95 border-0 sm:border border-indigo-500/30 rounded-none sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col text-slate-100 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] sm:pt-0 sm:pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Animated Background Layers */}
@@ -488,7 +478,8 @@ export default function WelcomeGuideModal({ isOpen, onClose, onMarkAsRead }: Wel
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

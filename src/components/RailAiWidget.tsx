@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { X, Send, AlertCircle, Brain, Search, Zap, CheckCircle2, Cpu } from 'lucide-react';
 import api from '../services/api';
 import { getStationGastronomy } from '../data/stationGastronomy';
+import { useModalBackGesture } from '../utils/modalBackGesture';
 
 interface RailAiResponseData {
   response: string;
@@ -113,6 +114,8 @@ export default function RailAiWidget() {
   const [error, setError] = useState('');
   const [storyContext, setStoryContext] = useState<any>(null);
   const [customTrainNumber, setCustomTrainNumber] = useState<string>('');
+
+  useModalBackGesture(isOpen, () => setIsOpen(false));
   const [trainLiveBarMode, setTrainLiveBarMode] = useState<'none' | 'collapsed' | 'expanded'>(() => {
     const mode = typeof document !== 'undefined' ? document.body.dataset.trainLiveBar : undefined;
     return mode === 'collapsed' || mode === 'expanded' ? mode : 'none';

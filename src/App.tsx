@@ -57,7 +57,7 @@ function AppLayout({
         className={
           isFullPageCanvas
             ? 'flex-grow w-full'
-            : 'flex-grow w-full lg:max-w-[1600px] mx-auto px-2 sm:px-6 lg:px-8 py-3 sm:py-8'
+            : 'flex-grow w-full px-0 sm:px-4 lg:px-6 py-2 sm:py-6'
         }
       >
         <Routes>

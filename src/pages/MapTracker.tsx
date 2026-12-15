@@ -24,6 +24,7 @@ import { getStationDisplayName } from '../utils/stationUtils';
 import { searchTrainsFast } from '../utils/stationSearchHelper';
 import stationCoordinates from '../data/stationCoordinates.json';
 import { isNativeApp, getNativeGpsLocation } from '../utils/nativeAlarmBridge';
+import { formatDelayDisplay, getDelayTextColorClass } from '../utils/liveStatusUtils';
 
 const findNearestStationWithinKm = (lat: number, lng: number, maxKm = 15): string | undefined => {
   let bestCode: string | undefined;
@@ -530,7 +531,7 @@ const MapTracker: React.FC = () => {
       const safeTrainNo = escapeHtml(pin.trainNumber);
       const safeTrainName = escapeHtml(pin.trainName || 'Express');
       const delayLabel =
-        (pin.delayMinutes ?? 0) > 0 ? `+${pin.delayMinutes}m` : 'On Time';
+        (pin.delayMinutes ?? 0) > 0 ? formatDelayDisplay(pin.delayMinutes) : 'On Time';
 
       marker.bindTooltip(
         `<div style="font-size:11px;line-height:1.3">
@@ -1091,15 +1092,11 @@ const MapTracker: React.FC = () => {
                 Schedule / Delay
               </div>
               <div
-                className={`font-semibold mt-0.5 ${
-                  (selectedRadarPin.delayMinutes ?? 0) > 10
-                    ? 'text-amber-400'
-                    : 'text-emerald-400'
-                }`}
+                className={`font-semibold mt-0.5 ${getDelayTextColorClass(selectedRadarPin.delayMinutes)}`}
               >
                 {selectedRadarPin.scheduledTime || 'Live'}{' '}
                 {(selectedRadarPin.delayMinutes ?? 0) > 0
-                  ? `(+${selectedRadarPin.delayMinutes}m)`
+                  ? `(${formatDelayDisplay(selectedRadarPin.delayMinutes)})`
                   : '(On Time)'}
               </div>
             </div>
@@ -1175,14 +1172,10 @@ const MapTracker: React.FC = () => {
             <span>
               Delay:{' '}
               <strong
-                className={
-                  (liveStatus?.delayMinutes ?? 0) > 10
-                    ? 'text-amber-400'
-                    : 'text-emerald-400'
-                }
+                className={getDelayTextColorClass(liveStatus?.delayMinutes)}
               >
                 {(liveStatus?.delayMinutes ?? 0) > 0
-                  ? `+${liveStatus?.delayMinutes} min`
+                  ? formatDelayDisplay(liveStatus?.delayMinutes)
                   : 'On Time'}
               </strong>
             </span>

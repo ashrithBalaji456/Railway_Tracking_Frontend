@@ -13,6 +13,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { searchHistoryService, type SearchHistoryItem } from '../services/searchHistoryService';
+import { formatDurationInHours } from '../utils/liveStatusUtils';
 
 export default function SearchHistoryPage() {
   const navigate = useNavigate();
@@ -96,9 +97,9 @@ export default function SearchHistoryPage() {
     const seconds = Math.floor((Date.now() - timestamp) / 1000);
     if (seconds < 60) return 'Just now';
     const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes}m ago`;
+    if (minutes < 60) return `${formatDurationInHours(minutes)} ago`;
     const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours}h ago`;
+    if (hours < 24) return `${hours}h 0m ago`;
     const days = Math.floor(hours / 24);
     if (days === 1) return 'Yesterday';
     if (days < 7) return `${days}d ago`;
@@ -110,7 +111,7 @@ export default function SearchHistoryPage() {
   };
 
   return (
-    <div className="max-w-5xl lg:max-w-[1520px] mx-auto px-4 py-6 space-y-6">
+    <div className="w-full px-0 sm:px-4 py-3 sm:py-6 space-y-5 sm:space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-slate-900/90 border border-slate-800 p-6 rounded-2xl shadow-xl backdrop-blur-xl">
         <div className="flex items-center space-x-3.5">

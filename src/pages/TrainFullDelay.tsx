@@ -148,7 +148,7 @@ export default function TrainFullDelay() {
   };
 
   return (
-    <div className="space-y-4 pb-8 max-w-3xl lg:max-w-[1280px] mx-auto">
+    <div className="space-y-4 pb-8 w-full px-0 sm:px-2">
       {/* Top Header with Back Button */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 sm:p-4 flex items-center justify-between gap-3 sticky top-16 z-30 backdrop-blur-md">
         <div className="flex items-center gap-3 min-w-0">

@@ -4,6 +4,8 @@
  * Works 100% free with zero API keys or external dependencies.
  */
 
+import { formatDelayInHours } from './liveStatusUtils';
+
 export interface WhatsAppShareOptions {
   phoneNumber?: string; // Optional: 10-digit or E.164 phone number
 }
@@ -64,7 +66,7 @@ class WhatsAppShareService {
         const sch = t.scheduledArrival || t.scheduledDeparture || '--:--';
         const exp = t.expectedArrival || t.expectedDeparture || sch;
         const delay = t.delayMinutes != null ? t.delayMinutes : 0;
-        const delayStr = delay <= 0 ? '✅ On Time' : `⚠️ +${delay}m Late`;
+        const delayStr = delay <= 0 ? '✅ On Time' : `⚠️ ${formatDelayInHours(delay, { includeSign: true })} Late`;
         const pf = t.platform ? `PF #${t.platform}` : 'PF TBD';
 
         msg += `\n*${i + 1}. ${num} - ${name}* (${pf})\n`;
@@ -92,7 +94,7 @@ class WhatsAppShareService {
   }, phoneNumber?: string): void {
     const { trainNumber, trainName, currentLocation, speed, delayMinutes, nextStation } = train;
     const delay = delayMinutes != null ? delayMinutes : 0;
-    const delayStr = delay <= 0 ? '✅ Running On Time' : `⚠️ Running +${delay} mins Late`;
+    const delayStr = delay <= 0 ? '✅ Running On Time' : `⚠️ Running ${formatDelayInHours(delay, { includeSign: true })} Late`;
 
     let msg = `🚆 *RailTrack India • Live Train Status*\n`;
     msg += `🚄 *Train:* ${trainNumber} ${trainName ? `- ${trainName}` : ''}\n`;

@@ -19,7 +19,8 @@ import { translateName } from '../utils/transliteration';
 import { getStationDisplayName } from '../utils/stationUtils';
 import { searchHistoryService } from '../services/searchHistoryService';
 import { getStationGastronomyBadge, type StationDelicacy } from '../data/stationGastronomy';
-import { getDepartedWindowInfo, formatDelayDisplay, formatDelayInHours } from '../utils/liveStatusUtils';
+import { getDepartedWindowInfo, formatDelayDisplay, formatDelayInHours, formatDurationInHours, getDelayTextColorClass } from '../utils/liveStatusUtils';
+import { useModalBackGesture } from '../utils/modalBackGesture';
 import StationWakeUpAlarmModal, { type WakeUpAlarmConfig } from '../components/StationWakeUpAlarmModal';
 import multiAlarmManager from '../utils/multiAlarmManager';
 import RingingAlarmOverlay from '../components/RingingAlarmOverlay';
@@ -315,6 +316,9 @@ export default function TrainDetails() {
   const [alertMinutes, setAlertMinutes] = useState<number>(() => initialSnap?.alertMinutes ?? 15);
   const [showAlertModal, setShowAlertModal] = useState(false);
 
+  useModalBackGesture(showAlertModal, () => setShowAlertModal(false));
+  useModalBackGesture(Boolean(selectedDelicacyModal), () => setSelectedDelicacyModal(null));
+
   // Station Approaching & Wake-Up Alarm State (Multi-Alarm Enabled)
   const [selectedAlarmStation, setSelectedAlarmStation] = useState<any | null>(null);
   const [armedAlarms, setArmedAlarms] = useState<WakeUpAlarmConfig[]>(() => {
@@ -483,9 +487,7 @@ export default function TrainDetails() {
 
   const totalDurationFormatted = useMemo(() => {
     if (train?.duration != null && train.duration > 0) {
-      const hrs = Math.floor(train.duration / 60);
-      const mins = Math.round(train.duration % 60);
-      return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+      return formatDurationInHours(train.duration);
     }
     return '--';
   }, [train]);
@@ -2570,11 +2572,7 @@ export default function TrainDetails() {
 
   const formatDelayVerbose = (mins?: number | null) => {
     if (mins == null || mins <= 0) return 'On Time';
-    const hrs = Math.floor(mins / 60);
-    const rem = mins % 60;
-    if (hrs <= 0) return `Delayed by ${rem} min${rem === 1 ? '' : 's'}`;
-    if (rem === 0) return `Delayed by ${hrs} hr${hrs > 1 ? 's' : ''}`;
-    return `Delayed by ${hrs} hr${hrs > 1 ? 's' : ''} ${rem} min${rem === 1 ? '' : 's'}`;
+    return `Delayed by ${formatDelayInHours(mins)}`;
   };
 
   const formatRelativeUpdated = (dateStr?: string) => {
@@ -2586,7 +2584,7 @@ export default function TrainDetails() {
       const diffSec = Math.max(0, Math.floor((Date.now() - parsed.getTime()) / 1000));
       if (diffSec < 60) return 'few seconds ago';
       const mins = Math.floor(diffSec / 60);
-      if (mins < 60) return `${mins} min${mins === 1 ? '' : 's'} ago`;
+      if (mins < 60) return `${formatDurationInHours(mins)} ago`;
       return formatLastUpdated(dateStr);
     } catch {
       return 'recently';
@@ -2720,7 +2718,7 @@ export default function TrainDetails() {
     const effectiveLeftKm = showYetToStart && totalKm > 0 ? Math.round(totalKm) : leftKm;
     const effectiveProgressPct = showYetToStart ? 0 : progressPct;
     const delayBadgeText = showYetToStart
-      ? (overallDelay > 0 ? `Yet to Start (+${overallDelay}m)` : 'Yet to Start')
+      ? (overallDelay > 0 ? `Yet to Start (${formatDelayInHours(overallDelay, { includeSign: true })})` : 'Yet to Start')
       : formatDelayVerbose(overallDelay);
 
     return {
@@ -2944,7 +2942,7 @@ export default function TrainDetails() {
 
   if (error || !train) {
     return (
-      <div className="max-w-4xl lg:max-w-[1380px] mx-auto px-4 py-12">
+      <div className="w-full px-2 sm:px-4 py-12">
         <div className="bg-red-950/40 border border-red-800/60 p-4 rounded-xl flex items-center space-x-2 text-red-300 text-sm">
           <AlertTriangle className="h-5 w-5 shrink-0" />
           <span>{error || 'Train details not found.'}</span>
@@ -2998,8 +2996,8 @@ export default function TrainDetails() {
   };
 
   return (
-    <div className="max-w-5xl lg:max-w-[1520px] mx-auto px-0.5 sm:px-4 py-2 sm:py-8 space-y-4 pb-20 sm:pb-8">
-      <div className="flex items-center justify-between">
+    <div className="w-full px-0 sm:px-4 py-2 sm:py-6 space-y-4 pb-20 sm:pb-8">
+      <div className="flex items-center justify-between px-2 sm:px-0">
         <button
           onClick={() => navigate(-1)}
           className="flex items-center space-x-2 text-slate-400 hover:text-slate-200 transition-colors text-xs sm:text-sm font-semibold cursor-pointer bg-slate-900/40 border border-slate-800/80 px-3 py-1.5 rounded-lg hover:bg-slate-900"
@@ -3032,7 +3030,9 @@ export default function TrainDetails() {
                 type="button"
                 onClick={() => {
                   setSelectedJourneyDate(scheduleStatus.previousRun!.dateStr);
-                  setSearchParams({ journeyDate: scheduleStatus.previousRun!.dateStr }, { replace: true });
+                  const next = new URLSearchParams(searchParams);
+                  next.set('journeyDate', scheduleStatus.previousRun!.dateStr);
+                  setSearchParams(next, { replace: true });
                 }}
                 className="px-3 py-1.5 rounded-xl bg-slate-950/70 hover:bg-slate-900 border border-amber-400/35 text-xs font-bold text-slate-100 flex items-center gap-1.5 cursor-pointer transition"
                 title="Switch to previous running date"
@@ -3049,7 +3049,9 @@ export default function TrainDetails() {
                 type="button"
                 onClick={() => {
                   setSelectedJourneyDate(scheduleStatus.nextRun!.dateStr);
-                  setSearchParams({ journeyDate: scheduleStatus.nextRun!.dateStr }, { replace: true });
+                  const next = new URLSearchParams(searchParams);
+                  next.set('journeyDate', scheduleStatus.nextRun!.dateStr);
+                  setSearchParams(next, { replace: true });
                 }}
                 className="px-3 py-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-400/45 text-xs font-bold text-emerald-100 flex items-center gap-1.5 cursor-pointer transition"
                 title="Switch to next running date"
@@ -3217,7 +3219,9 @@ export default function TrainDetails() {
                   key={label}
                   onClick={() => {
                     setSelectedJourneyDate(dateStr);
-                    setSearchParams({ journeyDate: dateStr }, { replace: true });
+                    const next = new URLSearchParams(searchParams);
+                    next.set('journeyDate', dateStr);
+                    setSearchParams(next, { replace: true });
                   }}
                   className={`px-3 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
                     isSelected
@@ -3234,7 +3238,9 @@ export default function TrainDetails() {
               value={selectedJourneyDate}
               onChange={(e) => {
                 setSelectedJourneyDate(e.target.value);
-                setSearchParams({ journeyDate: e.target.value }, { replace: true });
+                const next = new URLSearchParams(searchParams);
+                next.set('journeyDate', e.target.value);
+                setSearchParams(next, { replace: true });
               }}
               className="bg-slate-950 border border-slate-800 text-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold outline-none focus:border-indigo-500 [color-scheme:dark] cursor-pointer"
             />
@@ -3393,7 +3399,7 @@ export default function TrainDetails() {
             </div>
             <div>
               <p className="text-slate-400">{t('duration')}</p>
-              <p className="font-bold text-slate-300">{train.duration != null ? `${(train.duration / 60).toFixed(1)} hrs` : "--"}</p>
+              <p className="font-bold text-slate-300">{train.duration != null ? formatDurationInHours(train.duration) : "--"}</p>
             </div>
           </div>
         </div>
@@ -3966,7 +3972,7 @@ export default function TrainDetails() {
                   const isPartiallyCancelled = !!(liveStatus.skippedStations && liveStatus.skippedStations.length > 0);
                   const isFullyCancelled = !!(liveStatus.isCancelled && (!isPartiallyCancelled || (route?.stations && liveStatus.skippedStations.length >= route.stations.length)));
                   if (isFullyCancelled) return 'text-rose-400';
-                  return liveStatus.delayMinutes > 0 && (liveStatus.runStatus || liveStatus.status)?.toLowerCase() !== 'not-started' ? 'text-amber-400' : 'text-emerald-400';
+                  return getDelayTextColorClass(liveStatus.delayMinutes);
                 })()
               }`}>
                 {(() => {
@@ -3994,9 +4000,9 @@ export default function TrainDetails() {
                   const isUnstarted = originPreDepartureState.isYetToStart || (!hasSpeed && !hasDepartedFirst && (runStatus === 'not-started' || runStatus === 'scheduled' || !runStatus));
 
                   if (isUnstarted) {
-                    return liveStatus.delayMinutes > 0 ? `+${liveStatus.delayMinutes}m Delayed Start` : 'Yet to Start (On Schedule)';
+                    return liveStatus.delayMinutes > 0 ? `${formatDelayInHours(liveStatus.delayMinutes, { includeSign: true })} Delayed Start` : 'Yet to Start (On Schedule)';
                   }
-                  return liveStatus.delayMinutes > 0 ? `${liveStatus.delayMinutes} ${t('lateMins')}` : t('onTime');
+                  return liveStatus.delayMinutes > 0 ? `${formatDelayInHours(liveStatus.delayMinutes)} late` : t('onTime');
                 })()}
               </p>
             </div>
@@ -4071,7 +4077,9 @@ export default function TrainDetails() {
                 value={selectedJourneyDate}
                 onChange={(e) => {
                   setSelectedJourneyDate(e.target.value);
-                  setSearchParams({ journeyDate: e.target.value }, { replace: true });
+                  const next = new URLSearchParams(searchParams);
+                  next.set('journeyDate', e.target.value);
+                  setSearchParams(next, { replace: true });
                 }}
                 className="bg-transparent text-slate-200 border-none outline-none font-bold text-xs [color-scheme:dark] cursor-pointer"
               />
@@ -4145,8 +4153,8 @@ export default function TrainDetails() {
                         : 'bg-emerald-950/60 text-emerald-300 border border-emerald-900/40')
                 }`}>
                   {originPreDepartureState.isYetToStart
-                    ? (liveStatus.delayMinutes > 0 ? `Yet to Start (+${liveStatus.delayMinutes}m)` : 'Yet to Start')
-                    : (liveStatus.delayMinutes > 0 ? `${liveStatus.delayMinutes}m delay overall` : 'Running On Time')}
+                    ? (liveStatus.delayMinutes > 0 ? `Yet to Start (${formatDelayInHours(liveStatus.delayMinutes, { includeSign: true })})` : 'Yet to Start')
+                    : (liveStatus.delayMinutes > 0 ? `${formatDelayInHours(liveStatus.delayMinutes)} delay overall` : 'Running On Time')}
                 </span>
               )}
             </div>
@@ -4188,7 +4196,7 @@ export default function TrainDetails() {
                 <span className="text-[11px] font-bold text-emerald-300">
                   {gpsSnap.interpolatedDistanceKm} km •{' '}
                   {gpsSnap.estimatedDelayMinutes > 0
-                    ? `Est. +${gpsSnap.estimatedDelayMinutes}m late`
+                    ? `Est. ${formatDelayInHours(gpsSnap.estimatedDelayMinutes, { includeSign: true })} late`
                     : 'On Schedule'}
                 </span>
               </div>
@@ -4511,14 +4519,14 @@ export default function TrainDetails() {
                                         ? 'text-amber-300'
                                         : 'text-emerald-300'
                                     }`}
-                                    title={schedHalt > 0 ? `Scheduled halt was ${schedHalt}m` : undefined}
+                                    title={schedHalt > 0 ? `Scheduled halt was ${formatDurationInHours(schedHalt)}` : undefined}
                                   >
-                                    {obsHalt}m actual halt
+                                    {formatDurationInHours(obsHalt)} actual halt
                                   </span>
                                 );
                               }
                               if (schedHalt > 0) {
-                                return <span className="text-indigo-400 font-semibold">{schedHalt}m halt</span>;
+                                return <span className="text-indigo-400 font-semibold">{formatDurationInHours(schedHalt)} halt</span>;
                               }
                               return null;
                             })()}
@@ -5023,8 +5031,15 @@ export default function TrainDetails() {
       </div>
       {/* Alert settings modal */}
       {showAlertModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
+        <div
+          data-modal-open="true"
+          onClick={() => setShowAlertModal(false)}
+          className="fixed inset-0 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center z-[110] p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border-0 sm:border border-slate-800 rounded-none sm:rounded-xl max-w-none sm:max-w-sm w-full h-[100dvh] sm:h-auto p-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 space-y-4 shadow-2xl flex flex-col justify-center"
+          >
             <div className="flex items-center space-x-2 text-indigo-400 font-bold border-b border-slate-800 pb-3">
               <Bell className="h-5 w-5 fill-indigo-500/20" />
               <h3 className="text-lg text-slate-100 font-bold">Delay Alert Settings</h3>
@@ -5045,7 +5060,7 @@ export default function TrainDetails() {
                         : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
                     }`}
                   >
-                    {mins} mins
+                    {formatDurationInHours(mins)}
                   </button>
                 ))}
               </div>
@@ -5524,8 +5539,15 @@ export default function TrainDetails() {
 
       {/* Interactive Platform Delicacy & Halt Advisory Modal */}
       {selectedDelicacyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fadeIn">
-          <div className="bg-slate-900 border border-amber-500/40 rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl space-y-4 animate-scaleUp">
+        <div
+          data-modal-open="true"
+          onClick={() => setSelectedDelicacyModal(null)}
+          className="fixed inset-0 z-[110] flex items-center justify-center p-0 sm:p-4 bg-slate-950/90 backdrop-blur-md animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border-0 sm:border border-amber-500/40 rounded-none sm:rounded-3xl max-w-none sm:max-w-lg w-full h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[90vh] overflow-y-auto shadow-2xl space-y-4 animate-scaleUp pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] sm:pt-0 sm:pb-0"
+          >
             {/* Header with authentic image */}
             <div className="relative h-48 sm:h-56 bg-slate-950">
               <img
@@ -5540,6 +5562,8 @@ export default function TrainDetails() {
               <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/40 to-transparent" />
               <button
                 type="button"
+                data-modal-close="true"
+                aria-label="Close"
                 onClick={() => setSelectedDelicacyModal(null)}
                 className="absolute top-3 right-3 p-1.5 rounded-full bg-slate-950/80 hover:bg-slate-900 text-slate-300 hover:text-white transition-all cursor-pointer border border-slate-700"
                 title="Close"
@@ -5599,6 +5623,8 @@ export default function TrainDetails() {
 
               <button
                 type="button"
+                data-modal-close="true"
+                aria-label="Close"
                 onClick={() => setSelectedDelicacyModal(null)}
                 className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition cursor-pointer shadow-lg shadow-amber-500/20"
               >
@@ -5631,7 +5657,7 @@ export default function TrainDetails() {
                   title="Tap to manage alarm for this station"
                 >
                   <span>
-                    {a.stationCode} {a.triggerMode === 'landmark_station' && a.anchorStationCode ? `(⚓ ${a.anchorStationCode})` : `(~${a.triggerMinutes}m)`}
+                    {a.stationCode} {a.triggerMode === 'landmark_station' && a.anchorStationCode ? `(⚓ ${a.anchorStationCode})` : `(~${formatDurationInHours(a.triggerMinutes)})`}
                   </span>
                   <button
                     type="button"

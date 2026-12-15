@@ -5,6 +5,7 @@
  */
 
 import { isNativeApp, triggerTestNotification } from './nativeAlarmBridge';
+import { formatDelayInHours, formatDurationInHours } from './liveStatusUtils';
 
 export interface RailNotificationPayload {
   title: string;
@@ -186,13 +187,14 @@ class WebNotificationService {
     this.lastAlertTimes.set(alertKey, now);
 
     const displayName = trainName ? `${trainNumber} ${trainName}` : trainNumber;
-    const title = `⚠️ Train ${displayName} is ${delayMinutes} mins late`;
+    const delayFormatted = formatDelayInHours(delayMinutes);
+    const title = `⚠️ Train ${displayName} is ${delayFormatted} late`;
 
     const locText = currentStation ? `Now near ${currentStation}.` : 'Running late right now.';
     const timeShiftText =
       scheduledArrival && estimatedArrival
         ? ` Arrival changed from ${scheduledArrival} to ${estimatedArrival}.`
-        : ` Running ${delayMinutes} mins behind time.`;
+        : ` Running ${delayFormatted} behind time.`;
 
     const body = `${locText}${timeShiftText}`;
     const targetUrl = `/trains/${trainNumber}`;
@@ -343,13 +345,13 @@ class WebNotificationService {
     } = params;
 
     const displayName = trainName ? trainNumber + ' ' + trainName : trainNumber;
-    const hours = (advanceMinutes / 60).toFixed(1).replace(/\.0$/, '');
-    const title = '🌅 Get ready: ' + displayName + ' leaves in ' + hours + 'h';
+    const hoursStr = formatDurationInHours(advanceMinutes);
+    const title = '🌅 Get ready: ' + displayName + ' leaves in ' + hoursStr;
 
     const platText = platform && platform !== 'TBA' ? ' (Platform ' + platform + ')' : '';
     const delayInfo =
       delayMinutes > 0
-        ? 'Running ' + delayMinutes + 'm late (Expected: ' + (expectedTime || 'Soon') + ')'
+        ? 'Running ' + formatDelayInHours(delayMinutes) + ' late (Expected: ' + (expectedTime || 'Soon') + ')'
         : 'On time (' + (scheduledTime || 'As planned') + ')';
 
     const pnrText = pnr ? ' [PNR: ' + pnr + ']' : '';

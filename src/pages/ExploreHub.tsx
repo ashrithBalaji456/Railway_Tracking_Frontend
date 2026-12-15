@@ -109,8 +109,8 @@ export default function ExploreHub() {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-[calc(100vh-8.5rem)] w-full bg-slate-950 px-3 sm:px-6 py-4 sm:py-8">
-      <div className="max-w-3xl mx-auto space-y-6">
+    <div className="min-h-[calc(100vh-8.5rem)] w-full bg-slate-950 px-1.5 sm:px-6 py-4 sm:py-8">
+      <div className="w-full lg:max-w-5xl mx-auto space-y-6">
         {/* Full-Page Header */}
         <header className="flex items-center gap-3 pb-4 border-b border-slate-800/80">
           <div className="p-2.5 rounded-xl bg-gradient-to-br from-blue-600/25 to-indigo-600/25 border border-indigo-500/40 shrink-0">

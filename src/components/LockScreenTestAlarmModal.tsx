@@ -1,4 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { useModalBackGesture } from '../utils/modalBackGesture';
+import { formatDurationInHours } from '../utils/liveStatusUtils';
 import { 
   Clock, 
   Smartphone, 
@@ -59,6 +62,8 @@ export default function LockScreenTestAlarmModal({
   const workerRef = useRef<Worker | null>(null);
   const silentAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
+
+  useModalBackGesture(isOpen, onClose);
 
   // Check notification & native permissions when opened
   useEffect(() => {
@@ -355,9 +360,16 @@ export default function LockScreenTestAlarmModal({
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-4 animate-in fade-in duration-200">
-      <div className="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-5 shadow-2xl relative overflow-hidden">
+  return createPortal(
+    <div
+      data-modal-open="true"
+      onClick={onClose}
+      className="fixed inset-0 bg-slate-950/90 backdrop-blur-md flex items-center justify-center z-[120] p-0 sm:p-4 animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-slate-900 border-0 sm:border border-amber-500/40 rounded-none sm:rounded-2xl max-w-none sm:max-w-md w-full h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[90vh] px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 space-y-5 shadow-2xl relative overflow-y-auto flex flex-col"
+      >
         {/* Glow corner */}
         <div className="absolute top-0 right-0 w-36 h-36 bg-amber-500/10 rounded-full blur-2xl pointer-events-none" />
 
@@ -550,7 +562,7 @@ export default function LockScreenTestAlarmModal({
                 className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 transition-all cursor-pointer uppercase tracking-wider"
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>Arm Test Alarm ({testSeconds >= 60 ? `${testSeconds / 60}m` : `${testSeconds}s`})</span>
+                <span>Arm Test Alarm ({testSeconds >= 60 ? formatDurationInHours(testSeconds / 60) : `${testSeconds}s`})</span>
               </button>
             </div>
           </div>
@@ -585,6 +597,7 @@ export default function LockScreenTestAlarmModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

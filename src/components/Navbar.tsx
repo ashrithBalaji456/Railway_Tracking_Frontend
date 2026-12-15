@@ -5,6 +5,7 @@ import { useLanguage } from '../context/LanguageContext';
 import NotificationPreferencesModal from './NotificationPreferencesModal';
 import AlarmCockpitModal from './AlarmCockpitModal';
 import CurvedSelect from './CurvedSelect';
+import { useModalBackGesture } from '../utils/modalBackGesture';
 
 export default function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
@@ -15,6 +16,8 @@ export default function Navbar() {
   const navigate = useNavigate();
   const location = useLocation();
   const { language, setLanguage, t } = useLanguage();
+
+  useModalBackGesture(isOpen, () => setIsOpen(false));
 
   useEffect(() => {
     if (!isMoreOpen) return;
@@ -55,8 +58,9 @@ export default function Navbar() {
   };
 
   return (
+    <>
     <nav className="bg-slate-900/95 backdrop-blur-md border-b border-slate-800 sticky top-0 z-50">
-      <div className="max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8">
+      <div className="w-full px-2.5 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16 gap-3">
           {/* Logo */}
           <div className="flex items-center shrink-0">
@@ -421,17 +425,19 @@ export default function Navbar() {
         </div>
       )}
 
-      {/* Notification Preferences & Alerts Center Modal */}
-      <NotificationPreferencesModal
-        isOpen={isPrefsOpen}
-        onClose={() => setIsPrefsOpen(false)}
-      />
-
-      {/* Alarms & Custom Audio Cockpit Modal */}
-      <AlarmCockpitModal
-        isOpen={isAlarmCockpitOpen}
-        onClose={() => setIsAlarmCockpitOpen(false)}
-      />
     </nav>
+
+    {/* Notification Preferences & Alerts Center Modal (rendered outside <nav> backdrop-blur containing block) */}
+    <NotificationPreferencesModal
+      isOpen={isPrefsOpen}
+      onClose={() => setIsPrefsOpen(false)}
+    />
+
+    {/* Alarms & Custom Audio Cockpit Modal */}
+    <AlarmCockpitModal
+      isOpen={isAlarmCockpitOpen}
+      onClose={() => setIsAlarmCockpitOpen(false)}
+    />
+    </>
   );
 }

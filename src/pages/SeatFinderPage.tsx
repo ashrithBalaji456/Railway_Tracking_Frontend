@@ -265,7 +265,7 @@ export default function SeatFinderPage() {
   };
 
   return (
-    <div className="max-w-5xl lg:max-w-[1520px] mx-auto px-2 sm:px-4 py-3 sm:py-6 space-y-5 pb-20 sm:pb-10">
+    <div className="w-full px-0 sm:px-4 py-3 sm:py-6 space-y-5 pb-20 sm:pb-10">
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"

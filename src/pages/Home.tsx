@@ -340,10 +340,9 @@ export default function Home() {
   };
 
   return (
-    <div className="space-y-12 pb-12">
+    <div className="space-y-6 sm:space-y-12 pb-12 w-full">
       {/* Hero Section */}
-      {/* Hero Section */}
-      <header className="relative bg-gradient-to-br from-indigo-950/40 via-slate-950 to-slate-950 py-8 sm:py-16 md:py-20 px-3 sm:px-4 text-center rounded-2xl border border-indigo-900/10 overflow-hidden shadow-2xl">
+      <header className="relative bg-gradient-to-br from-indigo-950/40 via-slate-950 to-slate-950 py-7 sm:py-16 md:py-20 px-3 sm:px-6 text-center rounded-none sm:rounded-2xl border-y sm:border border-indigo-900/10 overflow-hidden shadow-2xl">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-900/15 via-transparent to-transparent -z-10" />
         <div className="max-w-4xl mx-auto space-y-3 sm:space-y-4">
           <div className="flex flex-wrap items-center justify-center gap-2 mb-1 sm:mb-2">
@@ -371,8 +370,8 @@ export default function Home() {
       </header>
 
       {/* Trains Between Stations Featured Card */}
-      <section className="max-w-6xl lg:max-w-[1520px] mx-auto px-3 sm:px-4">
-        <div className="bg-slate-900/85 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl relative backdrop-blur-md">
+      <section className="w-full px-0 sm:px-2">
+        <div className="bg-slate-900/85 border-y sm:border border-slate-800 rounded-none sm:rounded-2xl p-3.5 sm:p-6 shadow-xl relative backdrop-blur-md">
           <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-3">
             Trains Between Stations
           </div>
@@ -597,9 +596,9 @@ export default function Home() {
       </section>
 
       {/* Main Search Panel */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8 max-w-6xl lg:max-w-[1520px] mx-auto px-3 sm:px-4">
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8 w-full px-0 sm:px-2">
         {/* Train Search */}
-        <div ref={trainSearchBoxRef} className="bg-slate-900/70 border border-slate-800 p-4 sm:p-6 rounded-xl shadow-lg relative">
+        <div ref={trainSearchBoxRef} className="bg-slate-900/70 border-y sm:border border-slate-800 p-3.5 sm:p-6 rounded-none sm:rounded-xl shadow-lg relative">
           <div className="flex items-center space-x-3 mb-4">
             <div className="p-2 sm:p-2.5 bg-indigo-950/80 border border-indigo-800/40 rounded-lg text-indigo-400 shrink-0">
               <Train className="h-5 w-5 sm:h-6 sm:w-6" />
@@ -706,7 +705,7 @@ export default function Home() {
         </div>
 
         {/* Station Search */}
-        <div ref={stationSearchBoxRef} className="bg-slate-900/70 border border-slate-800 p-4 sm:p-6 rounded-xl shadow-lg relative">
+        <div ref={stationSearchBoxRef} className="bg-slate-900/70 border-y sm:border border-slate-800 p-3.5 sm:p-6 rounded-none sm:rounded-xl shadow-lg relative">
           <div className="flex items-center space-x-3 mb-4">
             <div className="p-2 sm:p-2.5 bg-indigo-950/80 border border-indigo-800/40 rounded-lg text-indigo-400 shrink-0">
               <Building2 className="h-5 w-5 sm:h-6 sm:w-6" />

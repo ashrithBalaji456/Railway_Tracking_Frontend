@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import { useModalBackGesture } from '../utils/modalBackGesture';
 import { 
   Bell, 
   Volume2, 
@@ -90,6 +92,7 @@ export default function StationWakeUpAlarmModal({
   const [triggerMinutes, setTriggerMinutes] = useState<number>(
     currentArmedConfig?.triggerMinutes || 30
   );
+  useModalBackGesture(isOpen, onClose);
   const [selectedSoundMode, setSelectedSoundMode] = useState<AlarmToneType | 'custom'>(() => {
     if (currentArmedConfig?.customSoundName || currentArmedConfig?.toneType === 'custom') {
       return 'custom';
@@ -233,9 +236,16 @@ export default function StationWakeUpAlarmModal({
     onClose();
   };
 
-  return (
-    <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-4 animate-fadeIn overflow-y-auto">
-      <div className="bg-slate-900 border border-indigo-500/30 rounded-2xl max-w-lg w-full max-h-[92vh] sm:max-h-[88vh] flex flex-col shadow-2xl relative overflow-hidden">
+  return createPortal(
+    <div
+      data-modal-open="true"
+      onClick={onClose}
+      className="fixed inset-0 bg-slate-950/90 backdrop-blur-md flex items-center justify-center z-[110] p-0 sm:p-4 animate-fadeIn overflow-hidden"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-slate-900 border-0 sm:border border-indigo-500/30 rounded-none sm:rounded-2xl max-w-none sm:max-w-lg w-full h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[88vh] pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] sm:pt-0 sm:pb-0 flex flex-col shadow-2xl relative overflow-hidden"
+      >
         {/* Glow corner */}
         <div className="absolute top-0 right-0 w-36 h-36 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none" />
 
@@ -257,6 +267,8 @@ export default function StationWakeUpAlarmModal({
           <button
             type="button"
             onClick={onClose}
+            data-modal-close="true"
+            aria-label="Close"
             className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -690,6 +702,7 @@ export default function StationWakeUpAlarmModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

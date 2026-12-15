@@ -233,14 +233,16 @@ class PnrPredictorService {
     if (!isChart1Ready) {
       currentPhase = 'BOOKING';
       phaseTitle = 'Standard Booking Phase (Waitlist Clearance Active)';
-      nextMilestone = 'Chart 1 Preparation (+20m Upload Buffer)';
+      nextMilestone = 'Chart 1 Preparation (+0h 20m Upload Buffer)';
       nextMilestoneTime = chart1LiveAvailableTime;
       countdownMs = Math.max(0, chart1LiveAvailableTime.getTime() - now.getTime());
     } else if (!isChart1LiveReady) {
       currentPhase = 'CHART1_PREPARING';
       const remainingSecs = Math.max(0, Math.floor((chart1LiveAvailableTime.getTime() - now.getTime()) / 1000));
       const remainingMins = Math.ceil(remainingSecs / 60);
-      phaseTitle = `Chart 1 In Progress • Server Upload Finishing in ~${remainingMins} mins`;
+      const rHrs = Math.floor(remainingMins / 60);
+      const rMins = remainingMins % 60;
+      phaseTitle = `Chart 1 In Progress • Server Upload Finishing in ~${rHrs}h ${rMins}m`;
       nextMilestone = 'IRCTC Live Manifest Release';
       nextMilestoneTime = chart1LiveAvailableTime;
       countdownMs = Math.max(0, chart1LiveAvailableTime.getTime() - now.getTime());

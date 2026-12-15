@@ -513,10 +513,10 @@ export default function BlogDetail() {
   const moreArticles = FALLBACK_BLOGS.filter(a => a.id !== article.id).slice(0, 3);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 pb-24 pt-4 px-4 sm:px-6 lg:px-8 selection:bg-emerald-500/30">
+    <div className="min-h-screen bg-slate-950 text-slate-100 pb-24 pt-3 sm:pt-4 px-1.5 sm:px-6 lg:px-8 selection:bg-emerald-500/30">
 
       {/* Mobile Top Sticky Railway Progress Track */}
-      <div className="lg:hidden sticky top-14 z-30 -mx-4 px-4 py-2 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 flex items-center justify-between gap-3 shadow-lg">
+      <div className="lg:hidden sticky top-14 z-30 -mx-1.5 px-3 py-2 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 flex items-center justify-between gap-3 shadow-lg">
         <div className="flex items-center gap-2 overflow-hidden">
           <Train className="w-4 h-4 text-amber-400 shrink-0" />
           <span className="text-xs font-bold text-slate-200 truncate">
@@ -529,7 +529,7 @@ export default function BlogDetail() {
         <div className="absolute bottom-0 left-0 h-[2.5px] bg-gradient-to-r from-amber-400 via-emerald-400 to-cyan-400 transition-all duration-150" style={{ width: `${Math.round(scrollProgress * 100)}%` }} />
       </div>
 
-      <article className="max-w-6xl lg:max-w-[1440px] mx-auto space-y-10">
+      <article className="w-full lg:max-w-[1440px] mx-auto space-y-10">
 
         {/* Top Navigation Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800/80 pb-4">

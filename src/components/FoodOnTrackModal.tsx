@@ -1,4 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import { useModalBackGesture } from '../utils/modalBackGesture';
+import { formatDurationInHours } from '../utils/liveStatusUtils';
 import {
   X,
   Utensils,
@@ -56,6 +59,8 @@ export default function FoodOnTrackModal({
   const [email, setEmail] = useState(() => localStorage.getItem('email') || '');
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useModalBackGesture(isOpen, onClose);
 
   useEffect(() => {
     if (isOpen) {
@@ -173,10 +178,14 @@ export default function FoodOnTrackModal({
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200">
+  return createPortal(
+    <div
+      data-modal-open="true"
+      onClick={onClose}
+      className="fixed inset-0 z-[110] flex items-center justify-center p-0 sm:p-4 bg-slate-950/90 backdrop-blur-md animate-in fade-in duration-200"
+    >
       <div
-        className="w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="w-full max-w-none sm:max-w-4xl h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[92vh] bg-slate-900 border-0 sm:border border-slate-800 rounded-none sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] sm:pt-0 sm:pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -201,6 +210,8 @@ export default function FoodOnTrackModal({
 
           <button
             onClick={onClose}
+            data-modal-close="true"
+            aria-label="Close"
             className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -331,12 +342,12 @@ export default function FoodOnTrackModal({
                       {stop.isSafeHalt ? (
                         <>
                           <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                          <span>{stop.haltMinutes} min halt (Safe Step-Out)</span>
+                          <span>{formatDurationInHours(stop.haltMinutes)} halt (Safe Step-Out)</span>
                         </>
                       ) : (
                         <>
                           <AlertTriangle className="w-3 h-3 text-amber-400" />
-                          <span>{stop.haltMinutes} min (Quick Stop)</span>
+                          <span>{formatDurationInHours(stop.haltMinutes)} (Quick Stop)</span>
                         </>
                       )}
                     </span>
@@ -431,7 +442,8 @@ export default function FoodOnTrackModal({
           </form>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

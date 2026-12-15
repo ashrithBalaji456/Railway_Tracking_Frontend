@@ -13,7 +13,12 @@ import { App as CapacitorApp } from '@capacitor/app';
 export default function AndroidBackButtonHandler() {
   const navigate = useNavigate();
   const location = useLocation();
+  const pathnameRef = useRef<string>(location.pathname);
   const lastBackPressTimeRef = useRef<number>(0);
+
+  useEffect(() => {
+    pathnameRef.current = location.pathname;
+  }, [location.pathname]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) {
@@ -47,7 +52,7 @@ export default function AndroidBackButtonHandler() {
       }
 
       // 3. If user is on a nested page, navigate back to previous view
-      if (location.pathname !== '/') {
+      if (pathnameRef.current !== '/') {
         navigate(-1);
         return;
       }
@@ -79,7 +84,7 @@ export default function AndroidBackButtonHandler() {
           console.warn('Error removing backButton listener', err);
         });
     };
-  }, [location.pathname, navigate]);
+  }, [navigate]);
 
   return null;
 }

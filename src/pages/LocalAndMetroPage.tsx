@@ -46,6 +46,7 @@ import { openGoogleMapsDirections, setCachedUserGps } from '../utils/googleMapsL
 import alarmAudioService from '../utils/alarmAudioService';
 import { sendPhoneNotification } from '../utils/nativeAlarmBridge';
 import DisruptionBadge from '../components/DisruptionBadge';
+import { formatDurationInHours } from '../utils/liveStatusUtils';
 
 interface SuburbanCityItem {
   city: string;
@@ -576,7 +577,7 @@ const LocalAndMetroPage: React.FC = () => {
         if (!firedRideAlertsRef.current.has(key)) {
           firedRideAlertsRef.current.add(key);
           const title = `Get down now at ${ex.stationName}`;
-          const body = `Get down at ${ex.stationName} and walk ~${ex.walkMinutes} mins to ${ex.toLine} (${ex.toPlatform}, towards ${ex.toDirectionTerminal}).`;
+          const body = `Get down at ${ex.stationName} and walk ~${formatDurationInHours(ex.walkMinutes)} to ${ex.toLine} (${ex.toPlatform}, towards ${ex.toDirectionTerminal}).`;
           setRideAlertBanner({ kind: 'exchange_now', title, body });
           dispatchRideNotification(title, body, true, ex.stationName, ex.toPlatform);
         }
@@ -765,7 +766,7 @@ const LocalAndMetroPage: React.FC = () => {
   }, [activeMetroCity, selectedLineId, metroSearch]);
 
   return (
-    <div className="min-h-[calc(100vh-8.5rem)] w-full max-w-5xl lg:max-w-[1520px] mx-auto px-3 sm:px-6 py-4 sm:py-8 space-y-6">
+    <div className="min-h-[calc(100vh-8.5rem)] w-full px-0 sm:px-6 py-3 sm:py-8 space-y-5 sm:space-y-6">
       {/* Header */}
       <header className="space-y-3">
         <div>
@@ -1640,7 +1641,7 @@ const LocalAndMetroPage: React.FC = () => {
                           {leg.interchangeNext ? `To Interchange (${leg.interchangeNext.stationName})` : `To Destination (${leg.alightAt})`}
                         </div>
                         <div className="text-sm font-extrabold text-amber-300">
-                          {atEndOfLeg ? 'Arrived!' : `${stopsLeft} stop${stopsLeft > 1 ? 's' : ''} left (~${Math.max(2, Math.round(stopsLeft * 2.2))} min)`}
+                          {atEndOfLeg ? 'Arrived!' : `${stopsLeft} stop${stopsLeft > 1 ? 's' : ''} left (~${formatDurationInHours(Math.max(2, Math.round(stopsLeft * 2.2)))})`}
                         </div>
                       </div>
                     </div>
