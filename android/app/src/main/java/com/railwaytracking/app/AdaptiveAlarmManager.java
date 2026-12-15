@@ -408,13 +408,15 @@ public class AdaptiveAlarmManager {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        long triggerAt = System.currentTimeMillis() + delayMillis;
+        long nowMillis = System.currentTimeMillis();
+        long alignedDelay = alignDelayToSharedClockGrid(context, nowMillis, delayMillis);
+        long triggerAt = nowMillis + alignedDelay;
         try {
             // Use hardware RTC_WAKEUP (setExactAndAllowWhileIdle) so CPU runs silently during Doze
             // WITHOUT waking the lock screen or triggering AlarmClock UI on every background poll.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
-                Log.d(TAG, "Adaptive sync for [" + alarmId + "] scheduled via silent RTC_WAKEUP in " + (delayMillis / 1000) + "s (" + new Date(triggerAt) + ")");
+                Log.d(TAG, "Adaptive sync for [" + alarmId + "] scheduled via silent RTC_WAKEUP in " + (alignedDelay / 1000) + "s (" + new Date(triggerAt) + ")");
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                 alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent);
             } else {
@@ -736,6 +738,57 @@ public class AdaptiveAlarmManager {
             }
         }
         return Math.max(2 * 60 * 1000L, interval);
+    }
+
+    /**
+     * Aligns phone poll wakeups to shared wall-clock grid slots (+5s..+25s per-device jitter)
+     * so multiple users tracking the same train land inside the same 2-minute backend train:live window.
+     */
+    public static long computeClockAlignedTriggerAt(long nowMillis, long rawDelayMillis, long deviceOffsetMs) {
+        if (rawDelayMillis <= 0L) {
+            return nowMillis;
+        }
+        long gridMs;
+        if (rawDelayMillis >= 45 * 60 * 1000L) {
+            gridMs = 15 * 60 * 1000L; // :00, :15, :30, :45
+        } else if (rawDelayMillis >= 10 * 60 * 1000L) {
+            gridMs = 10 * 60 * 1000L; // :00, :10, :20, :30, :40, :50
+        } else if (rawDelayMillis >= 5 * 60 * 1000L) {
+            gridMs = 5 * 60 * 1000L;  // :00, :05, :10, ...
+        } else {
+            gridMs = 2 * 60 * 1000L;  // :00, :02, :04, ... (matches 2-min train:live TTL)
+        }
+        long boundedOffset = ((deviceOffsetMs % 20_000L) + 20_000L) % 20_000L + 5_000L;
+        long rawTarget = nowMillis + rawDelayMillis;
+        long slotIndex = Math.round((double) (rawTarget - boundedOffset) / gridMs);
+        long aligned = slotIndex * gridMs + boundedOffset;
+        long minAllowed = nowMillis + Math.max(2 * 60 * 1000L, rawDelayMillis / 2L);
+        while (aligned < minAllowed) {
+            aligned += gridMs;
+        }
+        return aligned;
+    }
+
+    public static long getOrCreateSyncJitterOffsetMs(Context context) {
+        if (context == null) {
+            return 5_000L;
+        }
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        long stored = prefs.getLong("syncJitterOffsetMs", -1L);
+        if (stored >= 0L && stored < 20_000L) {
+            return stored;
+        }
+        long created = java.util.concurrent.ThreadLocalRandom.current().nextLong(20_000L);
+        prefs.edit().putLong("syncJitterOffsetMs", created).apply();
+        return created;
+    }
+
+    public static long alignDelayToSharedClockGrid(Context context, long nowMillis, long rawDelayMillis) {
+        if (rawDelayMillis <= 0L) {
+            return rawDelayMillis;
+        }
+        long offset = getOrCreateSyncJitterOffsetMs(context);
+        return Math.max(2 * 60 * 1000L, computeClockAlignedTriggerAt(nowMillis, rawDelayMillis, offset) - nowMillis);
     }
 
     /**

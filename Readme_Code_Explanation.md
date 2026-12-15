@@ -4386,6 +4386,14 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Updated `effectiveTimelineStations` (`Show Diverted Route`) with a `Bypassed Route` summary divider bar (`isBypassedBanner`), collapsed non-stopping diverted corridor stations based on live activity (`isSignificantDivertedStop`), removed copied entry distances and gastronomy stall badges on diverted stops, and hid `Set Alarm` on bypass placeholders.
   - Updated `diversionLiveState` so `reachedToOrBeyond` runs **before** checking diverted `viaList` stops (immediately releasing downstream tracking once past `toIdx`, e.g., at `Dwarapudi` near `Samalkot`), selects the **latest** active diverted stop when still inside the corridor, pins cleanly at `fromCode` until `toIdx` when no diverted corridor progress exists yet, aligns `bottomSheetTelemetry` (`skippedCodeSet` + `nextStopName`), and resolves `bubbleTimelineIdx` (`itemIdx < bubbleTimelineIdx`) so passed diverted stops render as **`DEPARTED`** rather than `UPCOMING`.
 
+### 26.19. Clock-Aligned Shared-Cache Mobile Poll Scheduling for Landmark & Dynamic Alarms (`AdaptiveAlarmManager`, `AdaptiveSyncReceiver`, `AdaptiveTrackingService`)
+- **Shared Wall-Clock Polling Grid (`AdaptiveAlarmManager.computeClockAlignedTriggerAt`, `alignDelayToSharedClockGrid`, `getOrCreateSyncJitterOffsetMs`):**
+  - Instead of polling at arbitrary device-local offsets (`10:00:00`, `10:03:20`, `10:07:10`) that miss the backend's 2-minute `train:live` cache across separate users, `scheduleNextSync(...)` aligns scheduled `RTC_WAKEUP` delays for **both Landmark (`triggerMinutes == 0`) and Dynamic/Advance (`triggerMinutes > 0`) alarms** onto common wall-clock grid slots (`15m` grid for `>= 45m`, `10m` grid for `>= 10m`, `5m` grid for `>= 5m`, `2m` grid for `< 5m`) plus a persisted `+5s..+25s` per-install jitter (`syncJitterOffsetMs` in `SharedPreferences`), clamped to at least `max(2m, rawDelay / 2)` so the same device never re-polls faster than the 2-minute cache TTL while separate users tracking the same train naturally cluster inside the same cache window. Exact `AlarmClock` ringing times, hybrid distance checks, and offline GPS tracking remain untouched.
+- **Notification-Synced Timestamp & Foreground Backup Poller (`AdaptiveSyncReceiver.java`, `AdaptiveTrackingService.java`):**
+  - `AdaptiveSyncReceiver` computes `alignedDelay = AdaptiveAlarmManager.alignDelayToSharedClockGrid(...)` before formatting `nextSyncMillis` in `postTelemetryStatusNotification` and passing `alignedDelay` to `scheduleNextSync`.
+  - `AdaptiveTrackingService` aligns `currentPollIntervalMs` via `alignDelayToSharedClockGrid(...) + 20_000L` so foreground backup checks land cleanly inside the same shared 2-minute cache window after `AdaptiveSyncReceiver` (`+25s..+45s`), while `tryReserveSyncSlot` continues suppressing duplicate same-device polls.
+
+
 
 
 

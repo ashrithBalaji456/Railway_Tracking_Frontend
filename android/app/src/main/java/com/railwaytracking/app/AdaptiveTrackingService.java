@@ -432,9 +432,7 @@ public class AdaptiveTrackingService extends Service {
                                 triggerMinutes == 0 && remainingToTargetForCadence <= 0
                         );
                     }
-                    // Offset service checks by +20s for >= 10m intervals so they reuse backend 2-min cache instead of doubling RailRadar quota
-                    long serviceAlignedInterval = alarmIntervalMs >= (10 * 60 * 1000L) ? (alarmIntervalMs + 20_000L) : alarmIntervalMs;
-                    minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, serviceAlignedInterval);
+                    minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, alarmIntervalMs);
 
                     boolean isLandmarkPastClockEta = (triggerMinutes == 0 && newTargetMillis > 0 && newTargetMillis <= System.currentTimeMillis()
                             && (remainingKmForCadence < 0 || remainingKmForCadence > 1.0));
@@ -546,7 +544,11 @@ public class AdaptiveTrackingService extends Service {
                             updateNotification(trainNumber, stationName, triggerMinutes, displayTargetMillis, remainingDistInfo);
                         }
                     }
-                    currentPollIntervalMs = minIntervalAcrossAlarms;
+                    long nowAfterEval = System.currentTimeMillis();
+                    long alignedPollDelay = minIntervalAcrossAlarms >= (2 * 60 * 1000L)
+                            ? AdaptiveAlarmManager.alignDelayToSharedClockGrid(this, nowAfterEval, minIntervalAcrossAlarms) + 20_000L
+                            : minIntervalAcrossAlarms;
+                    currentPollIntervalMs = alignedPollDelay;
                 }
             } catch (Exception e) {
                 Log.w(TAG, "Background telemetry check exception: " + e.getMessage());

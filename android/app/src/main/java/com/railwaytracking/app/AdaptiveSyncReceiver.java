@@ -520,7 +520,9 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                             + "m. Sleeping sync for " + (nextDelay / 60000) + "m until 30m before origin start.");
                 }
 
-                long nextSyncMillis = System.currentTimeMillis() + nextDelay;
+                long nowMs = System.currentTimeMillis();
+                long alignedDelay = AdaptiveAlarmManager.alignDelayToSharedClockGrid(context, nowMs, nextDelay);
+                long nextSyncMillis = nowMs + alignedDelay;
 
                 String arrivalDisplay = "";
                 if (expectedArrivalMillis > 0) {
@@ -548,8 +550,8 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                         triggerMinutes
                 );
 
-                Log.d(TAG, "Live check completed for [" + finalAlarmId + "]. Next check scheduled in " + (nextDelay / 60000) + "m (" + (nextDelay / 1000) + "s)");
-                AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, nextDelay);
+                Log.d(TAG, "Live check completed for [" + finalAlarmId + "]. Next check scheduled in " + (alignedDelay / 60000) + "m (" + (alignedDelay / 1000) + "s)");
+                AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, alignedDelay);
 
             } catch (Exception e) {
                 Log.w(TAG, "Adaptive sync network check failed for train " + trainNumber + ": " + e.getMessage() + ". Retrying in 3 mins.");
