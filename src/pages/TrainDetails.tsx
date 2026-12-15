@@ -1284,32 +1284,9 @@ export default function TrainDetails() {
         );
       };
 
-      // 1. Check if RailRadar live feed is actively reporting progress on a diverted-corridor station
-      const viaCodeSet = new Set(viaList.map((v) => String(v.stationCode || '').toUpperCase()).filter(Boolean));
-      let activeViaCode: string | null = null;
-      if (rawCurCode && viaCodeSet.has(rawCurCode)) {
-        activeViaCode = rawCurCode;
-      } else if (Array.isArray(liveStatus.stations)) {
-        const activeViaStop = liveStatus.stations.find((ls: any) => {
-          const c = String(ls?.stationCode || '').toUpperCase();
-          return c && viaCodeSet.has(c) && hasActualStopActivity(ls);
-        });
-        if (activeViaStop?.stationCode) {
-          activeViaCode = String(activeViaStop.stationCode).toUpperCase();
-        }
-      }
-      if (activeViaCode) {
-        return {
-          bubbleCode: showDivertedRoute ? activeViaCode : (fromCode || baseBubble),
-          isPinnedAtDiversionStart: !showDivertedRoute && Boolean(fromCode),
-          hasActiveDivertedCorridorStop: true,
-          diversionPinNote: showDivertedRoute
-            ? null
-            : `Running on diverted route (${activeViaCode}) — tap "Show Diverted Route" to view live progress`,
-        };
-      }
-
-      // 2. Check if train has reached or passed diversion end station (toIdx) or beyond
+      // 1. FIRST check if train has already reached or passed diversion end station (toIdx) or beyond!
+      // Otherwise stale departed diverted-corridor entries (e.g. AJJ, PER) would falsely trap the icon
+      // behind after the train has already rejoined the main line (e.g. GDR, NLR, BZA, DWP).
       const routeIdxOfCode = (code: string | null) =>
         !code ? -1 : route.stations.findIndex((s: any) => String(s.stationCode || '').toUpperCase() === code);
 
@@ -1334,7 +1311,55 @@ export default function TrainDetails() {
         baseIdx >= toIdx ||
         reachedEndOrBeyondInStations;
 
-      if (!reachedToOrBeyond && fromCode) {
+      if (reachedToOrBeyond) {
+        return {
+          bubbleCode: baseBubble,
+          isPinnedAtDiversionStart: false,
+          hasActiveDivertedCorridorStop: false,
+          diversionPinNote: null as string | null,
+        };
+      }
+
+      // 2. While STILL inside the diversion window (before reaching toIdx), check if RailRadar live feed
+      // is reporting active progress on diverted-corridor stops (picking the LATEST stop, not the first).
+      const viaCodeSet = new Set(viaList.map((v) => String(v.stationCode || '').toUpperCase()).filter(Boolean));
+      let activeViaCode: string | null = null;
+      if (rawCurCode && viaCodeSet.has(rawCurCode)) {
+        activeViaCode = rawCurCode;
+      } else if (rawLocLower) {
+        for (let i = viaList.length - 1; i >= 0; i--) {
+          const v = viaList[i];
+          const vc = String(v.stationCode || '').toLowerCase();
+          const vn = String(v.stationName || '').toLowerCase().trim();
+          if ((vc && new RegExp(`\\b${vc}\\b`, 'i').test(rawLocLower)) || (vn.length >= 3 && rawLocLower.includes(vn))) {
+            activeViaCode = String(v.stationCode).toUpperCase();
+            break;
+          }
+        }
+      }
+      if (!activeViaCode && Array.isArray(liveStatus.stations)) {
+        for (let i = liveStatus.stations.length - 1; i >= 0; i--) {
+          const ls = liveStatus.stations[i];
+          const c = String(ls?.stationCode || '').toUpperCase();
+          if (c && viaCodeSet.has(c) && hasActualStopActivity(ls)) {
+            activeViaCode = c;
+            break;
+          }
+        }
+      }
+      if (activeViaCode) {
+        return {
+          bubbleCode: showDivertedRoute ? activeViaCode : (fromCode || baseBubble),
+          isPinnedAtDiversionStart: !showDivertedRoute && Boolean(fromCode),
+          hasActiveDivertedCorridorStop: true,
+          diversionPinNote: showDivertedRoute
+            ? null
+            : `Running on diverted route (${activeViaCode}) — tap "Show Diverted Route" to view live progress`,
+        };
+      }
+
+      // 3. Inside diversion window with no active diverted stop yet: pin at fromIdx until toIdx is reached.
+      if (fromCode) {
         const fromLiveStop = Array.isArray(liveStatus.stations)
           ? liveStatus.stations.find((ls: any) => String(ls?.stationCode || '').toUpperCase() === fromCode)
           : null;
@@ -2955,7 +2980,10 @@ export default function TrainDetails() {
     const liveList: any[] = liveStatus.stations || [];
     const isStationCancelled = (code?: string, statusStr?: string) => {
       if (!code) return false;
-      const skipped = liveStatus.skippedStations?.some((sc: string) => sc?.toUpperCase() === code.toUpperCase());
+      const up = code.toUpperCase();
+      const skipped =
+        liveStatus.skippedStations?.some((sc: string) => sc?.toUpperCase() === up) ||
+        divertedRouteInfo?.skippedCodeSet?.has(up);
       const cancelledStatus = statusStr ? (statusStr.toLowerCase().includes('cancel') || statusStr.toLowerCase().includes('skip')) : false;
       return Boolean(skipped || cancelledStatus);
     };
@@ -3013,7 +3041,12 @@ export default function TrainDetails() {
     let currentSeq = 0;
     if (bubbleStationCode && stations.length > 0) {
       const matched = stations.find((s: any) => s.stationCode?.toUpperCase() === bubbleStationCode);
-      if (matched?.sequenceNumber != null) currentSeq = matched.sequenceNumber;
+      if (matched?.sequenceNumber != null) {
+        currentSeq = matched.sequenceNumber;
+      } else if (divertedRouteInfo?.fromIdx != null && divertedRouteInfo.fromIdx >= 0 && divertedRouteInfo.toIdx > divertedRouteInfo.fromIdx) {
+        // Bubble is currently inside the diverted corridor (unscheduled station between fromIdx and toIdx)
+        currentSeq = stations[divertedRouteInfo.fromIdx]?.sequenceNumber ?? 0;
+      }
     }
 
     const nextStopCandidate = (onboardGpsActive && gpsSnap?.nextStation)
@@ -3032,13 +3065,24 @@ export default function TrainDetails() {
       ? liveList.find((ls: any) => ls.stationCode?.toUpperCase() === nextStopCandidate.stationCode?.toUpperCase())
       : null;
 
-    const nextStopName = nextStopCandidate
-      ? translateName(nextStopCandidate.stationName, language)
-      : (liveStatus.nextStationName ? translateName(liveStatus.nextStationName, language) : destName);
+    const bubbleInDiversionCorridor = Boolean(
+      divertedRouteInfo &&
+      !diversionLiveState.isPinnedAtDiversionStart &&
+      diversionLiveState.hasActiveDivertedCorridorStop &&
+      divertedRouteInfo.viaList?.some((v) => v.stationCode?.toUpperCase() === bubbleStationCode)
+    );
 
-    const kmToNextStop = (nextStopCandidate?.distance != null)
-      ? Math.max(0, Math.round(Number(nextStopCandidate.distance) - (originDistKm + safeCoveredKm)))
-      : null;
+    const nextStopName = bubbleInDiversionCorridor && liveStatus.nextStationName
+      ? translateName(liveStatus.nextStationName, language)
+      : nextStopCandidate
+        ? translateName(nextStopCandidate.stationName, language)
+        : (liveStatus.nextStationName ? translateName(liveStatus.nextStationName, language) : destName);
+
+    const kmToNextStop = bubbleInDiversionCorridor
+      ? null
+      : (nextStopCandidate?.distance != null)
+        ? Math.max(0, Math.round(Number(nextStopCandidate.distance) - (originDistKm + safeCoveredKm)))
+        : null;
 
     const nextStopRawTime = nextLiveStop?.expectedArrival
       || nextLiveStop?.expectedDeparture
@@ -3098,7 +3142,7 @@ export default function TrainDetails() {
       updatedAgoText: formatRelativeUpdated(liveStatus.lastUpdatedAt),
       isReached,
     };
-  }, [showLive, liveStatus, route?.stations, train, onboardGpsActive, gpsSnap, bubbleStationCode, language, bottomTick, originPreDepartureState]);
+  }, [showLive, liveStatus, route?.stations, train, onboardGpsActive, gpsSnap, bubbleStationCode, language, bottomTick, originPreDepartureState, divertedRouteInfo, diversionLiveState]);
 
   const effectiveTimelineStations = useMemo(() => {
     if (!route?.stations?.length) return [];
@@ -3111,31 +3155,74 @@ export default function TrainDetails() {
 
     const head = route.stations.slice(0, fromIdx + 1);
     const tail = route.stations.slice(toIdx);
+    const bypassedHaltsCount = route.stations.slice(fromIdx + 1, toIdx).filter((s: any) => s?.isHalt).length;
+    const bypassedTotalCount = Math.max(0, toIdx - fromIdx - 1);
+    const liveStopMap = new Map<string, any>();
+    if (Array.isArray(liveStatus?.stations)) {
+      for (const ls of liveStatus.stations) {
+        const c = String(ls?.stationCode || '').toUpperCase();
+        if (c) liveStopMap.set(c, ls);
+      }
+    }
+
+    const bypassSummaryMarker = {
+      sequenceNumber: 8999,
+      stationCode: 'BYPASS',
+      stationName: `Bypassed Normal Route (${bypassedHaltsCount} halt${bypassedHaltsCount === 1 ? '' : 's'}, ${bypassedTotalCount} total stops skipped)`,
+      isHalt: true,
+      haltMinutes: 0,
+      isDivertedPlaceholder: true,
+      isBypassedBanner: true,
+      distance: null,
+    };
+
     const replacementStops =
       viaList.length > 0
-        ? viaList.map((v, idx) => ({
-            sequenceNumber: 9000 + idx,
-            stationCode: v.stationCode,
-            stationName: v.stationName,
-            isHalt: true,
-            haltMinutes: 0,
-            isDivertedReplacement: true,
-            distance: route.stations[fromIdx]?.distance ?? null,
-          }))
+        ? [
+            bypassSummaryMarker,
+            ...viaList.map((v, idx) => {
+              const ls = liveStopMap.get(String(v.stationCode || '').toUpperCase());
+              const stStr = String(ls?.status || '').toLowerCase();
+              const isSignificantDivertedStop = Boolean(
+                ls?.isHalt ||
+                ls?.actualArrival ||
+                ls?.actualDeparture ||
+                ls?.expectedDeparture ||
+                stStr.includes('at-station') ||
+                stStr.includes('at_station') ||
+                stStr === 'arrived' ||
+                stStr.includes('depart') ||
+                idx === 0 ||
+                idx === viaList.length - 1
+              );
+              return {
+                sequenceNumber: 9000 + idx,
+                stationCode: v.stationCode,
+                stationName: v.stationName,
+                isHalt: isSignificantDivertedStop,
+                haltMinutes: 0,
+                isDivertedReplacement: true,
+                arrivalTime: ls?.scheduledArrival || null,
+                departureTime: ls?.scheduledDeparture || null,
+                distance: ls?.distance ?? null,
+              };
+            }),
+          ]
         : [
             {
               sequenceNumber: 9000,
               stationCode: 'DIVERT',
-              stationName: `Diverted between ${divertedRouteInfo.fromLabel} and ${divertedRouteInfo.toLabel} (intermediate stops on normal route are skipped)`,
+              stationName: `Diverted between ${divertedRouteInfo.fromLabel} and ${divertedRouteInfo.toLabel} (${bypassedTotalCount} stops skipped)`,
               isHalt: true,
               haltMinutes: 0,
               isDivertedPlaceholder: true,
-              distance: route.stations[fromIdx]?.distance ?? null,
+              isBypassedBanner: true,
+              distance: null,
             },
           ];
 
     return [...head, ...replacementStops, ...tail];
-  }, [divertedRouteInfo, route?.stations, showDivertedRoute]);
+  }, [divertedRouteInfo, liveStatus?.stations, route?.stations, showDivertedRoute]);
 
   const getTimelineItems = (): TimelineItem[] => {
     if (!effectiveTimelineStations || effectiveTimelineStations.length === 0) return [];
@@ -4724,13 +4811,13 @@ export default function TrainDetails() {
                             }`}>
                               {translateName(s.stationName, language)}
                             </h4>
-                            {s.stationCode && (
+                            {s.stationCode && !s.isDivertedPlaceholder && !s.isBypassedBanner && (
                               <span className="text-[10px] sm:text-xs font-mono font-bold text-sky-400">
                                 ({s.stationCode})
                               </span>
                             )}
                             {/* Station Approaching Wake-Up Alarm Button */}
-                            {!isDeparted && !isStationCancelled && (
+                            {!isDeparted && !isStationCancelled && !s.isDivertedPlaceholder && !s.isBypassedBanner && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -4769,15 +4856,27 @@ export default function TrainDetails() {
                               </span>
                             )}
                             {(s.isDivertedReplacement || s.isDivertedPlaceholder) && (
-                              <span className="bg-amber-500/20 text-amber-200 border border-amber-400/50 text-[9px] font-extrabold px-1.5 py-0.2 rounded shadow-sm">
-                                {s.isDivertedPlaceholder ? 'Diverted Route' : 'New Diverted Stop'}
+                              <span className={`border text-[9px] font-extrabold px-1.5 py-0.2 rounded shadow-sm ${
+                                s.isBypassedBanner
+                                  ? 'bg-rose-500/15 text-rose-200 border-rose-500/40'
+                                  : 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+                              }`}>
+                                {s.isBypassedBanner ? 'Bypassed Route' : (s.isDivertedPlaceholder ? 'Diverted Route' : 'Diverted Stop')}
                               </span>
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-1 sm:gap-2 mt-0.5 text-[9px] sm:text-xs text-slate-400">
-                            <span className="font-semibold text-slate-400">
-                              {s.distance !== undefined && s.distance !== null ? `${s.distance} km` : `${s.sequenceNumber * 80} km`}
-                            </span>
+                            {(s.isDivertedReplacement || s.isDivertedPlaceholder) ? (
+                              s.distance !== undefined && s.distance !== null ? (
+                                <span className="font-semibold text-slate-400">{s.distance} km</span>
+                              ) : !s.isBypassedBanner ? (
+                                <span className="font-semibold text-amber-300/80">Diverted Corridor</span>
+                              ) : null
+                            ) : (
+                              <span className="font-semibold text-slate-400">
+                                {s.distance !== undefined && s.distance !== null ? `${s.distance} km` : `${s.sequenceNumber * 80} km`}
+                              </span>
+                            )}
                             {(liveStop?.platform || s.platform) && (
                               <span className="bg-slate-950 text-slate-300 px-1.5 py-0.2 rounded border border-slate-700 text-[9px] font-bold">
                                 PF {liveStop?.platform || s.platform}
@@ -4806,6 +4905,7 @@ export default function TrainDetails() {
                               return null;
                             })()}
                             {(() => {
+                              if (s.isDivertedReplacement || s.isDivertedPlaceholder || isStationCancelled) return null;
                               const culinary = getStationGastronomyBadge(s.stationCode, s.haltMinutes);
                               if (!culinary) return null;
                               return (
