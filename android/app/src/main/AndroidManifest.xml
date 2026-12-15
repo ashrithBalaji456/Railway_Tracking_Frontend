@@ -65,7 +65,7 @@
         <!-- Foreground Location Service for live Metro alerts when screen is off or app is closed -->
         <service
             android:name=".MetroTrackingService"
-            android:foregroundServiceType="location"
+            android:foregroundServiceType="dataSync|location"
             android:exported="false" />
 
         <provider

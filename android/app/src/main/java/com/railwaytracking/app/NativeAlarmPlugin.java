@@ -1080,6 +1080,15 @@ public class NativeAlarmPlugin extends Plugin {
         Double simProgress = call.getDouble("simProgress", 0.0);
         Boolean preserveFiredKeys = call.getBoolean("preserveFiredKeys", false);
 
+        boolean isSim = Boolean.TRUE.equals(simMode);
+        if (!isSim && !hasLocationPermission(context)) {
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("permissionDenied", true);
+            call.resolve(ret);
+            return;
+        }
+
         android.content.SharedPreferences prefs = context.getSharedPreferences(MetroTrackingService.PREFS_NAME, Context.MODE_PRIVATE);
         android.content.SharedPreferences.Editor editor = prefs.edit()
                 .putBoolean("active", true)

@@ -118,11 +118,27 @@ public class AdaptiveTrackingService extends Service {
             try {
                 startForeground(NOTIFICATION_ID, notification, serviceType);
             } catch (Exception ex) {
-                Log.w(TAG, "startForeground with type failed, falling back: " + ex.getMessage());
-                startForeground(NOTIFICATION_ID, notification);
+                Log.w(TAG, "startForeground with type failed, trying dataSync fallback: " + ex.getMessage());
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification);
+                    }
+                } catch (Exception fallbackEx) {
+                    Log.e(TAG, "Unable to enter foreground safely in AdaptiveTrackingService", fallbackEx);
+                    stopTracking();
+                    return START_NOT_STICKY;
+                }
             }
         } else {
-            startForeground(NOTIFICATION_ID, notification);
+            try {
+                startForeground(NOTIFICATION_ID, notification);
+            } catch (Exception ex) {
+                Log.e(TAG, "Unable to enter foreground in AdaptiveTrackingService", ex);
+                stopTracking();
+                return START_NOT_STICKY;
+            }
         }
 
         isTracking = true;

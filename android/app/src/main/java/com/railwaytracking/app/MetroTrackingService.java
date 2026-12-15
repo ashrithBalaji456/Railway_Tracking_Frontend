@@ -119,18 +119,41 @@ public class MetroTrackingService extends Service {
         }
 
         Notification statusNotif = buildStatusNotification();
+        boolean hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean hasLocationPerm = hasFine || hasCoarse;
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             int type = 0;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (simMode) {
+                type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+            } else if (hasLocationPerm) {
                 type = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
+            } else {
+                // Target SDK 36 rejects FOREGROUND_SERVICE_TYPE_LOCATION without runtime location permission.
+                type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
             }
             try {
                 startForeground(STATUS_NOTIFICATION_ID, statusNotif, type);
             } catch (Exception ex) {
-                startForeground(STATUS_NOTIFICATION_ID, statusNotif);
+                try {
+                    startForeground(STATUS_NOTIFICATION_ID, statusNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                } catch (Exception fallbackEx) {
+                    Log.e(TAG, "Unable to enter foreground safely", fallbackEx);
+                    stopMetroServiceCleanly();
+                    return START_NOT_STICKY;
+                }
             }
         } else {
-            startForeground(STATUS_NOTIFICATION_ID, statusNotif);
+            try {
+                startForeground(STATUS_NOTIFICATION_ID, statusNotif);
+            } catch (Exception ex) {
+                Log.e(TAG, "Unable to enter foreground", ex);
+                stopMetroServiceCleanly();
+                return START_NOT_STICKY;
+            }
         }
 
         cancelSimLoop();

@@ -716,7 +716,6 @@ export default function MetroTrackingPage() {
 
       void (async () => {
         await requestNativeNotificationPermission();
-        await ensureNativeLocationPermission();
         if (cancelled || !city || !trip) return;
 
         const flatStops = buildFlatStops();

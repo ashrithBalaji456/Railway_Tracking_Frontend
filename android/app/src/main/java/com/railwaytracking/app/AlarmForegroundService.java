@@ -128,11 +128,27 @@ public class AlarmForegroundService extends Service {
             try {
                 startForeground(NOTIFICATION_ID, notification, serviceType);
             } catch (Exception ex) {
-                Log.w(TAG, "startForeground with type failed, falling back: " + ex.getMessage());
-                startForeground(NOTIFICATION_ID, notification);
+                Log.w(TAG, "startForeground with type failed, trying safe fallback: " + ex.getMessage());
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification);
+                    }
+                } catch (Exception fallbackEx) {
+                    Log.e(TAG, "Unable to enter foreground safely in AlarmForegroundService", fallbackEx);
+                    stopSelf();
+                    return START_NOT_STICKY;
+                }
             }
         } else {
-            startForeground(NOTIFICATION_ID, notification);
+            try {
+                startForeground(NOTIFICATION_ID, notification);
+            } catch (Exception ex) {
+                Log.e(TAG, "Unable to enter foreground in AlarmForegroundService", ex);
+                stopSelf();
+                return START_NOT_STICKY;
+            }
         }
 
         // Post ongoing alert notification with "STOP ALARM" action into top status bar
