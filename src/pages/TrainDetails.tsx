@@ -12,6 +12,7 @@ import api, {
   getTrainCoachesAtStation,
   getTrainDelayReport,
   lookupTrainDisruption,
+  getStationCoordsCached,
 } from '../services/api';
 import type { TrainDelayReport, TrainException } from '../types';
 import { useLanguage } from '../context/LanguageContext';
@@ -287,6 +288,9 @@ export default function TrainDetails() {
   const observedGpsStationsRef = useRef<Record<string, ObservedStationTiming>>({});
   const serverLiveStatusRef = useRef<any | null>(initialSnap?.serverLiveStatus ?? null);
   const [showDivertedRoute, setShowDivertedRoute] = useState(false);
+  const [resolvedCabinCoords, setResolvedCabinCoords] = useState<
+    Record<string, { lat: number; lng: number; stationCode?: string; stationName?: string } | null>
+  >({});
   const [loading, setLoading] = useState<boolean>(() => !initialSnap);
   const [error, setError] = useState('');
   const [routeError, setRouteError] = useState('');
@@ -953,6 +957,11 @@ export default function TrainDetails() {
     let toIdx = -1;
     let fromLabel = '';
     let toLabel = '';
+    let missingCabinSide: 'FROM' | 'TO' | null = null;
+    let missingCabinToken = '';
+    let missingCabinCode: string | null = null;
+    let snappedFromCabinLabel: string | null = null;
+    let snappedToCabinLabel: string | null = null;
     const spanMatch = rawMsg.match(/(?:between|from)\s*:?\s*([^(|;]+?(?:\([A-Z0-9]{1,6}\))?)\s+(?:to|-|and)\s+([^(|;]+?(?:\([A-Z0-9]{1,6}\))?)(?:\s+via|\s*$|\.|,|\]|\|)/i);
 
     const normStationToken = (val: string) =>
@@ -964,12 +973,45 @@ export default function TrainDetails() {
         .replace(/\s+/g, ' ')
         .trim();
 
+    const extractCodeInParens = (token: string) => {
+      const m = token.trim().match(/\(([A-Z0-9]{1,6})\)/i);
+      return m ? m[1].toUpperCase() : null;
+    };
+
+    const haversineKm = (lat1: number, lon1: number, lat2: number, lon2: number) => {
+      const toRad = (deg: number) => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    };
+
+    const snapCabinToNearestHalt = (
+      cabinCoords: { lat: number; lng: number },
+      minIdx: number,
+      maxIdx: number
+    ) => {
+      let bestIdx = -1;
+      let bestDistKm = 100.0;
+      for (let i = minIdx; i <= maxIdx; i++) {
+        const st = route.stations[i];
+        if (!st?.isHalt || typeof st.latitude !== 'number' || typeof st.longitude !== 'number') continue;
+        const d = haversineKm(cabinCoords.lat, cabinCoords.lng, st.latitude, st.longitude);
+        if (d <= bestDistKm) {
+          bestDistKm = d;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    };
+
     const findRouteIdx = (token: string) => {
       const clean = token.trim();
-      const codeMatch = clean.match(/\(([A-Z0-9]{1,6})\)/i);
-      if (codeMatch) {
-        const c = codeMatch[1].toUpperCase();
-        const idx = route.stations.findIndex((s: any) => s.stationCode?.toUpperCase() === c);
+      const explicitCode = extractCodeInParens(clean);
+      if (explicitCode) {
+        const idx = route.stations.findIndex((s: any) => s.stationCode?.toUpperCase() === explicitCode);
         if (idx >= 0) return idx;
       }
       const nameClean = normStationToken(clean);
@@ -991,8 +1033,41 @@ export default function TrainDetails() {
     if (spanMatch) {
       fromLabel = spanMatch[1].trim();
       toLabel = spanMatch[2].trim();
-      const i1 = findRouteIdx(fromLabel);
-      const i2 = findRouteIdx(toLabel);
+      let i1 = findRouteIdx(fromLabel);
+      let i2 = findRouteIdx(toLabel);
+
+      if (i1 < 0 && i2 >= 1) {
+        const c = extractCodeInParens(fromLabel);
+        const key = (c || fromLabel).trim().toUpperCase();
+        const coords = resolvedCabinCoords[key];
+        if (coords) {
+          const snapped = snapCabinToNearestHalt(coords, 0, i2 - 1);
+          if (snapped >= 0) {
+            i1 = snapped;
+            snappedFromCabinLabel = fromLabel;
+          }
+        } else if (!(key in resolvedCabinCoords)) {
+          missingCabinSide = 'FROM';
+          missingCabinToken = fromLabel;
+          missingCabinCode = c;
+        }
+      } else if (i2 < 0 && i1 >= 0 && i1 < route.stations.length - 1) {
+        const c = extractCodeInParens(toLabel);
+        const key = (c || toLabel).trim().toUpperCase();
+        const coords = resolvedCabinCoords[key];
+        if (coords) {
+          const snapped = snapCabinToNearestHalt(coords, i1 + 1, route.stations.length - 1);
+          if (snapped >= 0) {
+            i2 = snapped;
+            snappedToCabinLabel = toLabel;
+          }
+        } else if (!(key in resolvedCabinCoords)) {
+          missingCabinSide = 'TO';
+          missingCabinToken = toLabel;
+          missingCabinCode = c;
+        }
+      }
+
       if (i1 >= 0 && i2 >= 0 && i1 !== i2) {
         fromIdx = Math.min(i1, i2);
         toIdx = Math.max(i1, i2);
@@ -1060,8 +1135,31 @@ export default function TrainDetails() {
       viaList,
       skippedSeqSet,
       skippedCodeSet,
+      missingCabinSide,
+      missingCabinToken,
+      missingCabinCode,
+      snappedFromCabinLabel,
+      snappedToCabinLabel,
     };
-  }, [dbDisruptionOnDate, liveStatus, passedDisruption, route?.stations]);
+  }, [dbDisruptionOnDate, liveStatus, passedDisruption, resolvedCabinCoords, route?.stations]);
+
+  // One-time coordinate lookup when a diverted route boundary names an off-route cabin/bypass
+  useEffect(() => {
+    if (!divertedRouteInfo?.missingCabinToken || !divertedRouteInfo.missingCabinSide) return;
+    const rawToken = divertedRouteInfo.missingCabinToken;
+    const code = divertedRouteInfo.missingCabinCode;
+    const key = (code || rawToken).trim().toUpperCase();
+    if (!key || key in resolvedCabinCoords) return;
+
+    let cancelled = false;
+    void getStationCoordsCached(rawToken, code).then((coords) => {
+      if (cancelled) return;
+      setResolvedCabinCoords((prev) => ({ ...prev, [key]: coords }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [divertedRouteInfo?.missingCabinToken, divertedRouteInfo?.missingCabinSide, divertedRouteInfo?.missingCabinCode, resolvedCabinCoords]);
 
   const diversionLiveState = useMemo(() => {
     if (!liveStatus) {
@@ -1251,7 +1349,9 @@ export default function TrainDetails() {
             bubbleCode: fromCode,
             isPinnedAtDiversionStart: true,
             hasActiveDivertedCorridorStop: false,
-            diversionPinNote: `Diverted past ${fromLabel} — holding here until train reaches ${toLabel}`,
+            diversionPinNote: divertedRouteInfo.snappedFromCabinLabel
+              ? `Diverted via ${divertedRouteInfo.snappedFromCabinLabel} after ${fromLabel} — holding here until train reaches ${toLabel}`
+              : `Diverted past ${fromLabel} — holding here until train reaches ${toLabel}`,
           };
         }
       }

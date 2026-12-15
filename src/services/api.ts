@@ -265,6 +265,61 @@ export const getArticleTips = async (slug: string): Promise<any> => {
   return api.get(`/api/v1/blogs/${encodeURIComponent(slug)}/tips`);
 };
 
+const stationCoordsMemoryCache = new Map<
+  string,
+  { lat: number; lng: number; stationCode?: string; stationName?: string } | null
+>();
+
+export const getStationCoordsCached = async (
+  rawToken: string,
+  explicitCode?: string | null
+): Promise<{ lat: number; lng: number; stationCode?: string; stationName?: string } | null> => {
+  const key = (explicitCode || rawToken || '').trim().toUpperCase();
+  if (!key) return null;
+  if (stationCoordsMemoryCache.has(key)) {
+    return stationCoordsMemoryCache.get(key) ?? null;
+  }
+
+  try {
+    if (explicitCode && explicitCode.trim().length >= 2) {
+      const res: any = await api.get(`/api/v1/stations/${encodeURIComponent(explicitCode.trim().toUpperCase())}`);
+      const st = res?.data;
+      if (st && typeof st.latitude === 'number' && typeof st.longitude === 'number') {
+        const val = {
+          lat: st.latitude,
+          lng: st.longitude,
+          stationCode: st.stationCode,
+          stationName: st.stationName,
+        };
+        stationCoordsMemoryCache.set(key, val);
+        return val;
+      }
+    }
+
+    const q = rawToken.replace(/\([^)]*\)/g, '').trim();
+    if (q.length >= 3) {
+      const searchRes: any = await api.get(`/api/v1/stations?query=${encodeURIComponent(q)}`);
+      const list: any[] = Array.isArray(searchRes?.data) ? searchRes.data : [];
+      const hit = list.find((st) => typeof st?.latitude === 'number' && typeof st?.longitude === 'number');
+      if (hit) {
+        const val = {
+          lat: hit.latitude,
+          lng: hit.longitude,
+          stationCode: hit.stationCode,
+          stationName: hit.stationName,
+        };
+        stationCoordsMemoryCache.set(key, val);
+        return val;
+      }
+    }
+  } catch {
+    // Ignore transient failure and negative-cache for this session
+  }
+
+  stationCoordsMemoryCache.set(key, null);
+  return null;
+};
+
 export const addArticleTip = async (slug: string, tip: any): Promise<any> => {
   return api.post(`/api/v1/blogs/${encodeURIComponent(slug)}/tips`, tip);
 };
