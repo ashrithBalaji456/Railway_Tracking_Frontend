@@ -5232,7 +5232,7 @@ export default function TrainDetails() {
                                           )}
                                         </>
                                       )}
-                                      {isPassCancelled && (
+                                      {isPassCancelled && !isPassDivertedSkipped && (
                                         <span className="text-[8px] font-bold text-rose-300 bg-rose-500/20 border border-rose-500/30 px-1 rounded">
                                           Skipped
                                         </span>
