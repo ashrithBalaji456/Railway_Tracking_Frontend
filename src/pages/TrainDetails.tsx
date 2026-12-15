@@ -4624,6 +4624,14 @@ export default function TrainDetails() {
                   : 1;
                 let lastRenderedDay = firstStationDay;
 
+                const bubbleTimelineIdx = showLive && bubbleStationCode
+                  ? timelineItems.findIndex((it) =>
+                      it.type === 'HALT'
+                        ? it.station?.stationCode?.toUpperCase() === bubbleStationCode
+                        : it.stations?.some((ps: any) => ps?.stationCode?.toUpperCase() === bubbleStationCode)
+                    )
+                  : -1;
+
                 const renderDayDivider = (dayNum: number, keyStr: string) => (
                   <div key={keyStr} className="flex items-center py-2 my-1 select-none">
                     <div className="w-16 sm:w-24 pr-1 sm:pr-2 flex items-center shrink-0">
@@ -4683,6 +4691,15 @@ export default function TrainDetails() {
                     );
                     const isOriginYetToStartStop = originPreDepartureState.isYetToStart &&
                       originPreDepartureState.originCode === s.stationCode?.toUpperCase();
+                    const isPassedEarlierOnTimeline = Boolean(
+                      showLive &&
+                      !originPreDepartureState.isYetToStart &&
+                      !isStationCancelled &&
+                      !s.isDivertedPlaceholder &&
+                      !s.isBypassedBanner &&
+                      bubbleTimelineIdx >= 0 &&
+                      itemIdx < bubbleTimelineIdx
+                    );
                     const isStopDeparted = liveStop?.status?.toUpperCase() === 'DEPARTED' || 
                                            liveStop?.status?.toLowerCase()?.includes('depart');
                     const isDiversionPinnedRow = Boolean(
@@ -4690,7 +4707,7 @@ export default function TrainDetails() {
                       bubbleStationCode === s.stationCode?.toUpperCase()
                     );
                     const isTrainHere = showLive && !isStationCancelled && bubbleStationCode === s.stationCode?.toUpperCase();
-                    const isDeparted = !isOriginYetToStartStop && (isStopDeparted || (liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart') && bubbleStationCode === s.stationCode?.toUpperCase()));
+                    const isDeparted = !isOriginYetToStartStop && (isStopDeparted || isPassedEarlierOnTimeline || (liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart') && bubbleStationCode === s.stationCode?.toUpperCase()));
                     const isAtStation = !isDeparted && !isOriginYetToStartStop && (
                       (isTrainHere && originPreDepartureState.effectiveLiveSpeed <= 5 && !liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart')) || 
                       liveStop?.status?.toUpperCase() === 'ARRIVED' || 
@@ -5157,13 +5174,15 @@ export default function TrainDetails() {
                                 ))
                               );
 
-                              // Resolve train relative sequence position
+                              // Resolve train relative position using rendered timeline order (works for 9000+ diverted stops too)
                               const currentBubbleSeq = route?.stations?.find(
                                 (st: any) => st.stationCode?.toUpperCase() === bubbleStationCode
                               )?.sequenceNumber;
 
-                              const isPassedBySeq = currentBubbleSeq != null && passStation.sequenceNumber < currentBubbleSeq;
-                              const isUpcomingBySeq = currentBubbleSeq != null && passStation.sequenceNumber > currentBubbleSeq;
+                              const isPassedBySeq =
+                                (showLive && !originPreDepartureState.isYetToStart && bubbleTimelineIdx >= 0 && itemIdx < bubbleTimelineIdx) ||
+                                (currentBubbleSeq != null && passStation.sequenceNumber < currentBubbleSeq);
+                              const isUpcomingBySeq = !isPassedBySeq && currentBubbleSeq != null && passStation.sequenceNumber > currentBubbleSeq;
 
                               const passStatusRaw = passLiveStop?.status?.toLowerCase() || '';
                               const isPassStopDeparted = passStatusRaw.includes('depart') || 
