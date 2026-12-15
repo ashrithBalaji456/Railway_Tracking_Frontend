@@ -320,27 +320,39 @@ export default function DisruptionsPage() {
       }
     }
 
-    // Parse "between: A to B" or "from: A to B"
+    // Parse "between: A to/and/- B" or "from: A to/and/- B"
     let fromChip: { name: string; code: string } | null = null;
     let toChip: { name: string; code: string } | null = null;
-    const spanMatch = bodyText.match(/(?:between|from)\s*:?\s*([^(,;]+?(?:\([A-Z0-9]{1,6}\))?)\s+(?:to|-)\s+([^(,;]+?(?:\([A-Z0-9]{1,6}\))?)(?:\s+via\s+|\s*$|\.|,)/i);
+    const spanMatch = bodyText.match(/(?:between|from)\s*:?\s*([^(|;]+?(?:\([A-Z0-9]{1,6}\))?)\s+(?:to|-|and)\s+([^(|;]+?(?:\([A-Z0-9]{1,6}\))?)(?:\s+via\s+|\s*$|\.|,|\]|\|)/i);
     if (spanMatch) {
       fromChip = parseStationChip(spanMatch[1]);
       toChip = parseStationChip(spanMatch[2]);
     }
 
-    // Clean noisy phrasing for rescheduled messages
+    // Extract inline "Skipped: A, B, C" text if provided directly inside advisory message
+    const inlineSkipped: string[] = [];
+    const skippedInlineMatch = bodyText.match(/\bskipped\s*:\s*([^|.\]]+)/i);
+    if (skippedInlineMatch) {
+      skippedInlineMatch[1]
+        .split(',')
+        .map((s) => formatStationTokensInText(s.trim()))
+        .filter(Boolean)
+        .forEach((s) => inlineSkipped.push(s));
+      bodyText = bodyText.replace(skippedInlineMatch[0], '').trim();
+    }
+
+    // Clean noisy phrasing for rescheduled/diverted messages
     bodyText = bodyText
       .replace(/^train is rescheduled,?\s*now it will start from train source:\s*/i, 'Starts from ')
       .replace(/^train is rescheduled,?\s*/i, '')
-      .replace(/^train is diverted between:\s*/i, 'Diverted between ')
+      .replace(/^train is diverted\s*(?:between\s*:?)?\s*/i, 'Diverted between ')
       .replace(/\(\s*\)/g, '')
       .replace(/\s+,/g, ',')
       .replace(/[,;:\s]+$/, '')
       .trim();
 
     bodyText = formatStationTokensInText(bodyText);
-    if (fromChip && toChip && isDivert && !/via\s+/i.test(bodyText)) {
+    if (fromChip && toChip && isDivert && !/via\s+/i.test(bodyText) && !bodyText) {
       bodyText = `Train runs on a changed route between ${fromChip.name} and ${toChip.name}.`;
     } else if (bodyText.length > 0) {
       bodyText = bodyText.charAt(0).toUpperCase() + bodyText.slice(1);
@@ -372,6 +384,7 @@ export default function DisruptionsPage() {
       toChip,
       delayChip,
       tentative,
+      inlineSkipped,
     };
   };
 
@@ -1074,6 +1087,20 @@ export default function DisruptionsPage() {
                               {adv.bodyText}
                             </p>
                           )}
+
+                          {/* Skipped Stops Line for Diverted Trains */}
+                          {(() => {
+                            const skippedStops =
+                              Array.isArray(ex.skippedStations) && ex.skippedStations.length > 0
+                                ? ex.skippedStations
+                                : adv.inlineSkipped;
+                            if (!skippedStops || skippedStops.length === 0) return null;
+                            return (
+                              <p className="mt-1.5 pl-1.5 text-[11px] leading-snug text-amber-300/95 font-semibold">
+                                <span className="text-amber-400 font-bold">Skipped:</span> {skippedStops.join(', ')}
+                              </p>
+                            );
+                          })()}
                         </div>
                       );
                     })()}

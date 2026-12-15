@@ -927,88 +927,345 @@ export default function TrainDetails() {
     };
   }, [liveStatus, originPreDepartureState, language]);
 
-  const bubbleStationCode = (() => {
-    if (!liveStatus) return null;
+  const divertedRouteInfo = useMemo(() => {
+    const msgParts: Array<string | undefined | null> = [
+      liveStatus?.disruptionMessage,
+      dbDisruptionOnDate?.alternativeRoute,
+      dbDisruptionOnDate?.message,
+      ...(Array.isArray(dbDisruptionOnDate?.exceptions) ? dbDisruptionOnDate.exceptions.map((e: any) => e?.message) : []),
+      passedDisruption?.alternativeRoute,
+      passedDisruption?.message,
+      ...(Array.isArray(passedDisruption?.exceptions) ? passedDisruption.exceptions.map((e: any) => e?.message) : []),
+    ];
+    const rawMsg = msgParts.filter(Boolean).join(' | ');
+
+    const isDiverted = Boolean(
+      liveStatus?.isDiverted ||
+        /divert/i.test(rawMsg) ||
+        String(dbDisruptionOnDate?.primaryType || passedDisruption?.primaryType || '')
+          .toUpperCase()
+          .includes('DIVERT')
+    );
+
+    if (!isDiverted || !route?.stations?.length) return null;
+
+    let fromIdx = -1;
+    let toIdx = -1;
+    let fromLabel = '';
+    let toLabel = '';
+    const spanMatch = rawMsg.match(/(?:between|from)\s*:?\s*([^(|;]+?(?:\([A-Z0-9]{1,6}\))?)\s+(?:to|-|and)\s+([^(|;]+?(?:\([A-Z0-9]{1,6}\))?)(?:\s+via|\s*$|\.|,|\]|\|)/i);
+
+    const normStationToken = (val: string) =>
+      val
+        .replace(/\([^)]*\)/g, '')
+        .toLowerCase()
+        .replace(/\bcabbin\b/g, 'cabin')
+        .replace(/\bjunction\b/g, 'jn')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const findRouteIdx = (token: string) => {
+      const clean = token.trim();
+      const codeMatch = clean.match(/\(([A-Z0-9]{1,6})\)/i);
+      if (codeMatch) {
+        const c = codeMatch[1].toUpperCase();
+        const idx = route.stations.findIndex((s: any) => s.stationCode?.toUpperCase() === c);
+        if (idx >= 0) return idx;
+      }
+      const nameClean = normStationToken(clean);
+      if (!nameClean) return -1;
+      const directIdx = route.stations.findIndex((s: any) => {
+        const sCode = String(s.stationCode || '').toLowerCase();
+        const sName = normStationToken(String(s.stationName || ''));
+        return (sCode && sCode === nameClean) || (sName && (sName.includes(nameClean) || nameClean.includes(sName)));
+      });
+      if (directIdx >= 0) return directIdx;
+
+      const coreToken = nameClean.replace(/\b(?:cabin|jn|cantt|city|road|town)\b/g, '').trim();
+      if (coreToken.length < 3) return -1;
+      return route.stations.findIndex((s: any) =>
+        normStationToken(String(s.stationName || '')).includes(coreToken)
+      );
+    };
+
+    if (spanMatch) {
+      fromLabel = spanMatch[1].trim();
+      toLabel = spanMatch[2].trim();
+      const i1 = findRouteIdx(fromLabel);
+      const i2 = findRouteIdx(toLabel);
+      if (i1 >= 0 && i2 >= 0 && i1 !== i2) {
+        fromIdx = Math.min(i1, i2);
+        toIdx = Math.max(i1, i2);
+      }
+    }
+
+    const skippedSeqSet = new Set<number>();
+    const skippedCodeSet = new Set<string>();
+    if (fromIdx >= 0 && toIdx > fromIdx + 1) {
+      for (let i = fromIdx + 1; i < toIdx; i++) {
+        const st = route.stations[i];
+        if (st?.sequenceNumber != null) skippedSeqSet.add(Number(st.sequenceNumber));
+        if (st?.stationCode) skippedCodeSet.add(String(st.stationCode).toUpperCase());
+      }
+    }
+
+    const viaList: { stationCode: string; stationName: string; isDivertedStop: boolean }[] = [];
+    const seenCodes = new Set<string>();
+    const viaMatch = rawMsg.match(/\bvia\s*:?\s*([^|\].]+)/i);
+    if (viaMatch) {
+      viaMatch[1]
+        .split(/,|\/|->|–|—|-/)
+        .map((p) => p.trim())
+        .filter((p) => p.length >= 2 && !/^alternate\s+route$/i.test(p))
+        .forEach((tok) => {
+          const cm = tok.match(/\(([A-Z0-9]{1,6})\)/i);
+          const code = cm ? cm[1].toUpperCase() : tok.toUpperCase().slice(0, 5);
+          const name = tok.replace(/\([^)]*\)/g, '').trim() || code;
+          if (!seenCodes.has(code)) {
+            seenCodes.add(code);
+            viaList.push({ stationCode: code, stationName: name, isDivertedStop: true });
+          }
+        });
+    }
+
+    const scheduledCodes = new Set(
+      route.stations.map((s: any) => String(s.stationCode || '').toUpperCase())
+    );
+    if (Array.isArray(liveStatus?.stations)) {
+      for (const ls of liveStatus.stations) {
+        const c = String(ls?.stationCode || '').toUpperCase();
+        if (c && !scheduledCodes.has(c) && !seenCodes.has(c)) {
+          seenCodes.add(c);
+          viaList.push({
+            stationCode: c,
+            stationName: ls.stationName || c,
+            isDivertedStop: true,
+          });
+        }
+      }
+    }
+
+    return {
+      isDiverted: true,
+      fromIdx,
+      toIdx,
+      fromCode: fromIdx >= 0 ? String(route.stations[fromIdx]?.stationCode || '').toUpperCase() : null,
+      toCode: toIdx >= 0 ? String(route.stations[toIdx]?.stationCode || '').toUpperCase() : null,
+      fromLabel:
+        fromIdx >= 0 ? route.stations[fromIdx].stationName : fromLabel || route.stations[0].stationName,
+      toLabel:
+        toIdx >= 0
+          ? route.stations[toIdx].stationName
+          : toLabel || route.stations[route.stations.length - 1].stationName,
+      viaList,
+      skippedSeqSet,
+      skippedCodeSet,
+    };
+  }, [dbDisruptionOnDate, liveStatus, passedDisruption, route?.stations]);
+
+  const diversionLiveState = useMemo(() => {
+    if (!liveStatus) {
+      return {
+        bubbleCode: null as string | null,
+        isPinnedAtDiversionStart: false,
+        hasActiveDivertedCorridorStop: false,
+        diversionPinNote: null as string | null,
+      };
+    }
+
     const status = (liveStatus.runStatus || liveStatus.status)?.toLowerCase();
     const isMoving = originPreDepartureState.effectiveLiveSpeed > 5;
-    
+
     const isReached = !isMoving && (
-      status === 'reached' || 
-      status === 'reached-destination' || 
+      status === 'reached' ||
+      status === 'reached-destination' ||
       status === 'completed' ||
       (liveStatus.routeProgress != null && liveStatus.routeProgress >= 0.999) ||
       (liveStatus.nextStationName?.toLowerCase()?.includes('reached') && (liveStatus.routeProgress != null && liveStatus.routeProgress >= 0.9))
     );
 
-    if (isReached) {
-      if (originPreDepartureState.destCode) {
-        return originPreDepartureState.destCode;
-      }
+    const resolveReachedCode = () => {
+      if (originPreDepartureState.destCode) return originPreDepartureState.destCode;
       if (route && route.stations && route.stations.length > 0) {
-        return route.stations[route.stations.length - 1].stationCode?.toUpperCase();
+        return route.stations[route.stations.length - 1].stationCode?.toUpperCase() || null;
       }
-      return train?.destinationStation?.toUpperCase();
-    }
+      return train?.destinationStation?.toUpperCase() || null;
+    };
 
-    const isSkippedStation = (sc?: string) => 
-      !sc ? false : (liveStatus.skippedStations && liveStatus.skippedStations.some((x: string) => x?.toUpperCase() === sc?.toUpperCase()));
-
-    // 1. Explicit station match from ground-truth live location text
-    // E.g. "departed at Makudi" -> MKDI, "at-station at Warangal" -> WL, "departed at Chintalpalli" -> CLE
-    if (liveStatus.lastLocationInfo && route?.stations) {
-      const locText = liveStatus.lastLocationInfo;
-      const locLower = locText.toLowerCase();
-
-      // Prefer exact station code matching (e.g. "(MKDI)" or " MKDI ")
-      const matchedByCode = route.stations.find((s: any) => 
-        s.stationCode && 
-        new RegExp(`\\b${s.stationCode}\\b`, 'i').test(locText) && 
-        !isSkippedStation(s.stationCode)
+    const isSkippedStation = (sc?: string) => {
+      if (!sc) return false;
+      const up = sc.toUpperCase();
+      return Boolean(
+        (liveStatus.skippedStations && liveStatus.skippedStations.some((x: string) => x?.toUpperCase() === up)) ||
+        divertedRouteInfo?.skippedCodeSet?.has(up)
       );
-      if (matchedByCode?.stationCode) {
-        return matchedByCode.stationCode.toUpperCase();
+    };
+
+    const computeBaseBubble = (): string | null => {
+      if (isReached) return resolveReachedCode();
+
+      if (liveStatus.lastLocationInfo && route?.stations) {
+        const locText = liveStatus.lastLocationInfo;
+        const locLower = locText.toLowerCase();
+
+        const matchedByCode = route.stations.find((s: any) =>
+          s.stationCode &&
+          new RegExp(`\\b${s.stationCode}\\b`, 'i').test(locText) &&
+          !isSkippedStation(s.stationCode)
+        );
+        if (matchedByCode?.stationCode) {
+          return matchedByCode.stationCode.toUpperCase();
+        }
+
+        const matchedByName = route.stations.find((s: any) => {
+          if (!s.stationName || isSkippedStation(s.stationCode)) return false;
+          const sName = s.stationName.toLowerCase().trim();
+          if (sName.length < 3) return false;
+          return locLower.includes(sName);
+        });
+        if (matchedByName?.stationCode) {
+          return matchedByName.stationCode.toUpperCase();
+        }
       }
 
-      // Station name matching (e.g. "Makudi", "Chintalpalli", "Sirpur", "Warangal")
-      const matchedByName = route.stations.find((s: any) => {
-        if (!s.stationName || isSkippedStation(s.stationCode)) return false;
-        const sName = s.stationName.toLowerCase().trim();
-        if (sName.length < 3) return false;
-        return locLower.includes(sName);
+      if (liveStatus.currentStationCode && liveStatus.currentStationCode !== '-' && !isSkippedStation(liveStatus.currentStationCode)) {
+        return liveStatus.currentStationCode.toUpperCase();
+      }
+
+      if (liveStatus.stations && liveStatus.stations.length > 0) {
+        const atStationStop = liveStatus.stations.find((st: any) => {
+          if (!st?.stationCode || isSkippedStation(st.stationCode)) return false;
+          const s = (st.status || '').toLowerCase();
+          const isDep = s.includes('depart') || Boolean(st.actualDeparture);
+          return !isDep && (s.includes('at-station') || s.includes('at_station') || s === 'arrived');
+        });
+        if (atStationStop?.stationCode) {
+          return atStationStop.stationCode.toUpperCase();
+        }
+      }
+
+      const firstActiveStation = route?.stations?.find((s: any) => !isSkippedStation(s.stationCode));
+      if (firstActiveStation && firstActiveStation.stationCode) {
+        return firstActiveStation.stationCode.toUpperCase();
+      }
+
+      return liveStatus.nextStationCode && !isSkippedStation(liveStatus.nextStationCode)
+        ? liveStatus.nextStationCode.toUpperCase()
+        : null;
+    };
+
+    const baseBubble = computeBaseBubble();
+
+    // Diversion Pinning Rule: keep icon anchored at diversion start station (e.g. Melpakkam Cabin)
+    // until train physically reaches/passes diversion end station (e.g. Gudur), UNLESS RailRadar live
+    // feed reports real progress along diverted-corridor stops.
+    if (
+      !onboardGpsActive &&
+      showLive &&
+      !isReached &&
+      divertedRouteInfo &&
+      divertedRouteInfo.fromIdx >= 0 &&
+      divertedRouteInfo.toIdx > divertedRouteInfo.fromIdx &&
+      route?.stations?.length
+    ) {
+      const { fromIdx, toIdx, fromCode, fromLabel, toLabel, viaList } = divertedRouteInfo;
+      const rawCurCode = liveStatus.currentStationCode ? String(liveStatus.currentStationCode).toUpperCase() : null;
+      const rawLocLower = String(liveStatus.lastLocationInfo || '').toLowerCase();
+
+      const hasActualStopActivity = (st: any) => {
+        if (!st) return false;
+        const s = String(st.status || '').toLowerCase();
+        return Boolean(
+          st.actualArrival ||
+          st.actualDeparture ||
+          s.includes('at-station') ||
+          s.includes('at_station') ||
+          s === 'arrived' ||
+          s.includes('depart') ||
+          s === 'passed'
+        );
+      };
+
+      // 1. Check if RailRadar live feed is actively reporting progress on a diverted-corridor station
+      const viaCodeSet = new Set(viaList.map((v) => String(v.stationCode || '').toUpperCase()).filter(Boolean));
+      let activeViaCode: string | null = null;
+      if (rawCurCode && viaCodeSet.has(rawCurCode)) {
+        activeViaCode = rawCurCode;
+      } else if (Array.isArray(liveStatus.stations)) {
+        const activeViaStop = liveStatus.stations.find((ls: any) => {
+          const c = String(ls?.stationCode || '').toUpperCase();
+          return c && viaCodeSet.has(c) && hasActualStopActivity(ls);
+        });
+        if (activeViaStop?.stationCode) {
+          activeViaCode = String(activeViaStop.stationCode).toUpperCase();
+        }
+      }
+      if (activeViaCode) {
+        return {
+          bubbleCode: showDivertedRoute ? activeViaCode : (fromCode || baseBubble),
+          isPinnedAtDiversionStart: !showDivertedRoute && Boolean(fromCode),
+          hasActiveDivertedCorridorStop: true,
+          diversionPinNote: showDivertedRoute
+            ? null
+            : `Running on diverted route (${activeViaCode}) — tap "Show Diverted Route" to view live progress`,
+        };
+      }
+
+      // 2. Check if train has reached or passed diversion end station (toIdx) or beyond
+      const routeIdxOfCode = (code: string | null) =>
+        !code ? -1 : route.stations.findIndex((s: any) => String(s.stationCode || '').toUpperCase() === code);
+
+      const curIdxRaw = routeIdxOfCode(rawCurCode);
+      const baseIdx = routeIdxOfCode(baseBubble);
+      const locMatchedIdx = rawLocLower
+        ? route.stations.findIndex((s: any) => {
+            const c = String(s.stationCode || '').toLowerCase();
+            const n = String(s.stationName || '').toLowerCase().trim();
+            return (c && new RegExp(`\\b${c}\\b`, 'i').test(rawLocLower)) || (n.length >= 3 && rawLocLower.includes(n));
+          })
+        : -1;
+
+      const reachedEndOrBeyondInStations = Array.isArray(liveStatus.stations) && liveStatus.stations.some((ls: any) => {
+        const idx = routeIdxOfCode(ls?.stationCode ? String(ls.stationCode).toUpperCase() : null);
+        return idx >= toIdx && hasActualStopActivity(ls);
       });
-      if (matchedByName?.stationCode) {
-        return matchedByName.stationCode.toUpperCase();
+
+      const reachedToOrBeyond =
+        curIdxRaw >= toIdx ||
+        locMatchedIdx >= toIdx ||
+        baseIdx >= toIdx ||
+        reachedEndOrBeyondInStations;
+
+      if (!reachedToOrBeyond && fromCode) {
+        const fromLiveStop = Array.isArray(liveStatus.stations)
+          ? liveStatus.stations.find((ls: any) => String(ls?.stationCode || '').toUpperCase() === fromCode)
+          : null;
+        const enteredDiversion =
+          curIdxRaw >= fromIdx ||
+          locMatchedIdx >= fromIdx ||
+          baseIdx >= fromIdx ||
+          hasActualStopActivity(fromLiveStop);
+
+        if (enteredDiversion) {
+          return {
+            bubbleCode: fromCode,
+            isPinnedAtDiversionStart: true,
+            hasActiveDivertedCorridorStop: false,
+            diversionPinNote: `Diverted past ${fromLabel} — holding here until train reaches ${toLabel}`,
+          };
+        }
       }
     }
 
-    // 2. Structured telemetry: if train has currentStationCode set and not cancelled, that is the reported position!
-    // Even if train has departed, its physical marker on track remains at/departed from currentStationCode.
-    // NEVER jump to nextStationCode (which in RailRadar is a major junction 5 to 30 stations away)!
-    if (liveStatus.currentStationCode && liveStatus.currentStationCode !== '-' && !isSkippedStation(liveStatus.currentStationCode)) {
-      return liveStatus.currentStationCode.toUpperCase();
-    }
+    return {
+      bubbleCode: baseBubble,
+      isPinnedAtDiversionStart: false,
+      hasActiveDivertedCorridorStop: false,
+      diversionPinNote: null as string | null,
+    };
+  }, [divertedRouteInfo, liveStatus, onboardGpsActive, originPreDepartureState, route, showDivertedRoute, showLive, train]);
 
-    // 3. Station stop explicitly marked AT_STATION or ARRIVED in stations array
-    if (liveStatus.stations && liveStatus.stations.length > 0) {
-      const atStationStop = liveStatus.stations.find((st: any) => {
-        if (!st?.stationCode || isSkippedStation(st.stationCode)) return false;
-        const s = (st.status || '').toLowerCase();
-        const isDep = s.includes('depart') || Boolean(st.actualDeparture);
-        return !isDep && (s.includes('at-station') || s.includes('at_station') || s === 'arrived');
-      });
-      if (atStationStop?.stationCode) {
-        return atStationStop.stationCode.toUpperCase();
-      }
-    }
-
-    // 4. Fallback to first non-cancelled active station or nextStationCode
-    const firstActiveStation = route?.stations?.find((s: any) => !isSkippedStation(s.stationCode));
-    if (firstActiveStation && firstActiveStation.stationCode) {
-      return firstActiveStation.stationCode.toUpperCase();
-    }
-
-    return liveStatus.nextStationCode && !isSkippedStation(liveStatus.nextStationCode) ? liveStatus.nextStationCode.toUpperCase() : null;
-  })();
+  const bubbleStationCode = diversionLiveState.bubbleCode;
 
   // Auto-scroll smoothly to where the train currently is when live position loads
   useEffect(() => {
@@ -2743,111 +3000,6 @@ export default function TrainDetails() {
     };
   }, [showLive, liveStatus, route?.stations, train, onboardGpsActive, gpsSnap, bubbleStationCode, language, bottomTick, originPreDepartureState]);
 
-  const divertedRouteInfo = useMemo(() => {
-    const rawMsg = [
-      liveStatus?.disruptionMessage,
-      dbDisruptionOnDate?.alternativeRoute,
-      dbDisruptionOnDate?.message,
-      passedDisruption?.alternativeRoute,
-      passedDisruption?.message,
-      disruptionBannerText,
-    ]
-      .filter(Boolean)
-      .join(' | ');
-
-    const isDiverted = Boolean(
-      liveStatus?.isDiverted ||
-        /divert/i.test(rawMsg) ||
-        String(dbDisruptionOnDate?.primaryType || passedDisruption?.primaryType || '')
-          .toUpperCase()
-          .includes('DIVERT')
-    );
-
-    if (!isDiverted || !route?.stations?.length) return null;
-
-    // Extract "between X and/to Y" diversion boundary
-    let fromIdx = -1;
-    let toIdx = -1;
-    let fromLabel = '';
-    let toLabel = '';
-    const spanMatch = rawMsg.match(/(?:between|from)\s*:?\s*([^(|;]+?(?:\([A-Z0-9]{1,6}\))?)\s+(?:to|-|and)\s+([^(|;]+?(?:\([A-Z0-9]{1,6}\))?)(?:\s+via|\s*$|\.|,|\]|\|)/i);
-    const findRouteIdx = (token: string) => {
-      const clean = token.trim();
-      const codeMatch = clean.match(/\(([A-Z0-9]{1,6})\)/i);
-      if (codeMatch) {
-        const c = codeMatch[1].toUpperCase();
-        const idx = route.stations.findIndex((s: any) => s.stationCode?.toUpperCase() === c);
-        if (idx >= 0) return idx;
-      }
-      const nameClean = clean.replace(/\([^)]*\)/g, '').trim().toLowerCase();
-      if (!nameClean) return -1;
-      return route.stations.findIndex((s: any) =>
-        String(s.stationName || '').toLowerCase().includes(nameClean)
-      );
-    };
-
-    if (spanMatch) {
-      fromLabel = spanMatch[1].trim();
-      toLabel = spanMatch[2].trim();
-      const i1 = findRouteIdx(fromLabel);
-      const i2 = findRouteIdx(toLabel);
-      if (i1 >= 0 && i2 >= 0 && i1 !== i2) {
-        fromIdx = Math.min(i1, i2);
-        toIdx = Math.max(i1, i2);
-      }
-    }
-
-    // Collect explicit "via A, B" junctions AND any unscheduled live stops reported by backend
-    const viaList: { stationCode: string; stationName: string; isDivertedStop: boolean }[] = [];
-    const seenCodes = new Set<string>();
-    const viaMatch = rawMsg.match(/\bvia\s*:?\s*([^|\].]+)/i);
-    if (viaMatch) {
-      viaMatch[1]
-        .split(/,|\/|->|–|—|-/)
-        .map((p) => p.trim())
-        .filter((p) => p.length >= 2)
-        .forEach((tok) => {
-          const cm = tok.match(/\(([A-Z0-9]{1,6})\)/i);
-          const code = cm ? cm[1].toUpperCase() : tok.toUpperCase().slice(0, 5);
-          const name = tok.replace(/\([^)]*\)/g, '').trim() || code;
-          if (!seenCodes.has(code)) {
-            seenCodes.add(code);
-            viaList.push({ stationCode: code, stationName: name, isDivertedStop: true });
-          }
-        });
-    }
-
-    const scheduledCodes = new Set(
-      route.stations.map((s: any) => String(s.stationCode || '').toUpperCase())
-    );
-    if (Array.isArray(liveStatus?.stations)) {
-      for (const ls of liveStatus.stations) {
-        const c = String(ls?.stationCode || '').toUpperCase();
-        if (c && !scheduledCodes.has(c) && !seenCodes.has(c)) {
-          seenCodes.add(c);
-          viaList.push({
-            stationCode: c,
-            stationName: ls.stationName || c,
-            isDivertedStop: true,
-          });
-        }
-      }
-    }
-
-    return {
-      isDiverted: true,
-      fromIdx,
-      toIdx,
-      fromLabel:
-        fromIdx >= 0 ? route.stations[fromIdx].stationName : fromLabel || route.stations[0].stationName,
-      toLabel:
-        toIdx >= 0
-          ? route.stations[toIdx].stationName
-          : toLabel || route.stations[route.stations.length - 1].stationName,
-      viaList,
-    };
-  }, [dbDisruptionOnDate, disruptionBannerText, liveStatus, passedDisruption, route?.stations]);
-
   const effectiveTimelineStations = useMemo(() => {
     if (!route?.stations?.length) return [];
     if (!showDivertedRoute || !divertedRouteInfo) return route.stations;
@@ -4325,8 +4477,16 @@ export default function TrainDetails() {
                     const liveStop = liveStatus?.stations?.find(
                       (ls: any) => ls.stationCode?.toUpperCase() === s.stationCode?.toUpperCase()
                     );
+                    const isDivertedSkippedHalt = Boolean(
+                      !s.isDivertedReplacement &&
+                      !s.isDivertedPlaceholder &&
+                      !isFullyCancelled &&
+                      s.sequenceNumber != null &&
+                      divertedRouteInfo?.skippedSeqSet?.has(Number(s.sequenceNumber))
+                    );
                     const isStationCancelled = !!(
                       isFullyCancelled ||
+                      isDivertedSkippedHalt ||
                       liveStop?.status?.toLowerCase()?.includes('cancel') ||
                       liveStop?.status?.toLowerCase()?.includes('skip') ||
                       liveStop?.status?.toLowerCase()?.includes('divert') ||
@@ -4338,6 +4498,10 @@ export default function TrainDetails() {
                       originPreDepartureState.originCode === s.stationCode?.toUpperCase();
                     const isStopDeparted = liveStop?.status?.toUpperCase() === 'DEPARTED' || 
                                            liveStop?.status?.toLowerCase()?.includes('depart');
+                    const isDiversionPinnedRow = Boolean(
+                      diversionLiveState.isPinnedAtDiversionStart &&
+                      bubbleStationCode === s.stationCode?.toUpperCase()
+                    );
                     const isTrainHere = showLive && !isStationCancelled && bubbleStationCode === s.stationCode?.toUpperCase();
                     const isDeparted = !isOriginYetToStartStop && (isStopDeparted || (liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart') && bubbleStationCode === s.stationCode?.toUpperCase()));
                     const isAtStation = !isDeparted && !isOriginYetToStartStop && (
@@ -4364,8 +4528,10 @@ export default function TrainDetails() {
                             {s.arrivalTime ? format12Hour(s.arrivalTime) : '---'}
                           </div>
                           {isStationCancelled ? (
-                            <div className="text-[9px] sm:text-[10px] text-rose-400 font-bold leading-none mt-0.5">
-                              Cancelled
+                            <div className={`text-[9px] sm:text-[10px] font-bold leading-none mt-0.5 ${
+                              isDivertedSkippedHalt ? 'text-amber-400' : 'text-rose-400'
+                            }`}>
+                              {isDivertedSkippedHalt ? 'Skipped (Diverted)' : 'Cancelled'}
                             </div>
                           ) : showLive && liveStop ? (
                             <div className="mt-0.5 leading-none">
@@ -4489,8 +4655,17 @@ export default function TrainDetails() {
                               </button>
                             )}
                             {isStationCancelled && (
-                              <span className="bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[9px] font-bold px-1.5 py-0.2 rounded shadow-sm">
-                                Cancelled here
+                              <span className={`border text-[9px] font-bold px-1.5 py-0.2 rounded shadow-sm ${
+                                isDivertedSkippedHalt
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                  : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                              }`}>
+                                {isDivertedSkippedHalt ? 'Skipped (Diverted)' : 'Cancelled here'}
+                              </span>
+                            )}
+                            {isDiversionPinnedRow && diversionLiveState.diversionPinNote && (
+                              <span className="bg-amber-500/15 text-amber-200 border border-amber-400/50 text-[9px] font-bold px-1.5 py-0.5 rounded shadow-sm">
+                                {diversionLiveState.diversionPinNote}
                               </span>
                             )}
                             {(s.isDivertedReplacement || s.isDivertedPlaceholder) && (
@@ -4641,8 +4816,10 @@ export default function TrainDetails() {
                             {s.departureTime ? format12Hour(s.departureTime) : '---'}
                           </div>
                           {isStationCancelled ? (
-                            <div className="text-[9px] sm:text-[10px] text-rose-400 font-bold leading-none mt-0.5">
-                              Cancelled
+                            <div className={`text-[9px] sm:text-[10px] font-bold leading-none mt-0.5 ${
+                              isDivertedSkippedHalt ? 'text-amber-400' : 'text-rose-400'
+                            }`}>
+                              {isDivertedSkippedHalt ? 'Skipped (Diverted)' : 'Cancelled'}
                             </div>
                           ) : showLive && liveStop ? (
                             <div className="mt-0.5 leading-none">
@@ -4666,6 +4843,12 @@ export default function TrainDetails() {
                   } else {
                     const isTrainInBlock = showLive && item.stations?.some(
                       (ps: any) => ps.stationCode?.toUpperCase() === bubbleStationCode
+                    );
+                    const isBlockSkippedByDiversion = Boolean(
+                      !isTrainInBlock &&
+                      item.stations?.length > 0 &&
+                      divertedRouteInfo?.skippedSeqSet?.size &&
+                      item.stations.every((ps: any) => ps?.sequenceNumber != null && divertedRouteInfo.skippedSeqSet.has(Number(ps.sequenceNumber)))
                     );
                     const isExpanded = expandedBlocks[item.id] !== undefined ? expandedBlocks[item.id] : isTrainInBlock;
                     const blockStartDay = item.stations?.[0]
@@ -4729,6 +4912,11 @@ export default function TrainDetails() {
                               className="text-[10px] sm:text-xs font-bold text-sky-400 hover:text-sky-300 flex items-center space-x-1 py-1 px-2 rounded-md bg-sky-950/40 border border-sky-900/30 cursor-pointer transition-all hover:bg-sky-900/20 active:scale-95"
                             >
                               <span>{isExpanded ? 'Hide' : 'Show'} {item.stations.length} non-stopping stations</span>
+                              {isBlockSkippedByDiversion && (
+                                <span className="ml-1 bg-amber-500/20 text-amber-300 px-1.5 py-0.2 rounded text-[8px] font-bold uppercase tracking-wider border border-amber-500/40">
+                                  Skipped (Diverted)
+                                </span>
+                              )}
                               <ChevronDown className={`h-3 w-3 transform transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
                               {!isExpanded && isTrainInBlock && (
                                 <span className="ml-1 bg-sky-500/20 text-sky-400 px-1 py-0.2 rounded text-[7px] font-bold uppercase tracking-wider animate-pulse border border-sky-500/30">
@@ -4754,8 +4942,14 @@ export default function TrainDetails() {
                               const passLiveStop = liveStatus?.stations?.find(
                                 (ls: any) => ls.stationCode?.toUpperCase() === passStation.stationCode?.toUpperCase()
                               );
+                              const isPassDivertedSkipped = Boolean(
+                                !isFullyCancelled &&
+                                passStation?.sequenceNumber != null &&
+                                divertedRouteInfo?.skippedSeqSet?.has(Number(passStation.sequenceNumber))
+                              );
                               const isPassCancelled = !!(
                                 isFullyCancelled ||
+                                isPassDivertedSkipped ||
                                 passLiveStop?.status?.toLowerCase()?.includes('cancel') ||
                                 passLiveStop?.status?.toLowerCase()?.includes('skip') ||
                                 (liveStatus?.skippedStations && liveStatus.skippedStations.some(
@@ -4809,8 +5003,10 @@ export default function TrainDetails() {
                                       {passStation.arrivalTime ? format12Hour(passStation.arrivalTime) : '---'}
                                     </div>
                                     {isPassCancelled ? (
-                                      <div className="text-[9px] sm:text-[10px] text-rose-400 font-bold leading-none mt-0.5 whitespace-nowrap">
-                                        Cancelled
+                                      <div className={`text-[9px] sm:text-[10px] font-bold leading-none mt-0.5 whitespace-nowrap ${
+                                        isPassDivertedSkipped ? 'text-amber-400' : 'text-rose-400'
+                                      }`}>
+                                        {isPassDivertedSkipped ? 'Skipped (Diverted)' : 'Cancelled'}
                                       </div>
                                     ) : showLive && (passLiveStop || passDelay > 0) ? (
                                       <div className="mt-0.5 leading-none">
@@ -4874,13 +5070,18 @@ export default function TrainDetails() {
                                   {/* Station details */}
                                   <div className="flex-1 min-w-0 px-1 sm:px-2 text-left">
                                     <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span className={`font-medium text-[11px] sm:text-xs truncate block ${
-                                        isTrainAtPassStation ? 'text-sky-200 font-bold' :
-                                        isPassCancelled ? 'text-rose-200 line-through opacity-85' : 'text-slate-300'
-                                      }`}>
-                                        {translateName(passStation.stationName, language)}
-                                        {passStation.stationCode && <span className="ml-1 text-[9px] font-mono text-sky-400">({passStation.stationCode})</span>}
-                                      </span>
+                                        <span className={`font-medium text-[11px] sm:text-xs truncate block ${
+                                          isTrainAtPassStation ? 'text-sky-200 font-bold' :
+                                          isPassCancelled ? 'text-rose-200 line-through opacity-85' : 'text-slate-300'
+                                        }`}>
+                                          {translateName(passStation.stationName, language)}
+                                          {passStation.stationCode && <span className="ml-1 text-[9px] font-mono text-sky-400">({passStation.stationCode})</span>}
+                                        </span>
+                                        {isPassDivertedSkipped && (
+                                          <span className="bg-amber-500/15 text-amber-300 border border-amber-500/40 text-[8px] font-bold px-1.5 py-0.2 rounded">
+                                            Skipped
+                                          </span>
+                                        )}
                                       {showLive && !isPassCancelled && (
                                         <>
                                           {isPassStopDeparted ? (
@@ -4981,8 +5182,10 @@ export default function TrainDetails() {
                                       {passStation.departureTime ? format12Hour(passStation.departureTime) : '---'}
                                     </div>
                                     {isPassCancelled ? (
-                                      <div className="text-[9px] sm:text-[10px] text-rose-400 font-bold leading-none mt-0.5 whitespace-nowrap">
-                                        Cancelled
+                                      <div className={`text-[9px] sm:text-[10px] font-bold leading-none mt-0.5 whitespace-nowrap ${
+                                        isPassDivertedSkipped ? 'text-amber-400' : 'text-rose-400'
+                                      }`}>
+                                        {isPassDivertedSkipped ? 'Skipped (Diverted)' : 'Cancelled'}
                                       </div>
                                     ) : showLive && (passLiveStop || passDelay > 0) ? (
                                       <div className="mt-0.5 leading-none">

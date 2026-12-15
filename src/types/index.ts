@@ -15,6 +15,7 @@ export interface TrainException {
   description?: string;
   exceptions?: Array<{ type?: string; message?: string }>;
   stationsAffected?: string[];
+  skippedStations?: string[];
   originalRoute?: string;
   alternativeRoute?: string;
   runningDays?: string;
