@@ -6,11 +6,15 @@ interface RakeTypeBadgeProps {
 }
 
 /**
- * Renders an LHB (red), ICF (blue), or TRAINSET (orange) pill beside train names
- * strictly when a valid rake type is known. Never renders null/N/A/empty markup.
+ * Renders an LHB (red), ICF (blue), or TRAINSET (orange — including Vande Bharat, MEMU, EMU, DEMU) pill
+ * beside train names strictly when a valid rake type is known. Never renders null/N/A/empty markup.
  */
 const RakeTypeBadge: React.FC<RakeTypeBadgeProps> = ({ rakeType, size = 'xs' }) => {
-  const norm = String(rakeType || '').trim().toUpperCase();
+  const rawNorm = String(rakeType || '').trim().toUpperCase();
+  const norm =
+    rawNorm === 'MEMU' || rawNorm === 'DEMU' || rawNorm === 'EMU'
+      ? 'TRAINSET'
+      : rawNorm;
   if (norm !== 'LHB' && norm !== 'ICF' && norm !== 'TRAINSET') {
     return null;
   }

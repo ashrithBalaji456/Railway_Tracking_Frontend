@@ -1164,7 +1164,7 @@ export default function JourneyPlanner() {
                               <RakeTypeBadge rakeType={j.firstTrainRakeType} size="xs" />
                             </div>
                             <Link
-                              to={`/trains/${j.firstTrainNumber}?date=${travelDate || ''}${j.originStationCode ? `&station=${encodeURIComponent(j.originStationCode)}` : ''}`}
+                              to={`/trains/${j.firstTrainNumber}?journeyDate=${encodeURIComponent(j.firstTrainJourneyDate || travelDate || '')}${j.originStationCode ? `&station=${encodeURIComponent(j.originStationCode)}` : ''}`}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/15 hover:bg-blue-600/25 text-blue-400 hover:text-blue-300 border border-blue-500/30 text-[11px] font-bold transition shrink-0 cursor-pointer active:scale-95"
                               title={`View Timetable & Live Tracking for Train ${j.firstTrainNumber}`}
                             >
@@ -1272,7 +1272,7 @@ export default function JourneyPlanner() {
                                 <RakeTypeBadge rakeType={j.secondTrainRakeType} size="xs" />
                               </div>
                               <Link
-                                to={`/trains/${j.secondTrainNumber}?date=${travelDate || ''}${j.transferStationCode ? `&station=${encodeURIComponent(j.transferStationCode)}` : ''}`}
+                                to={`/trains/${j.secondTrainNumber}?journeyDate=${encodeURIComponent(j.secondTrainJourneyDate || j.firstTrainJourneyDate || travelDate || '')}${j.transferStationCode ? `&station=${encodeURIComponent(j.transferStationCode)}` : ''}`}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/15 hover:bg-blue-600/25 text-blue-400 hover:text-blue-300 border border-blue-500/30 text-[11px] font-bold transition shrink-0 cursor-pointer active:scale-95"
                                 title={`View Timetable & Live Tracking for Train ${j.secondTrainNumber}`}
                               >
@@ -1337,7 +1337,7 @@ export default function JourneyPlanner() {
                     <div className="px-4 py-2 border-t border-white/5 flex items-center justify-between text-[11px]">
                       <div className="flex items-center gap-2">
                         <Link
-                          to={`/trains/${j.firstTrainNumber}?date=${travelDate || ''}${j.originStationCode ? `&station=${encodeURIComponent(j.originStationCode)}` : ''}`}
+                          to={`/trains/${j.firstTrainNumber}?journeyDate=${encodeURIComponent(j.firstTrainJourneyDate || travelDate || '')}${j.originStationCode ? `&station=${encodeURIComponent(j.originStationCode)}` : ''}`}
                           className="text-blue-400 hover:text-blue-300 flex items-center gap-1 transition font-semibold"
                         >
                           <Clock className="w-3 h-3" />
@@ -1347,7 +1347,7 @@ export default function JourneyPlanner() {
                           <>
                             <span className="text-slate-700">|</span>
                             <Link
-                              to={`/trains/${j.secondTrainNumber}?date=${travelDate || ''}${j.transferStationCode ? `&station=${encodeURIComponent(j.transferStationCode)}` : ''}`}
+                              to={`/trains/${j.secondTrainNumber}?journeyDate=${encodeURIComponent(j.secondTrainJourneyDate || j.firstTrainJourneyDate || travelDate || '')}${j.transferStationCode ? `&station=${encodeURIComponent(j.transferStationCode)}` : ''}`}
                               className="text-blue-400 hover:text-blue-300 flex items-center gap-1 transition font-semibold"
                             >
                               <Clock className="w-3 h-3" />

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { Search, Train, Building2, Clock, AlertTriangle, ArrowRight, Heart, CalendarDays, ArrowLeft, Utensils, Sparkles, MapPin, BookOpen, RotateCw, Check, Navigation, ExternalLink } from 'lucide-react';
+import { Search, Train, Building2, Clock, AlertTriangle, ArrowRight, Heart, CalendarDays, ArrowLeft, Utensils, Sparkles, MapPin, BookOpen, RotateCw, Check, Navigation, ExternalLink, ChevronRight } from 'lucide-react';
 import api from '../services/api';
 import { stationService } from '../services/stationService';
 import { searchHistoryService } from '../services/searchHistoryService';
@@ -9,7 +9,7 @@ import RecentSearchesDropdown from '../components/RecentSearchesDropdown';
 import { getStationDisplayName } from '../utils/stationUtils';
 import { getStationGastronomy, STATION_GASTRONOMY } from '../data/stationGastronomy';
 import { STATION_AMENITIES, type StationAmenity, getStationAmenitiesForStation, getStationCategoryDetails } from '../data/stationAmenities';
-import { getDepartedWindowInfo, formatTimeForDisplay, formatDelayInHours, formatDurationInHours } from '../utils/liveStatusUtils';
+import { getDepartedWindowInfo, formatDelayInHours, formatDurationInHours, formatClock12hWithDelay, getDelayTextColorClass } from '../utils/liveStatusUtils';
 import { useModalBackGesture } from '../utils/modalBackGesture';
 import { X, Mail, Send, MessageSquare } from 'lucide-react';
 import whatsappShareService from '../utils/whatsappShareService';
@@ -785,6 +785,50 @@ export default function StationExplorer() {
   };
 
 
+  const formatTrainClassLabel = (rawType?: string | null, trainName?: string | null, trainNumber?: string | null) => {
+    const up = String(rawType || '').trim().toUpperCase();
+    const nameUp = String(trainName || '').trim().toUpperCase();
+    const combined = `${up} ${nameUp}`;
+    if (combined.includes('VANDE BHARAT') || combined.includes('VANDE_BHARAT')) return 'VANDE BHARAT';
+    if (combined.includes('NAMO BHARAT')) return 'NAMO BHARAT';
+    if (combined.includes('AMRIT BHARAT')) return 'AMRIT BHARAT';
+    if (combined.includes('RAJDHANI')) return 'RAJDHANI';
+    if (combined.includes('SHATABDI')) return 'SHATABDI';
+    if (combined.includes('DURONTO')) return 'DURONTO';
+    if (combined.includes('TEJAS')) return 'TEJAS';
+    if (combined.includes('HUMSAFAR')) return 'HUMSAFAR';
+    if (up === 'MEMU' || /\bMEMU\b/.test(nameUp)) return 'MEMU';
+    if (up === 'DEMU' || /\bDEMU\b/.test(nameUp)) return 'DEMU';
+    if (up === 'EMU' || /\bEMU\b/.test(nameUp)) return 'EMU';
+    if (up.includes('SUPERFAST') || up === 'SF') return 'SUPERFAST';
+    if (up.includes('MAIL')) return 'MAIL/EXPRESS';
+    if (up.includes('ORDINARY')) return 'ORDINARY';
+    if (up.includes('PASSENGER') || up === 'PASS') return 'ORDINARY';
+    if (up.includes('SPECIAL') || (trainNumber && trainNumber.trim().startsWith('0'))) return 'SPECIAL';
+    if (up) return up.replace(/_/g, ' ');
+    return trainNumber && /^[567]/.test(trainNumber.trim()) ? 'ORDINARY' : 'EXPRESS';
+  };
+
+  const handleOpenLiveTrainFromBoard = (t: any) => {
+    if (stationCodeParam) {
+      stationScrollCache.set(`${stationCodeParam.trim().toUpperCase()}_${boardMode}`, window.scrollY);
+    }
+    let dateStr = t.journeyDate;
+    if (!dateStr) {
+      const dayOffset = (t.arrivalDay && t.arrivalDay > 1) ? t.arrivalDay - 1 : 0;
+      const now = new Date();
+      const istToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+      const [y, m, d] = istToday.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d - dayOffset));
+      dateStr = dt.toISOString().slice(0, 10);
+    }
+    const params = new URLSearchParams();
+    if (dateStr) params.set('journeyDate', dateStr);
+    if (selectedStation?.stationCode) params.set('station', selectedStation.stationCode);
+    const qs = params.toString();
+    navigate(`/trains/${t.trainNumber}${qs ? `?${qs}` : ''}`);
+  };
+
   const formatWindowHeading = (window: any) => {
     if (!window) return '';
     try {
@@ -1424,7 +1468,7 @@ export default function StationExplorer() {
                     </button>
                   </div>
                 ) : liveData && liveData.trains && liveData.trains.length > 0 ? (
-                  <div className="divide-y divide-slate-800/60">
+                  <div className="divide-y divide-slate-800/70">
                     {liveData.trains
                       .filter((t: any) => showDepartedOnLive || t.liveStatus !== 'DEPARTED')
                       .map((t: any, idx: number) => {
@@ -1432,55 +1476,11 @@ export default function StationExplorer() {
                       const delayVal = t.delayMinutes;
                       const formattedDelay = formatDelay(delayVal);
                       const expectedTimeStr = t.expectedArrival || t.expectedDeparture;
-
-                      const formatTimeOnly = (isoStr: string) => {
-                        if (!isoStr) return '';
-                        try {
-                          const date = new Date(isoStr);
-                          if (isNaN(date.getTime())) {
-                            if (isoStr.includes(':')) return isoStr.substring(0, 5);
-                            return isoStr;
-                          }
-                          return date.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
-                        } catch {
-                          return isoStr;
-                        }
-                      };
-
-                      const addDelayToTime = (timeStr: string, delayMinutes: number) => {
-                        if (!timeStr) return '';
-                        if (!delayMinutes || delayMinutes <= 0) return timeStr;
-                        try {
-                          const parts = timeStr.split(':');
-                          if (parts.length < 2) return timeStr;
-                          const hours = parseInt(parts[0], 10);
-                          const minutes = parseInt(parts[1], 10);
-                          if (isNaN(hours) || isNaN(minutes)) return timeStr;
-
-                          const totalMins = hours * 60 + minutes + delayMinutes;
-                          const newHours = Math.floor(totalMins / 60) % 24;
-                          const newMinutes = totalMins % 60;
-
-                          const hh = String(newHours).padStart(2, '0');
-                          const mm = String(newMinutes).padStart(2, '0');
-                          return `${hh}:${mm}`;
-                        } catch {
-                          return timeStr;
-                        }
-                      };
-
                       const scheduledPassageTime = t.scheduledArrival || t.scheduledDeparture || '';
 
-                      // Synchronized expected passage time:
-                      // If delayed, expected passage time = scheduled time + delay minutes (or fallback to formatted expectedTimeStr)
-                      let expectedPassageTime = '';
-                      if (delayVal && delayVal > 0 && scheduledPassageTime) {
-                        expectedPassageTime = addDelayToTime(scheduledPassageTime, delayVal);
-                      } else if (delayVal === 0 && scheduledPassageTime) {
-                        expectedPassageTime = scheduledPassageTime;
-                      } else {
-                        expectedPassageTime = formatTimeOnly(expectedTimeStr) || scheduledPassageTime;
-                      }
+                      const expPass24 = delayVal != null && delayVal > 0 && scheduledPassageTime
+                        ? formatClock12hWithDelay(scheduledPassageTime, delayVal)
+                        : (expectedTimeStr ? formatClock12hWithDelay(expectedTimeStr, 0) : formatClock12hWithDelay(scheduledPassageTime, 0));
 
                       let dateBadge: string | null = null;
                       if (expectedTimeStr) {
@@ -1505,143 +1505,201 @@ export default function StationExplorer() {
                         }
                       }
 
+                      const istTodayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+                      const hasPriorDayOrigin = Boolean(t.journeyDate && t.journeyDate < istTodayIso);
+                      const priorDayShort = hasPriorDayOrigin
+                        ? new Date(`${t.journeyDate}T00:00:00+05:30`).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' })
+                        : null;
+
+                      const trainClassLabel = formatTrainClassLabel(t.trainType, t.trainName, t.trainNumber);
+                      const runDaysParsed = parseRunningDays(t.runningDays);
+                      const runDaysText = runDaysParsed.length === 7
+                        ? 'Daily'
+                        : runDaysParsed.length === 0
+                        ? null
+                        : runDaysParsed.join(', ');
+
+                      const disUpper = String(t.disruptionStatus || '').toUpperCase();
+                      const isFullCancelled = disUpper.includes('CANCEL') && !disUpper.includes('PARTIAL');
+                      const showNonCancelDisruption = Boolean(t.disruptionStatus && !isFullCancelled);
+                      const schArr12 = t.scheduledArrival ? formatClock12hWithDelay(t.scheduledArrival, 0) : null;
+                      const schDep12 = t.scheduledDeparture ? formatClock12hWithDelay(t.scheduledDeparture, 0) : null;
+                      const effArr12 = t.actualArrival
+                        ? formatClock12hWithDelay(t.actualArrival, 0)
+                        : (t.scheduledArrival && delayVal > 0 ? formatClock12hWithDelay(t.scheduledArrival, delayVal) : (t.expectedArrival ? formatClock12hWithDelay(t.expectedArrival, 0) : schArr12));
+                      const effDep12 = t.actualDeparture
+                        ? formatClock12hWithDelay(t.actualDeparture, 0)
+                        : (t.scheduledDeparture && delayVal > 0 ? formatClock12hWithDelay(t.scheduledDeparture, delayVal) : (t.expectedDeparture ? formatClock12hWithDelay(t.expectedDeparture, 0) : schDep12));
+
+                      const schPass12 = scheduledPassageTime ? formatClock12hWithDelay(scheduledPassageTime, 0) : '--';
+                      const actPassRaw = t.actualDeparture || t.actualArrival;
+                      const effPass12 = actPassRaw ? formatClock12hWithDelay(actPassRaw, 0) : expPass24;
+                      const isPassHaltedUnexpected = !isStopping && (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED');
+                      const isDeparted = t.liveStatus === 'DEPARTED';
+                      const hasDelayBadge = delayVal !== null && delayVal !== undefined && t.liveStatus !== 'SCHEDULED';
+                      const delayColorCls = getDelayTextColorClass(delayVal);
+
                       return (
-                        <div key={`${t.trainNumber}-${idx}`} className="px-3 py-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 hover:bg-slate-850/40 transition-colors animate-fade-in">
-                          {/* Left Column: Time & Train Info */}
-                          <div className="flex items-start space-x-3 sm:space-x-4 min-w-0 flex-1">
-                            <div className="text-left shrink-0 pt-0.5">
-                              <div className="flex flex-col items-start">
-                                {dateBadge && (
-                                  <span className="text-[10px] font-extrabold text-amber-400 uppercase tracking-wider">
-                                    {dateBadge}
-                                  </span>
-                                )}
-                                <span className="block font-extrabold text-lg text-slate-100">{expectedPassageTime}</span>
-                              </div>
-                              <span className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">
-                                {t.disruptionStatus === 'RESCHEDULED' ? 'Rescheduled' : 'Expected'}
-                              </span>
-                            </div>
-
-                            <div className="space-y-1 min-w-0 flex-1">
-                              <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                                <span className="font-bold text-indigo-400 text-sm">{t.trainNumber}</span>
-                                <h4 className="font-bold text-slate-100 text-sm sm:text-base">{t.trainName}</h4>
+                        <div
+                          key={`${t.trainNumber}-${idx}`}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => handleOpenLiveTrainFromBoard(t)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleOpenLiveTrainFromBoard(t);
+                            }
+                          }}
+                          title={`Track live route & status for Train ${t.trainNumber}`}
+                          className={`group px-3.5 py-3.5 sm:p-4.5 cursor-pointer transition-colors animate-fade-in border-l-2 ${
+                            isFullCancelled
+                              ? 'border-l-rose-500/80 bg-rose-950/10 hover:bg-rose-950/20'
+                              : isStopping
+                              ? 'border-l-slate-700/70 hover:bg-slate-800/35'
+                              : 'border-l-slate-800/60 bg-slate-950/25 hover:bg-slate-800/30'
+                          }`}
+                        >
+                          {/* Row 1: Identity, Rake Type, Train Class & Tap Affordance */}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center flex-wrap gap-1.5">
+                                <span className="font-mono font-extrabold text-indigo-300 text-sm tracking-wide">
+                                  {t.trainNumber}
+                                </span>
+                                <h4 className="font-bold text-slate-100 text-sm sm:text-base leading-snug truncate max-w-[220px] sm:max-w-none">
+                                  {t.trainName}
+                                </h4>
                                 <RakeTypeBadge rakeType={t.rakeType} size="xs" />
-                                <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded uppercase font-bold border border-slate-700">{t.trainType}</span>
+                                <span className="text-[10px] bg-slate-800/90 text-slate-300 px-1.5 py-0.5 rounded uppercase font-semibold border border-slate-700/80 tracking-wide">
+                                  {trainClassLabel}
+                                </span>
                               </div>
 
-                              <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-xs text-slate-400">
-                                <span className="font-semibold">{formatEndpointLabel(t.source)}</span>
-                                <ArrowRight className="h-3 w-3 text-slate-650 shrink-0" />
-                                <span className="font-semibold">{formatEndpointLabel(t.destination)}</span>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                {parseRunningDays(t.runningDays).length === 7 ? (
-                                  <span className="text-[10px] font-bold bg-indigo-950/45 text-indigo-400 border border-indigo-500/20 px-2 py-0.5 rounded-md uppercase tracking-wider">
-                                    Daily
-                                  </span>
-                                ) : parseRunningDays(t.runningDays).length === 0 ? (
-                                  <span className="text-[10px] font-semibold bg-slate-800 text-slate-500 px-2 py-0.5 rounded-md uppercase tracking-wider">
-                                    Runs: --
-                                  </span>
-                                ) : (
-                                  parseRunningDays(t.runningDays).map((day) => (
-                                    <span key={day} className="text-[10px] font-extrabold bg-indigo-950/45 text-indigo-300 border border-indigo-500/20 px-2 py-0.5 rounded-md uppercase tracking-wide">
-                                      {day}
-                                    </span>
-                                  ))
+                              {/* Row 2: Route, Running Days & Multi-Day Origin Date */}
+                              <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-slate-400 mt-1">
+                                <span className="font-medium text-slate-300 truncate max-w-[140px] sm:max-w-none">{formatEndpointLabel(t.source)}</span>
+                                <ArrowRight className="h-3 w-3 text-slate-600 shrink-0" />
+                                <span className="font-medium text-slate-300 truncate max-w-[140px] sm:max-w-none">{formatEndpointLabel(t.destination)}</span>
+                                {runDaysText && (
+                                  <>
+                                    <span className="text-slate-600">•</span>
+                                    <span className="text-slate-400 font-semibold">{runDaysText}</span>
+                                  </>
                                 )}
-                              </div>
-
-                              <div className="pt-1 flex items-center flex-wrap gap-2 text-xs">
-                                {isStopping ? (
-                                  <span className="inline-flex items-center text-emerald-400 font-bold">
-                                    🟢 STOPS HERE
-                                  </span>
-                                ) : (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED') ? (
-                                  <span className="inline-flex items-center text-amber-400 font-bold">
-                                    ⚠️ UNSCHEDULED HALT • NON-STOP
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center text-sky-400 font-bold">
-                                    🔵 PASSES THROUGH
-                                  </span>
-                                )}
-                                {renderLiveStatusBadge(t)}
-                                {t.disruptionStatus && !(String(t.disruptionStatus).toUpperCase().includes('CANCEL') && !String(t.disruptionStatus).toUpperCase().includes('PARTIAL')) && (
-                                  <DisruptionBadge status={t.disruptionStatus} size="sm" />
-                                )}
-                                {!isStopping && (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED') ? (
-                                  <span className="text-amber-300/75 w-full sm:w-auto">(Halted temporarily due to crossing/signal)</span>
-                                ) : !isStopping ? (
-                                  <span className="text-slate-500 w-full sm:w-auto">(Passes through without a scheduled halt)</span>
-                                ) : null}
-                                {t.disruptionStatus && t.disruptionMessage && (
-                                  <span className="block w-full text-[11px] font-medium text-rose-300/90 mt-0.5">
-                                    {t.disruptionMessage}
+                                {priorDayShort && (
+                                  <span className="text-[10px] font-semibold bg-indigo-950/60 text-indigo-300 border border-indigo-500/25 px-1.5 py-0.5 rounded">
+                                    Started {priorDayShort}
                                   </span>
                                 )}
                               </div>
                             </div>
+
+                            <ChevronRight className="h-4 w-4 text-slate-600 group-hover:text-slate-300 group-hover:translate-x-0.5 transition-all shrink-0 mt-1" />
                           </div>
 
-                          {/* Right Column: Time details, Platform, Delay */}
-                          <div className="flex items-center justify-between sm:justify-end gap-6 text-sm">
-                            <div className="space-y-1 text-left sm:text-right">
+                          {/* Row 3: Halt Type, Live Status & Disruption Badges */}
+                          <div className="mt-2.5 flex items-center flex-wrap gap-1.5">
+                            {isStopping ? (
+                              <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-800/90 text-slate-200 border border-slate-700/80">
+                                Halts Here
+                              </span>
+                            ) : isPassHaltedUnexpected ? (
+                              <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-500/40">
+                                Halted (Non-Stop)
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-900/80 text-slate-400 border border-slate-800">
+                                Passes Through
+                              </span>
+                            )}
+
+                            {renderLiveStatusBadge(t)}
+
+                            {showNonCancelDisruption && (
+                              <DisruptionBadge status={t.disruptionStatus} size="sm" />
+                            )}
+
+                            {dateBadge && (
+                              <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-950/50 text-amber-300 border border-amber-600/30">
+                                {dateBadge}
+                              </span>
+                            )}
+                          </div>
+
+                          {t.disruptionStatus && t.disruptionMessage && (
+                            <p className={`mt-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium leading-snug ${
+                              disUpper.includes('RESCHED')
+                                ? 'bg-amber-950/30 border-amber-500/30 text-amber-200'
+                                : 'bg-rose-950/30 border-rose-500/30 text-rose-200'
+                            }`}>
+                              {t.disruptionMessage}
+                            </p>
+                          )}
+
+                          {/* Row 4: Structured Timings (12h AM/PM), Delay Pill & Platform */}
+                          <div className="mt-2.5 pt-2.5 border-t border-slate-800/60 flex items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-1">
                               {isStopping ? (
-                                <div className="text-xs text-slate-350 space-y-1">
-                                  {t.scheduledArrival && (
-                                    <div>
-                                      <p>Arrival: <span className="font-semibold text-slate-200">{t.scheduledArrival}</span></p>
-                                      {delayVal > 0 && (
-                                        <p className="text-[10px] text-red-500 font-bold mt-0.5 leading-none">
-                                          Expected Arrival: {addDelayToTime(t.scheduledArrival, delayVal)}
-                                        </p>
+                                <div className="space-y-0.5 text-xs">
+                                  {schArr12 && (
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="text-[11px] font-semibold text-slate-500 w-7">Arr</span>
+                                      <span className="text-slate-400 font-medium">{schArr12}</span>
+                                      {(t.actualArrival || (delayVal > 0 && effArr12 && effArr12 !== schArr12)) && (
+                                        <>
+                                          <span className="text-slate-600">→</span>
+                                          <span className={`font-bold ${t.actualArrival ? 'text-slate-100' : 'text-amber-300'}`}>
+                                            {effArr12}
+                                          </span>
+                                          <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                            {t.actualArrival ? 'Act' : 'Exp'}
+                                          </span>
+                                        </>
                                       )}
                                     </div>
                                   )}
-                                  {t.scheduledDeparture && (
-                                    <div>
-                                      <p>Departure: <span className="font-semibold text-slate-200">{t.scheduledDeparture}</span></p>
-                                      {delayVal > 0 && (
-                                        <p className="text-[10px] text-red-500 font-bold mt-0.5 leading-none">
-                                          Expected Departure: {addDelayToTime(t.scheduledDeparture, delayVal)}
-                                        </p>
+                                  {schDep12 && (
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="text-[11px] font-semibold text-slate-500 w-7">Dep</span>
+                                      <span className="text-slate-400 font-medium">{schDep12}</span>
+                                      {(t.actualDeparture || (delayVal > 0 && effDep12 && effDep12 !== schDep12)) && (
+                                        <>
+                                          <span className="text-slate-600">→</span>
+                                          <span className={`font-bold ${t.actualDeparture ? 'text-slate-100' : 'text-amber-300'}`}>
+                                            {effDep12}
+                                          </span>
+                                          <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                            {t.actualDeparture ? 'Act' : 'Exp'}
+                                          </span>
+                                        </>
                                       )}
                                     </div>
                                   )}
                                 </div>
                               ) : (
-                                <div className="text-xs text-slate-350 space-y-1">
-                                  <p>Scheduled Passage: <span className="font-semibold text-slate-200">{scheduledPassageTime}</span></p>
-                                  {delayVal > 0 && (
-                                    <p className="text-[10px] text-red-500 font-bold mt-0.5 leading-none">
-                                      Expected Passage: {expectedPassageTime}
-                                    </p>
+                                <div className="flex items-center gap-2 flex-wrap text-xs">
+                                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                                    {isDeparted ? 'Passed' : isPassHaltedUnexpected ? 'Halted' : delayVal > 0 ? 'Exp Pass' : 'Pass'}
+                                  </span>
+                                  <span className="font-bold text-slate-100 text-sm">
+                                    {effPass12}
+                                  </span>
+                                  {(effPass12 !== schPass12 || delayVal > 0) && (
+                                    <span className="text-[11px] text-slate-400">
+                                      (Sch {schPass12})
+                                    </span>
                                   )}
                                 </div>
                               )}
 
-                              {/* Actual Arrival & Departure info */}
-                              {(t.actualArrival || t.actualDeparture) && (
-                                <div className="text-[11px] font-semibold space-y-0.5 pt-0.5 sm:text-right">
-                                  {t.actualArrival && (
-                                    <p className="text-emerald-400">
-                                      Actual Arr: <span className="font-bold">{formatTimeForDisplay(t.actualArrival)}</span>
-                                    </p>
-                                  )}
-                                  {t.actualDeparture && (
-                                    <p className="text-indigo-400">
-                                      Actual Dep: <span className="font-bold">{formatTimeForDisplay(t.actualDeparture)}</span>
-                                    </p>
-                                  )}
-                                </div>
-                              )}
-
-                              {delayVal !== null && delayVal !== undefined && t.liveStatus !== 'SCHEDULED' && (
-                                <div className="flex items-center gap-2 mt-1 sm:justify-end flex-wrap">
-                                  <span className={`text-xs font-bold px-2 py-0.5 rounded ${delayVal > 0 ? 'bg-amber-950/40 text-amber-400 border border-amber-900/30' : 'bg-emerald-950/40 text-emerald-400 border border-emerald-900/30'}`}>
+                              {hasDelayBadge && (
+                                <div className="pt-0.5">
+                                  <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded border ${
+                                    delayVal > 0
+                                      ? `bg-slate-900/90 border-slate-700/80 ${delayColorCls}`
+                                      : 'bg-emerald-950/35 text-emerald-400 border-emerald-800/40'
+                                  }`}>
                                     {t.disruptionStatus === 'RESCHEDULED' && delayVal > 0
                                       ? formattedDelay.replace('Delayed by', 'Rescheduled by')
                                       : formattedDelay}
@@ -1650,54 +1708,39 @@ export default function StationExplorer() {
                               )}
                             </div>
 
-                            <div className="flex items-center space-x-3 shrink-0">
-                              {/* On-demand check single train live if scheduled */}
+                            <div className="flex items-center gap-2 shrink-0">
                               {(t.liveStatus === 'SCHEDULED' || !t.liveStatus || t.liveStatus === 'STATUS_UNAVAILABLE') && (
                                 <button
-                                  onClick={() => handleCheckSingleTrainLive(t.trainNumber)}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleCheckSingleTrainLive(t.trainNumber);
+                                  }}
                                   disabled={individualLoading[t.trainNumber]}
-                                  className="text-[11px] font-semibold bg-slate-900 hover:bg-slate-850 text-indigo-300 border border-indigo-500/30 px-2 py-1.5 rounded-lg transition-colors cursor-pointer"
-                                  title="Check live route for this train"
+                                  className="text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 text-indigo-300 border border-indigo-500/35 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+                                  title="Check live status for this train"
                                 >
                                   {individualLoading[t.trainNumber] ? 'Checking...' : 'Check Live'}
                                 </button>
                               )}
-                              {(t.platform && t.platform !== '—' && t.platform.trim() !== '') ? (
-                                <div className="text-center bg-slate-950 border border-slate-850 px-3 py-1.5 rounded-lg shrink-0">
-                                  <span className="block text-[9px] text-slate-550 font-bold uppercase tracking-wider">Platform</span>
-                                  <span className="block font-black text-slate-100 text-base">{t.platform}</span>
-                                </div>
-                              ) : (
-                                <div className="text-center bg-slate-950/40 border border-slate-900 px-3 py-1.5 rounded-lg shrink-0 opacity-50">
-                                  <span className="block text-[9px] text-slate-600 font-bold uppercase tracking-wider">Platform</span>
-                                  <span className="block font-black text-slate-500 text-base">—</span>
-                                </div>
-                              )}
 
-                              <button
-                                onClick={() => {
-                                  if (stationCodeParam) {
-                                    stationScrollCache.set(`${stationCodeParam.trim().toUpperCase()}_${boardMode}`, window.scrollY);
-                                  }
-                                  let dateStr = t.journeyDate;
-                                  if (!dateStr) {
-                                    const dayOffset = (t.arrivalDay && t.arrivalDay > 1) ? t.arrivalDay - 1 : 0;
-                                    const now = new Date();
-                                    const istToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
-                                    const [y, m, d] = istToday.split('-').map(Number);
-                                    const dt = new Date(Date.UTC(y, m - 1, d - dayOffset));
-                                    dateStr = dt.toISOString().slice(0, 10);
-                                  }
-                                  const params = new URLSearchParams();
-                                  if (dateStr) params.set('journeyDate', dateStr);
-                                  if (selectedStation?.stationCode) params.set('station', selectedStation.stationCode);
-                                  const qs = params.toString();
-                                  navigate(`/trains/${t.trainNumber}${qs ? `?${qs}` : ''}`);
-                                }}
-                                className="bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-                              >
-                                Track Live
-                              </button>
+                              {isStopping ? (
+                                <div className={`text-center px-2.5 py-1 rounded-lg border min-w-[46px] ${
+                                  t.platform && t.platform !== '—' && t.platform.trim() !== ''
+                                    ? 'bg-slate-950 border-slate-700/80'
+                                    : 'bg-slate-950/40 border-slate-800/60 opacity-60'
+                                }`}>
+                                  <span className="block text-[9px] text-slate-500 font-bold uppercase tracking-wider">PF</span>
+                                  <span className="block font-black text-slate-100 text-sm leading-tight">
+                                    {t.platform && t.platform !== '—' && t.platform.trim() !== '' ? t.platform : '—'}
+                                  </span>
+                                </div>
+                              ) : (t.platform && t.platform !== '—' && t.platform.trim() !== '') ? (
+                                <div className="text-center bg-slate-950/80 border border-slate-800 px-2.5 py-1 rounded-lg min-w-[46px]">
+                                  <span className="block text-[9px] text-slate-500 font-bold uppercase tracking-wider">PF</span>
+                                  <span className="block font-bold text-slate-300 text-sm leading-tight">{t.platform}</span>
+                                </div>
+                              ) : null}
                             </div>
                           </div>
                         </div>

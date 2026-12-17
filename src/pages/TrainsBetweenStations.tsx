@@ -514,17 +514,22 @@ export default function TrainsBetweenStations() {
 
   const categories = Object.keys(categoryCounts).sort();
 
-  // Filter and Sort trains
+  // Filter and Sort trains (multi-day trains use their origin start date's weekday when provided)
   const filteredTrains = activeRouteTrains.filter((t: any) => {
     if (selectedCategory !== 'ALL') {
       const cat = getTrainCategory(t.firstTrainNumber, t.firstTrainName);
       if (cat !== selectedCategory) return false;
     }
-    // If travel date is selected, check if train runs on this day of week
-    if (activeDayOfWeek) {
+    // If travel date is selected, validate against origin rake date weekday when available (supports overnight/multi-day trains)
+    if (travelDate) {
       const runDays = (t.firstTrainRunDays || '').toLowerCase();
-      if (runDays && !runDays.includes('daily') && !runDays.includes(activeDayOfWeek)) {
-        return false;
+      if (runDays && !runDays.includes('daily')) {
+        const refDay = t.firstTrainJourneyDate
+          ? getSelectedDayOfWeek(t.firstTrainJourneyDate)
+          : activeDayOfWeek;
+        if (refDay && !runDays.includes(refDay)) {
+          return false;
+        }
       }
     }
     return true;
@@ -1250,7 +1255,7 @@ export default function TrainsBetweenStations() {
                       <div className="flex items-center justify-between pt-3 mt-3 border-t border-white/5 text-[11px]">
                         <div className="flex items-center gap-3">
                           <Link
-                            to={`/trains/${t.firstTrainNumber}?date=${travelDate || todayStr}${t.originStationCode ? `&station=${encodeURIComponent(t.originStationCode)}` : ''}`}
+                            to={`/trains/${t.firstTrainNumber}?journeyDate=${encodeURIComponent(t.firstTrainJourneyDate || travelDate || todayStr)}${t.originStationCode ? `&station=${encodeURIComponent(t.originStationCode)}` : ''}`}
                             className="font-bold text-blue-400 hover:text-blue-300 flex items-center gap-1 transition"
                           >
                             <Clock className="w-3 h-3" />
@@ -1258,7 +1263,7 @@ export default function TrainsBetweenStations() {
                           </Link>
                           <span className="text-slate-700">|</span>
                           <Link
-                            to={`/trains/${t.secondTrainNumber}?date=${travelDate || todayStr}${t.transferStationCode ? `&station=${encodeURIComponent(t.transferStationCode)}` : ''}`}
+                            to={`/trains/${t.secondTrainNumber}?journeyDate=${encodeURIComponent(t.secondTrainJourneyDate || t.firstTrainJourneyDate || travelDate || todayStr)}${t.transferStationCode ? `&station=${encodeURIComponent(t.transferStationCode)}` : ''}`}
                             className="font-bold text-purple-400 hover:text-purple-300 flex items-center gap-1 transition"
                           >
                             <Clock className="w-3 h-3" />
@@ -1429,7 +1434,7 @@ export default function TrainsBetweenStations() {
                     <div className="flex items-center justify-between pt-3 mt-3 border-t border-white/5 text-[11px]">
                       <div className="flex items-center gap-3">
                         <Link
-                          to={`/trains/${t.firstTrainNumber}?date=${travelDate || todayStr}${t.originStationCode ? `&station=${encodeURIComponent(t.originStationCode)}` : ''}`}
+                          to={`/trains/${t.firstTrainNumber}?journeyDate=${encodeURIComponent(t.firstTrainJourneyDate || travelDate || todayStr)}${t.originStationCode ? `&station=${encodeURIComponent(t.originStationCode)}` : ''}`}
                           className="font-bold text-blue-400 hover:text-blue-300 flex items-center gap-1 transition"
                         >
                           <Clock className="w-3 h-3" />
@@ -1437,7 +1442,7 @@ export default function TrainsBetweenStations() {
                         </Link>
                         <span className="text-slate-700">|</span>
                         <Link
-                          to={`/map?train=${t.firstTrainNumber}`}
+                          to={`/trains/${t.firstTrainNumber}?journeyDate=${encodeURIComponent(t.firstTrainJourneyDate || travelDate || todayStr)}${t.originStationCode ? `&station=${encodeURIComponent(t.originStationCode)}` : ''}`}
                           className="font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 transition"
                         >
                           <Navigation className="w-3 h-3" />
@@ -1445,7 +1450,9 @@ export default function TrainsBetweenStations() {
                         </Link>
                       </div>
                       <span className="text-slate-500 font-mono text-[10px]">
-                        #{t.firstTrainNumber}
+                        {t.firstTrainJourneyDate && t.firstTrainJourneyDate < (travelDate || todayStr)
+                          ? `Started ${t.firstTrainJourneyDate.slice(5)} · #${t.firstTrainNumber}`
+                          : `#${t.firstTrainNumber}`}
                       </span>
                     </div>
                   </div>

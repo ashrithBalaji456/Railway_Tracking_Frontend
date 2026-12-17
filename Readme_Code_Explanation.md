@@ -4398,6 +4398,31 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Previously, `calcLegDuration` subtracted 24-hour clock strings only (`if (diff < 0) diff += 1440`), causing an overnight+next-day leg (e.g., `2:30 AM WL → 2:35 AM RMM` across `1,311.3 km`) to render as `0h 5m` instead of `1 day 0h 5m` even though the card header (`totalDurationMinutes = 1 day 4h 30m`) included the extra day.
   - Updated `calcLegDuration` with an upper-bound speed check (`distKm / (diff / 60) > 130` km/h adds `+1440m` per rolled-over day, capped at `< 14400m`) and added `resolveConnectingLegDurations(j)` to reconcile `(totalDurationMinutes - layoverMinutes)` across both legs using each leg's distance (`~55 km/h` speed score) without altering any backend API or DTO contract.
 
+### 26.21. Live Station Board Card Redesign, `TRAINSET` Classification & Multi-Day Origin Deep-Linking (`StationExplorer`, `RakeTypeBadge`, `TrainsBetweenStations`, `JourneyPlanner`)
+- **Standardized `TRAINSET` Badge (`RakeTypeBadge.tsx`):**
+  - Maps `'TRAINSET'`, `'MEMU'`, `'DEMU'`, and `'EMU'` uniformly to an orange `TRAINSET` pill alongside red `LHB` and blue `ICF` pills.
+- **High-Clarity Stopping & Passing Live Board Cards (`StationExplorer.tsx`):**
+  - Added `formatTrainClassLabel(...)` and `handleOpenLiveTrainFromBoard(...)`; renders calm slate/amber status chips (`Halts Here`, `Passes Through`, `Halted (Non-Stop)` without bright green/blue emojis), `12-hour AM/PM` timings via `formatClock12hWithDelay`, non-green delay text (`getDelayTextColorClass`), single Actual-or-Expected primary time per field (removing duplicate `Expected Passage` + `Actual Dep` lines), `DisruptionBadge` + disruption summary notes (`CANCELLED`, `DIVERTED`, `RESCHEDULED`, `PARTIALLY CANCELLED`), `PF` platform pill, and whole-card tap navigation with `ChevronRight` (removing the per-row `Track Live` button while keeping inline `Check Live` isolated via `e.stopPropagation()`).
+- **Exact Origin `journeyDate` Navigation & Multi-Day Filter (`StationExplorer.tsx`, `TrainsBetweenStations.tsx`, `JourneyPlanner.tsx`):**
+  - Live Board cards show a `Started <date>` chip for prior-day origin rakes and route directly to `/trains/{num}?journeyDate={originDate}&station={code}&from=liveboard`.
+  - `TrainsBetweenStations.tsx` checks `t.firstTrainJourneyDate` against `travelDate`'s weekday (letting trains that started yesterday or earlier remain visible on today's search), displays a `Started MM-DD` pill when prior-day, and links `Timetable`, `Leg 1`, `Leg 2`, and `Live Tracker` with each train's exact origin `journeyDate`.
+  - `JourneyPlanner.tsx` attaches `firstTrainJourneyDate` and `secondTrainJourneyDate` to Leg 1 and Leg 2 `Timetable` buttons and footer links so both legs track their authentic running instance.
+
+### 26.22. Major-Junction Filtering & `Diverted Stop` vs. `Diverted Junction` Timeline Grouping (`TrainDetails`)
+- **Explicit-Halt & Major-Junction Expansion Rule (`TrainDetails.tsx` `effectiveTimelineStations`):**
+  - Off-route diverted stations (`viaList`) no longer promote every pass-through station carrying a live/expected timestamp or `"DEPARTED"` status to `isHalt: true`. Instead, `isHalt` stays `true` only when RailRadar explicitly reports `ls?.isHalt === true` (`isDivertedExplicitHalt`) OR the station is a major terminal/junction via O(1) lookup (`getStationCategory(code)` in `NSG1`–`NSG3`, or name matching `\b(jn|junction|terminal|central|cantt)\b`).
+- **Clear Badge & Pass-Block Separation (`TrainDetails.tsx`):**
+  - Main expanded rows distinguish **`Diverted Stop`** (`isDivertedExplicitHalt === true`) from **`Diverted Junction` + `Passes Through`** (non-stopping major junctions kept visible for corridor clarity).
+  - Smaller wayside pass-through stations collapse together inside a `Show N non-stopping stations` (`Diverted Corridor`) `PASS_BLOCK` — displaying `Diverted Corridor` instead of synthetic `sequenceNumber * 80 km` distances and supporting `passLiveStop.expectedArrival`/`expectedDeparture` even when scheduled times are `null`.
+
+### 26.23. Route Code Splitting, Vendor Chunking & O(1) Timeline Rendering (`App`, `vite.config.ts`, `TrainDetails`)
+- **Route-Level Lazy Loading & Manual Chunks (`App.tsx`, `vite.config.ts`):**
+  - Moved secondary pages (`TrainDetails`, `MapTracker`, `ExploreHub`, `Blogs`, `LocalAndMetroPage`, etc.) behind `React.lazy(...)` + `<Suspense fallback={<RouteChunkLoader />}>` while keeping `Home`, navigation shells, and alarm banners eager so cold launch avoids loading all 4+ MB upfront.
+  - Added `manualChunks` in `vite.config.ts` (`vendor-react`, `vendor-three`, `vendor-leaflet`, `vendor-icons`).
+- **Parallelized Mount Checks & O(1) Timeline Lookups (`TrainDetails.tsx`):**
+  - Replaced sequential `favorites` → `alerts` awaiting inside `checkStatus` with `Promise.allSettled([...])`, while keeping `fetchInitialLive` gated on `train.runningDays` so non-running dates still skip `/live` calls.
+  - Replaced linear `Array.find` / `Array.some` scans inside the `HALT` and `PASS_BLOCK` timeline loops with memoized `liveStopByCode`, `routeSeqByCode`, and `skippedStationCodeSet` lookups plus memoized `timelineItems = useMemo(...)`.
+
 
 
 
