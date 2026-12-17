@@ -4393,6 +4393,11 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - `AdaptiveSyncReceiver` computes `alignedDelay = AdaptiveAlarmManager.alignDelayToSharedClockGrid(...)` before formatting `nextSyncMillis` in `postTelemetryStatusNotification` and passing `alignedDelay` to `scheduleNextSync`.
   - `AdaptiveTrackingService` aligns `currentPollIntervalMs` via `alignDelayToSharedClockGrid(...) + 20_000L` so foreground backup checks land cleanly inside the same shared 2-minute cache window after `AdaptiveSyncReceiver` (`+25s..+45s`), while `tryReserveSyncSlot` continues suppressing duplicate same-device polls.
 
+### 26.20. Multi-Day Leg Duration Reconciliation in Connecting Journeys (`JourneyPlanner.tsx`)
+- **`resolveConnectingLegDurations` & Realistic-Speed Rollover Guard (`calcLegDuration`):**
+  - Previously, `calcLegDuration` subtracted 24-hour clock strings only (`if (diff < 0) diff += 1440`), causing an overnight+next-day leg (e.g., `2:30 AM WL → 2:35 AM RMM` across `1,311.3 km`) to render as `0h 5m` instead of `1 day 0h 5m` even though the card header (`totalDurationMinutes = 1 day 4h 30m`) included the extra day.
+  - Updated `calcLegDuration` with an upper-bound speed check (`distKm / (diff / 60) > 130` km/h adds `+1440m` per rolled-over day, capped at `< 14400m`) and added `resolveConnectingLegDurations(j)` to reconcile `(totalDurationMinutes - layoverMinutes)` across both legs using each leg's distance (`~55 km/h` speed score) without altering any backend API or DTO contract.
+
 
 
 

@@ -379,11 +379,57 @@ export default function JourneyPlanner() {
     return h * 60 + m;
   };
 
-  const calcLegDuration = (start?: string, end?: string, fallback?: number) => {
+  const calcLegDuration = (start?: string, end?: string, distKm?: number | null, fallback?: number) => {
     if (!start || !end) return fallback || 60;
     let diff = parseTimeToMins(end) - parseTimeToMins(start);
     if (diff < 0) diff += 1440;
+    // Physically impossible speed guard (>130 km/h average on IR implies at least +1 calendar day)
+    if (distKm && distKm > 0) {
+      while ((diff === 0 || (distKm / (diff / 60)) > 130) && diff < 14400) {
+        diff += 1440;
+      }
+    }
     return diff;
+  };
+
+  const resolveConnectingLegDurations = (j: any): [number, number] => {
+    const raw1 = calcLegDuration(j.originDepartureTime, j.transferArrivalTime, j.firstLegDistanceKm);
+    const raw2 = calcLegDuration(j.transferDepartureTime, j.destinationArrivalTime, j.secondLegDistanceKm);
+    const totalMins = j.totalDurationMinutes || 0;
+    const layoverMins = j.layoverMinutes != null && j.layoverMinutes >= 0
+      ? j.layoverMinutes
+      : calcLegDuration(j.transferArrivalTime, j.transferDepartureTime, 0, 0);
+
+    if (totalMins > 0) {
+      const targetTravelMins = Math.max(0, totalMins - layoverMins);
+      const extraMins = targetTravelMins - (raw1 + raw2);
+      if (extraMins > 720) {
+        const extraDays = Math.max(1, Math.round(extraMins / 1440));
+        const d1Km = j.firstLegDistanceKm && j.firstLegDistanceKm > 0 ? j.firstLegDistanceKm : 0;
+        const d2Km = j.secondLegDistanceKm && j.secondLegDistanceKm > 0 ? j.secondLegDistanceKm : 0;
+        if (d1Km > 0 || d2Km > 0) {
+          // Pick the day split (days1 + days2 = extraDays) whose leg speeds best match ~55 km/h
+          let bestDays1 = 0;
+          let bestScore = Number.POSITIVE_INFINITY;
+          for (let days1 = 0; days1 <= extraDays; days1++) {
+            const days2 = extraDays - days1;
+            const m1 = raw1 + days1 * 1440;
+            const m2 = raw2 + days2 * 1440;
+            const s1 = m1 > 0 && d1Km > 0 ? Math.abs((d1Km / (m1 / 60)) - 55) : 0;
+            const s2 = m2 > 0 && d2Km > 0 ? Math.abs((d2Km / (m2 / 60)) - 55) : 0;
+            const score = s1 + s2;
+            if (score < bestScore) {
+              bestScore = score;
+              bestDays1 = days1;
+            }
+          }
+          return [raw1 + bestDays1 * 1440, raw2 + (extraDays - bestDays1) * 1440];
+        }
+        return [raw1, raw2 + extraDays * 1440];
+      }
+    }
+
+    return [raw1, raw2];
   };
 
   // RailRadar Delay Engine: Delays are deterministic or live
@@ -1090,12 +1136,9 @@ export default function JourneyPlanner() {
           {sortedJourneys.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {sortedJourneys.map((j, idx) => {
-                const leg1Duration = j.direct
-                  ? (j.totalDurationMinutes || 128)
-                  : calcLegDuration(j.originDepartureTime, j.transferArrivalTime, Math.round(((j.totalDurationMinutes || 180) - (j.layoverMinutes || 0)) / 2));
-                const leg2Duration = j.direct
-                  ? 0
-                  : calcLegDuration(j.transferDepartureTime, j.destinationArrivalTime, Math.round(((j.totalDurationMinutes || 180) - (j.layoverMinutes || 0)) / 2));
+                const [leg1Duration, leg2Duration] = j.direct
+                  ? [j.totalDurationMinutes || 128, 0]
+                  : resolveConnectingLegDurations(j);
 
                 return (
                   <div
