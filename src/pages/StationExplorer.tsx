@@ -9,7 +9,7 @@ import RecentSearchesDropdown from '../components/RecentSearchesDropdown';
 import { getStationDisplayName } from '../utils/stationUtils';
 import { getStationGastronomy, STATION_GASTRONOMY } from '../data/stationGastronomy';
 import { STATION_AMENITIES, type StationAmenity, getStationAmenitiesForStation, getStationCategoryDetails } from '../data/stationAmenities';
-import { getDepartedWindowInfo, formatDelayInHours, formatDurationInHours, formatClock12hWithDelay, getDelayTextColorClass } from '../utils/liveStatusUtils';
+import { getDepartedWindowInfo, formatDelayInHours, formatDurationInHours, formatClock12hWithDelay, getDelayTextColorClass, getDelayBadgeClasses, computeClockDiffMins } from '../utils/liveStatusUtils';
 import { useModalBackGesture } from '../utils/modalBackGesture';
 import { X, Mail, Send, MessageSquare } from 'lucide-react';
 import whatsappShareService from '../utils/whatsappShareService';
@@ -282,7 +282,8 @@ export default function StationExplorer() {
 
   const formatDelay = (minutes: number | null | undefined) => {
     if (minutes === null || minutes === undefined) return 'Scheduled';
-    if (minutes <= 0) return 'On Time';
+    if (minutes < 0) return `Before Time (${formatDelayInHours(Math.abs(minutes))} early)`;
+    if (minutes === 0) return 'On Time';
     return `Delayed by ${formatDelayInHours(minutes)}`;
   };
 
@@ -1303,10 +1304,12 @@ export default function StationExplorer() {
                                 )}
                               </span>
                             </div>
-                            {t.delayMinutes !== null && t.delayMinutes !== undefined && t.delayMinutes > 0 ? (
-                              <span className="text-xs text-amber-400">{formatDelay(t.delayMinutes)}</span>
+                            {t.delayMinutes !== null && t.delayMinutes !== undefined && t.delayMinutes !== 0 ? (
+                              <span className={`text-xs font-semibold ${getDelayTextColorClass(t.delayMinutes)}`}>
+                                {formatDelay(t.delayMinutes)}
+                              </span>
                             ) : t.delayMinutes === 0 ? (
-                              <span className="text-xs text-emerald-400">On Time</span>
+                              <span className="text-xs text-slate-300">On Time</span>
                             ) : (
                               <span className="text-xs text-slate-400">Scheduled</span>
                             )}
@@ -1492,12 +1495,39 @@ export default function StationExplorer() {
                       .filter((t: any) => showDepartedOnLive || t.liveStatus !== 'DEPARTED')
                       .map((t: any, idx: number) => {
                       const isStopping = t.passType === 'STOPPING';
-                      const delayVal = t.delayMinutes;
+                      const delayValRaw = t.delayMinutes;
+                      const derivedDiffFromClock =
+                        (t.actualArrival && t.scheduledArrival ? computeClockDiffMins(t.scheduledArrival, t.actualArrival) : null) ??
+                        (t.actualDeparture && t.scheduledDeparture ? computeClockDiffMins(t.scheduledDeparture, t.actualDeparture) : null) ??
+                        (t.expectedArrival && t.scheduledArrival ? computeClockDiffMins(t.scheduledArrival, t.expectedArrival) : null);
+
+                      const nowIstHHmm = new Intl.DateTimeFormat('en-GB', {
+                        timeZone: 'Asia/Kolkata',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: false,
+                      }).format(new Date());
+                      const isAtStationNow = t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED';
+                      const liveEarlyAtStationDiff =
+                        isAtStationNow && !t.actualArrival && t.scheduledArrival && (delayValRaw == null || delayValRaw <= 0)
+                          ? computeClockDiffMins(t.scheduledArrival, nowIstHHmm)
+                          : null;
+                      const arrivedBeforeTimeNoAct = liveEarlyAtStationDiff != null && liveEarlyAtStationDiff < 0 && liveEarlyAtStationDiff >= -120;
+
+                      const delayVal =
+                        delayValRaw != null && delayValRaw !== 0
+                          ? delayValRaw
+                          : derivedDiffFromClock != null && derivedDiffFromClock !== 0
+                            ? derivedDiffFromClock
+                            : arrivedBeforeTimeNoAct
+                              ? liveEarlyAtStationDiff
+                              : delayValRaw;
+
                       const formattedDelay = formatDelay(delayVal);
                       const expectedTimeStr = t.expectedArrival || t.expectedDeparture;
                       const scheduledPassageTime = t.scheduledArrival || t.scheduledDeparture || '';
 
-                      const expPass24 = delayVal != null && delayVal > 0 && scheduledPassageTime
+                      const expPass24 = delayVal != null && delayVal !== 0 && scheduledPassageTime
                         ? formatClock12hWithDelay(scheduledPassageTime, delayVal)
                         : (expectedTimeStr ? formatClock12hWithDelay(expectedTimeStr, 0) : formatClock12hWithDelay(scheduledPassageTime, 0));
 
@@ -1545,18 +1575,25 @@ export default function StationExplorer() {
                       const schDep12 = t.scheduledDeparture ? formatClock12hWithDelay(t.scheduledDeparture, 0) : null;
                       const effArr12 = t.actualArrival
                         ? formatClock12hWithDelay(t.actualArrival, 0)
-                        : (t.scheduledArrival && delayVal > 0 ? formatClock12hWithDelay(t.scheduledArrival, delayVal) : (t.expectedArrival ? formatClock12hWithDelay(t.expectedArrival, 0) : schArr12));
+                        : arrivedBeforeTimeNoAct
+                          ? formatClock12hWithDelay(nowIstHHmm, 0)
+                          : (t.scheduledArrival && delayVal != null && delayVal !== 0
+                              ? formatClock12hWithDelay(t.scheduledArrival, delayVal)
+                              : (t.expectedArrival ? formatClock12hWithDelay(t.expectedArrival, 0) : schArr12));
                       const effDep12 = t.actualDeparture
                         ? formatClock12hWithDelay(t.actualDeparture, 0)
-                        : (t.scheduledDeparture && delayVal > 0 ? formatClock12hWithDelay(t.scheduledDeparture, delayVal) : (t.expectedDeparture ? formatClock12hWithDelay(t.expectedDeparture, 0) : schDep12));
+                        : (t.scheduledDeparture && delayVal != null && delayVal !== 0
+                            ? formatClock12hWithDelay(t.scheduledDeparture, delayVal)
+                            : (t.expectedDeparture ? formatClock12hWithDelay(t.expectedDeparture, 0) : schDep12));
 
                       const schPass12 = scheduledPassageTime ? formatClock12hWithDelay(scheduledPassageTime, 0) : '--';
                       const actPassRaw = t.actualDeparture || t.actualArrival;
                       const effPass12 = actPassRaw ? formatClock12hWithDelay(actPassRaw, 0) : expPass24;
                       const isPassHaltedUnexpected = !isStopping && (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED');
                       const isDeparted = t.liveStatus === 'DEPARTED';
-                      const hasDelayBadge = delayVal !== null && delayVal !== undefined && t.liveStatus !== 'SCHEDULED';
+                      const hasDelayBadge = (delayVal !== null && delayVal !== undefined && t.liveStatus !== 'SCHEDULED') || arrivedBeforeTimeNoAct;
                       const delayColorCls = getDelayTextColorClass(delayVal);
+                      const delayBadgeCls = getDelayBadgeClasses(delayVal);
 
                       return (
                         <div
@@ -1661,14 +1698,22 @@ export default function StationExplorer() {
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <span className="text-[11px] font-semibold text-slate-500 w-7">Arr</span>
                                       <span className="text-slate-400 font-medium">{schArr12}</span>
-                                      {(t.actualArrival || (delayVal > 0 && effArr12 && effArr12 !== schArr12)) && (
+                                      {(t.actualArrival || arrivedBeforeTimeNoAct || (effArr12 && effArr12 !== schArr12)) && (
                                         <>
                                           <span className="text-slate-600">→</span>
-                                          <span className={`font-bold ${t.actualArrival ? 'text-slate-100' : 'text-amber-300'}`}>
+                                          <span className={`font-bold ${
+                                            delayVal != null && delayVal < 0
+                                              ? 'text-sky-300'
+                                              : delayVal != null && delayVal >= 120
+                                                ? 'text-rose-300'
+                                                : delayVal != null && delayVal > 0
+                                                  ? 'text-amber-300'
+                                                  : 'text-slate-100'
+                                          }`}>
                                             {effArr12}
                                           </span>
                                           <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                                            {t.actualArrival ? 'Act' : 'Exp'}
+                                            {t.actualArrival || arrivedBeforeTimeNoAct ? 'Act' : 'Exp'}
                                           </span>
                                         </>
                                       )}
@@ -1678,10 +1723,18 @@ export default function StationExplorer() {
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <span className="text-[11px] font-semibold text-slate-500 w-7">Dep</span>
                                       <span className="text-slate-400 font-medium">{schDep12}</span>
-                                      {(t.actualDeparture || (delayVal > 0 && effDep12 && effDep12 !== schDep12)) && (
+                                      {(t.actualDeparture || (effDep12 && effDep12 !== schDep12)) && (
                                         <>
                                           <span className="text-slate-600">→</span>
-                                          <span className={`font-bold ${t.actualDeparture ? 'text-slate-100' : 'text-amber-300'}`}>
+                                          <span className={`font-bold ${
+                                            delayVal != null && delayVal < 0
+                                              ? 'text-sky-300'
+                                              : delayVal != null && delayVal >= 120
+                                                ? 'text-rose-300'
+                                                : delayVal != null && delayVal > 0
+                                                  ? 'text-amber-300'
+                                                  : 'text-slate-100'
+                                          }`}>
                                             {effDep12}
                                           </span>
                                           <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
@@ -1701,10 +1754,10 @@ export default function StationExplorer() {
                                   }`}>
                                     {isDeparted ? 'Passed' : isPassHaltedUnexpected ? 'Halted' : delayVal > 0 ? 'Exp Pass' : 'Pass'}
                                   </span>
-                                  <span className="font-bold text-slate-100 text-sm">
+                                  <span className={`font-bold text-sm ${delayColorCls}`}>
                                     {effPass12}
                                   </span>
-                                  {(effPass12 !== schPass12 || delayVal > 0) && (
+                                  {(effPass12 !== schPass12 || (delayVal != null && delayVal !== 0)) && (
                                     <span className="text-[11px] text-slate-400">
                                       (Sch {schPass12})
                                     </span>
@@ -1714,14 +1767,12 @@ export default function StationExplorer() {
 
                               {hasDelayBadge && (
                                 <div className="pt-0.5">
-                                  <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded border ${
-                                    delayVal > 0
-                                      ? `bg-slate-900/90 border-slate-700/80 ${delayColorCls}`
-                                      : 'bg-emerald-950/35 text-emerald-400 border-emerald-800/40'
-                                  }`}>
+                                  <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded border ${delayBadgeCls}`}>
                                     {t.disruptionStatus === 'RESCHEDULED' && delayVal > 0
                                       ? formattedDelay.replace('Delayed by', 'Rescheduled by')
-                                      : formattedDelay}
+                                      : arrivedBeforeTimeNoAct && !t.actualArrival && (delayValRaw == null || delayValRaw >= 0)
+                                        ? `Arrived Before Time (${formatDelayInHours(Math.abs(delayVal || 1))} early)`
+                                        : formattedDelay}
                                   </span>
                                 </div>
                               )}

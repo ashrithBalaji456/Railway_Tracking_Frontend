@@ -21,7 +21,7 @@ import { getStationDisplayName } from '../utils/stationUtils';
 import { getStationCategory } from '../utils/stationClusters';
 import { searchHistoryService } from '../services/searchHistoryService';
 import { getStationGastronomyBadge, type StationDelicacy } from '../data/stationGastronomy';
-import { getDepartedWindowInfo, formatDelayDisplay, formatDelayInHours, formatDurationInHours, getDelayTextColorClass } from '../utils/liveStatusUtils';
+import { getDepartedWindowInfo, formatDelayDisplay, formatDelayInHours, formatDurationInHours, getDelayTextColorClass, getDelayBadgeClasses } from '../utils/liveStatusUtils';
 import { useModalBackGesture } from '../utils/modalBackGesture';
 import StationWakeUpAlarmModal, { type WakeUpAlarmConfig } from '../components/StationWakeUpAlarmModal';
 import multiAlarmManager from '../utils/multiAlarmManager';
@@ -5019,24 +5019,18 @@ export default function TrainDetails() {
                                 (() => {
                                   const effectiveHaltDelay = effectiveDelaysMap.get(s.stationCode?.toUpperCase()) ?? (liveStop.delayMinutes ?? 0);
                                   return (
-                                    <div className={`text-[10px] sm:text-xs font-bold ${
-                                      (effectiveHaltDelay > 0) ? 'text-amber-400' : 'text-emerald-400'
-                                    }`}>
-                                      Exp: {format12Hour(liveStop.expectedArrival || (s.arrivalTime && effectiveHaltDelay > 0 ? formatDelayedTime(s.arrivalTime, effectiveHaltDelay) : s.arrivalTime))}
+                                    <div className={`text-[10px] sm:text-xs font-bold ${getDelayTextColorClass(effectiveHaltDelay)}`}>
+                                      Exp: {format12Hour(liveStop.expectedArrival || (s.arrivalTime && effectiveHaltDelay !== 0 ? formatDelayedTime(s.arrivalTime, effectiveHaltDelay) : s.arrivalTime))}
                                     </div>
                                   );
                                 })()
                               ) : liveStop.actualArrival ? (
-                                <div className={`text-[10px] sm:text-xs font-bold ${
-                                  (liveStop.delayMinutes && liveStop.delayMinutes > 0) ? 'text-amber-400' : 'text-emerald-400'
-                                }`}>
+                                <div className={`text-[10px] sm:text-xs font-bold ${getDelayTextColorClass(liveStop.delayMinutes)}`}>
                                   Act: {format12Hour(liveStop.actualArrival)}
                                 </div>
                               ) : s.arrivalTime && liveStop.delayMinutes !== undefined && liveStop.delayMinutes !== null ? (
-                                <div className={`text-[9px] sm:text-[10px] font-bold ${
-                                  liveStop.delayMinutes > 0 ? 'text-amber-400' : 'text-emerald-400'
-                                }`}>
-                                  {liveStop.delayMinutes > 0 ? formatDelayedTime(s.arrivalTime, liveStop.delayMinutes) : 'On Time'}
+                                <div className={`text-[9px] sm:text-[10px] font-bold ${getDelayTextColorClass(liveStop.delayMinutes)}`}>
+                                  {liveStop.delayMinutes !== 0 ? formatDelayedTime(s.arrivalTime, liveStop.delayMinutes) : 'On Time'}
                                 </div>
                               ) : null}
                             </div>
@@ -5305,11 +5299,7 @@ export default function TrainDetails() {
                               })()
                             )}
                             {showLive && liveStop && liveStop.delayMinutes !== undefined && liveStop.delayMinutes !== null && !isStationCancelled && (
-                              <span className={`px-1.5 py-0.2 rounded text-[8px] sm:text-[9px] font-bold ${
-                                liveStop.delayMinutes > 0
-                                  ? 'bg-amber-950/50 text-amber-400 border border-amber-900/40'
-                                  : 'bg-emerald-950/40 text-emerald-400 border border-emerald-900/30'
-                              }`}>
+                              <span className={`px-1.5 py-0.2 rounded text-[8px] sm:text-[9px] font-bold border ${getDelayBadgeClasses(liveStop.delayMinutes)}`}>
                                 {formatDelayDisplay(liveStop.delayMinutes)}
                               </span>
                             )}
@@ -5332,13 +5322,11 @@ export default function TrainDetails() {
                           ) : showLive && liveStop ? (
                             <div className="mt-0.5 leading-none">
                               {liveStop.actualDeparture && isDeparted ? (
-                                <div className={`text-[10px] sm:text-xs font-bold ${
-                                  (liveStop.delayMinutes && liveStop.delayMinutes > 0) ? 'text-amber-400' : 'text-emerald-400'
-                                }`}>
+                                <div className={`text-[10px] sm:text-xs font-bold ${getDelayTextColorClass(liveStop.delayMinutes)}`}>
                                   Act: {format12Hour(liveStop.actualDeparture)}
                                 </div>
                               ) : (liveStop.expectedDeparture || (isAtStation && liveStop.actualDeparture) || s.departureTime) ? (
-                                <div className="text-[10px] sm:text-xs font-bold text-amber-400">
+                                <div className={`text-[10px] sm:text-xs font-bold ${getDelayTextColorClass(liveStop.delayMinutes ?? 1)}`}>
                                   Exp: {format12Hour(liveStop.expectedDeparture || (isAtStation ? liveStop.actualDeparture : null) || (s.departureTime && liveStop.delayMinutes !== undefined && liveStop.delayMinutes !== null ? formatDelayedTime(s.departureTime, liveStop.delayMinutes) : s.departureTime))}
                                 </div>
                               ) : null}
@@ -5659,25 +5647,19 @@ export default function TrainDetails() {
                                       }`}>
                                         {isPassDivertedSkipped ? 'Skipped (Diverted)' : 'Cancelled'}
                                       </div>
-                                    ) : showLive && (passLiveStop || passDelay > 0) ? (
+                                    ) : showLive && (passLiveStop || passDelay !== 0) ? (
                                       <div className="mt-0.5 leading-none">
                                         {passLiveStop?.actualArrival && !isPassPredicted && (isPassStopDeparted || isPassAtStation) ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
-                                            passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
-                                          }`}>
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${getDelayTextColorClass(passDelay)}`}>
                                             Act: {format12Hour(passLiveStop.actualArrival)}
                                           </div>
                                         ) : isPassStopDeparted && passStation.arrivalTime ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
-                                            passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
-                                          }`}>
-                                            Act: {passDelay > 0 ? formatDelayedTime(passStation.arrivalTime, passDelay) : format12Hour(passStation.arrivalTime)}
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${getDelayTextColorClass(passDelay)}`}>
+                                            Act: {passDelay !== 0 ? formatDelayedTime(passStation.arrivalTime, passDelay) : format12Hour(passStation.arrivalTime)}
                                           </div>
                                         ) : (isPassPredicted || isPassUpcoming) && (passLiveStop?.expectedArrival || passStation.arrivalTime) ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
-                                            passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
-                                          }`}>
-                                            Exp: {format12Hour(passLiveStop?.expectedArrival || (passDelay > 0 ? formatDelayedTime(passStation.arrivalTime, passDelay) : passStation.arrivalTime))}
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${getDelayTextColorClass(passDelay)}`}>
+                                            Exp: {format12Hour(passLiveStop?.expectedArrival || (passDelay !== 0 ? formatDelayedTime(passStation.arrivalTime, passDelay) : passStation.arrivalTime))}
                                           </div>
                                         ) : null}
                                       </div>
@@ -5775,11 +5757,7 @@ export default function TrainDetails() {
                                           )}
 
                                           {passDelay !== undefined && passDelay !== null && (
-                                            <span className={`px-1.5 py-0.2 rounded text-[7px] sm:text-[8px] font-bold ${
-                                              passDelay > 0
-                                                ? 'bg-amber-950/50 text-amber-400 border border-amber-900/40'
-                                                : 'bg-emerald-950/40 text-emerald-400 border border-emerald-900/30'
-                                            }`}>
+                                            <span className={`px-1.5 py-0.2 rounded text-[7px] sm:text-[8px] font-bold border ${getDelayBadgeClasses(passDelay)}`}>
                                               {formatDelayDisplay(passDelay)}
                                             </span>
                                           )}
@@ -5844,25 +5822,19 @@ export default function TrainDetails() {
                                       }`}>
                                         {isPassDivertedSkipped ? 'Skipped (Diverted)' : 'Cancelled'}
                                       </div>
-                                    ) : showLive && (passLiveStop || passDelay > 0) ? (
+                                    ) : showLive && (passLiveStop || passDelay !== 0) ? (
                                       <div className="mt-0.5 leading-none">
                                         {passLiveStop?.actualDeparture && !isPassPredicted && isPassStopDeparted ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
-                                            passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
-                                          }`}>
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${getDelayTextColorClass(passDelay)}`}>
                                             Act: {format12Hour(passLiveStop.actualDeparture)}
                                           </div>
                                         ) : isPassStopDeparted && passStation.departureTime ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
-                                            passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
-                                          }`}>
-                                            Act: {passDelay > 0 ? formatDelayedTime(passStation.departureTime, passDelay) : format12Hour(passStation.departureTime)}
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${getDelayTextColorClass(passDelay)}`}>
+                                            Act: {passDelay !== 0 ? formatDelayedTime(passStation.departureTime, passDelay) : format12Hour(passStation.departureTime)}
                                           </div>
                                         ) : (isPassPredicted || isPassUpcoming || isPassAtStation) && (passLiveStop?.expectedDeparture || passStation.departureTime) ? (
-                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${
-                                            passDelay > 0 ? 'text-amber-400' : 'text-emerald-400'
-                                          }`}>
-                                            Exp: {format12Hour(passLiveStop?.expectedDeparture || (passDelay > 0 ? formatDelayedTime(passStation.departureTime, passDelay) : passStation.departureTime))}
+                                          <div className={`text-[9px] sm:text-[10px] font-bold whitespace-nowrap ${getDelayTextColorClass(passDelay)}`}>
+                                            Exp: {format12Hour(passLiveStop?.expectedDeparture || (passDelay !== 0 ? formatDelayedTime(passStation.departureTime, passDelay) : passStation.departureTime))}
                                           </div>
                                         ) : null}
                                       </div>

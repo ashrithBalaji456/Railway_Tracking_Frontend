@@ -4438,6 +4438,12 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Replaced the stacked vertical `PF` box (`min-w-[46px]`) with a single-line compact `PF X` badge shown only when a platform number is present.
   - Removed noisy `Halts Here` / `🟢 STOP` badges on normal stopping trains and highlighted only non-stopping `Passes Through` cards (`border-sky-500/35`, sky badge) and `PASSED` pass-through statuses (`indigo-500/20` badge in `renderLiveStatusBadge` and Row 4), alongside `12h AM/PM` timings on Station Timetable.
 
+### 26.26. Before-Time / Early Arrival Semantics & Non-Green Delay Palette (`liveStatusUtils`, `StationExplorer`, `TrainDetails`)
+- **Unified Timing Semantics (`liveStatusUtils.ts` `computeClockDiffMins`, `getDelayTextColorClass`, `getDelayBadgeClasses`):**
+  - Added signed minute computation (`computeClockDiffMins`) and unified badge/text color helpers with **zero green timing/delay pills**: red (`>= 2h` delayed), yellow/amber (`< 2h` delayed), calm sky (`< 0` early / before-time, formatted `Early Xh Ym` / `Before Time (Xh Ym early)`), and neutral slate (`On Time`).
+- **Live Board & Timetable (`StationExplorer.tsx`, `TrainDetails.tsx`):**
+  - Derived early arrival even when `delayMinutes === 0`/`null` by comparing `actualArrival`/`expectedArrival` (or live `AT_STATION`/`ARRIVED` IST clock) against `scheduledArrival`, rendering actual arrival time (`→ HH:MM PM Act`) and non-green status/timing indicators consistently across Live Board, Timetable, and Train Timeline rows.
+
 
 
 

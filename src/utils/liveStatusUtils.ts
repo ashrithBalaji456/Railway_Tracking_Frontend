@@ -117,12 +117,16 @@ export function formatTimeForDisplay(tStr?: string | null): string {
 
 /**
  * Formats train delay strictly in hours + minutes:
- * - <= 0 or null -> 'On Time'
- * - > 0 -> '+0h 45m', '+18h 6m' (or '+18h 0m')
+ * - < 0 -> 'Early 0h 5m'
+ * - 0 or null -> 'On Time'
+ * - > 0 -> '+0h 45m', '+18h 6m'
  */
 export function formatDelayDisplay(minutes?: number | null): string {
-  if (minutes == null || !Number.isFinite(Number(minutes)) || Number(minutes) <= 0) return 'On Time';
-  return formatDelayInHours(minutes, { includeSign: true, zeroText: 'On Time' });
+  if (minutes == null || !Number.isFinite(Number(minutes))) return 'On Time';
+  const rounded = Math.round(Number(minutes));
+  if (rounded === 0) return 'On Time';
+  if (rounded < 0) return `Early ${formatDelayInHours(Math.abs(rounded), { zeroText: '0h 0m' })}`;
+  return formatDelayInHours(rounded, { includeSign: true, zeroText: 'On Time' });
 }
 
 /**
@@ -134,7 +138,13 @@ export function formatDelayInHours(
 ): string {
   if (minutes == null || !Number.isFinite(Number(minutes))) return 'No Data';
   const rounded = Math.round(Number(minutes));
-  if (rounded <= 0) return options?.zeroText ?? '0h 0m (On Time)';
+  if (rounded === 0) return options?.zeroText ?? '0h 0m (On Time)';
+  if (rounded < 0) {
+    const abs = Math.abs(rounded);
+    const hrs = Math.floor(abs / 60);
+    const remMins = abs % 60;
+    return `-${hrs}h ${remMins}m`;
+  }
   const hrs = Math.floor(rounded / 60);
   const remMins = rounded % 60;
   const sign = options?.includeSign ? '+' : '';
@@ -154,14 +164,51 @@ export function formatDurationInHours(minutes?: number | null, options?: { zeroT
 }
 
 /**
- * Returns semantic Tailwind text color class for delay values.
- * Never returns green for positive delay!
+ * Returns signed minute difference (actual - scheduled), wrapped into [-720, 720].
+ * Negative means early (before time), positive means delayed.
+ */
+export function computeClockDiffMins(scheduledStr?: string | null, compareStr?: string | null): number | null {
+  if (!scheduledStr || !compareStr) return null;
+  const parseMins = (val: string): number | null => {
+    const clean = formatTimeForDisplay(val);
+    const m = clean.match(/^(\d{1,2}):(\d{2})/);
+    if (!m) return null;
+    const h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    return Number.isNaN(h) || Number.isNaN(min) ? null : h * 60 + min;
+  };
+  const sch = parseMins(scheduledStr);
+  const cmp = parseMins(compareStr);
+  if (sch == null || cmp == null) return null;
+  let diff = cmp - sch;
+  if (diff > 720) diff -= 1440;
+  if (diff < -720) diff += 1440;
+  return diff;
+}
+
+/**
+ * Returns semantic Tailwind text color class for timing & delay values.
+ * Never renders green text: red for heavy delays (>= 2h), yellow/amber for delays (< 2h),
+ * sky for early/before-time arrivals, and neutral slate-white for on-time.
  */
 export function getDelayTextColorClass(delayMinutes?: number | null): string {
   const d = Number(delayMinutes ?? 0);
-  if (!Number.isFinite(d) || d <= 0) return 'text-emerald-400';
+  if (!Number.isFinite(d) || d === 0) return 'text-slate-200';
+  if (d < 0) return 'text-sky-300';
   if (d >= 120) return 'text-rose-400';
   return 'text-amber-400';
+}
+
+/**
+ * Returns semantic pill/badge styling (bg + text + border) for timing status pills.
+ * Never renders green pills for On Time or Early trains.
+ */
+export function getDelayBadgeClasses(delayMinutes?: number | null): string {
+  const d = Number(delayMinutes ?? 0);
+  if (!Number.isFinite(d) || d === 0) return 'bg-slate-900/90 text-slate-300 border-slate-700/80';
+  if (d < 0) return 'bg-sky-950/60 text-sky-300 border-sky-500/40';
+  if (d >= 120) return 'bg-rose-950/60 text-rose-300 border-rose-500/45';
+  return 'bg-amber-950/55 text-amber-300 border-amber-500/45';
 }
 
 /**
