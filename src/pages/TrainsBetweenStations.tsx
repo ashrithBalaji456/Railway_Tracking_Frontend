@@ -1135,14 +1135,14 @@ export default function TrainsBetweenStations() {
       {!loading && searched && (
         <>
           {sortedTrains.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="px-2 sm:px-0 grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
               {sortedTrains.map((t: any, idx: number) => {
                 // If this is a connecting route (1 transfer)
                 if (t.direct === false) {
                   return (
                     <div
                       key={idx}
-                      className="bg-[#0c1322] border border-purple-500/30 hover:border-purple-500/60 rounded-xl p-4 sm:p-5 space-y-3.5 transition shadow-lg flex flex-col justify-between"
+                      className="bg-[#0e172a] border border-purple-500/40 hover:border-purple-400/70 rounded-xl p-4 sm:p-5 space-y-3.5 transition shadow-lg ring-1 ring-white/[0.04] flex flex-col justify-between"
                     >
                       <div className="space-y-3">
                         {/* Top Row: Transfer header & Total Distance */}
@@ -1291,7 +1291,7 @@ export default function TrainsBetweenStations() {
                 return (
                   <div
                     key={idx}
-                    className="bg-[#0c1322] border border-slate-800/90 hover:border-blue-500/40 rounded-xl p-4 sm:p-5 space-y-3.5 transition shadow-lg flex flex-col justify-between"
+                    className="bg-[#0e172a] border border-slate-700/85 hover:border-blue-500/50 rounded-xl p-4 sm:p-5 space-y-3.5 transition shadow-lg ring-1 ring-white/[0.04] flex flex-col justify-between"
                   >
                     <div>
                       {/* Top Row: Train Number, Name, Category Badge */}

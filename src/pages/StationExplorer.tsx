@@ -710,19 +710,27 @@ export default function StationExplorer() {
     let norm = (s || '').toUpperCase().replace('_', ' ');
     const isDepartedStatus = norm === 'DEPARTED';
 
-    // Check confirmed actual departure for 20-minute recently departed window
+    // Check confirmed actual departure for 20-minute recently departed / passed window
     if (isDepartedStatus && actDep && typeof actDep === 'string' && actDep.trim() !== '') {
       const depWindow = getDepartedWindowInfo(actDep, 20);
+      if (isPassThrough) {
+        return (
+          <span className="inline-flex items-center text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-400/50 uppercase tracking-wide shadow-sm">
+            <Check className="h-3 w-3 mr-1 text-indigo-300" />
+            PASSED{depWindow.isWithinWindow && depWindow.formattedElapsed ? ` • ${depWindow.formattedElapsed}` : ''}
+          </span>
+        );
+      }
       if (depWindow.isWithinWindow) {
         return (
-          <span className="inline-flex items-center text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-500/60 uppercase tracking-wide shadow-sm shadow-red-950/50">
+          <span className="inline-flex items-center text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-red-950/75 text-red-300 border border-red-500/50 uppercase tracking-wide">
             <span className="h-1.5 w-1.5 rounded-full bg-red-500 mr-1.5 animate-pulse"></span>
             DEPARTED{depWindow.formattedElapsed ? ` • ${depWindow.formattedElapsed}` : ''}
           </span>
         );
       }
       return (
-        <span className="inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-900/80 text-slate-400 border border-slate-700/60 uppercase tracking-wide">
+        <span className="inline-flex items-center text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-900/80 text-slate-400 border border-slate-700/60 uppercase tracking-wide">
           <Check className="h-3 w-3 mr-1 text-slate-400" />
           DEPARTED
         </span>
@@ -755,8 +763,16 @@ export default function StationExplorer() {
       );
     }
     if (norm === 'DEPARTED') {
+      if (isPassThrough) {
+        return (
+          <span className="inline-flex items-center text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-400/50 uppercase tracking-wide shadow-sm">
+            <Check className="h-3 w-3 mr-1 text-indigo-300" />
+            PASSED
+          </span>
+        );
+      }
       return (
-        <span className="inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-900/80 text-slate-400 border border-slate-700/60 uppercase tracking-wide">
+        <span className="inline-flex items-center text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-900/80 text-slate-400 border border-slate-700/60 uppercase tracking-wide">
           <Check className="h-3 w-3 mr-1 text-slate-400" />
           DEPARTED
         </span>
@@ -1215,9 +1231,16 @@ export default function StationExplorer() {
                     <p>Loading train board...</p>
                   </div>
                 ) : filteredTrains.length > 0 ? (
-                  <div className="divide-y divide-slate-800/60">
+                  <div className="p-2.5 sm:p-4 space-y-3 bg-slate-950/60">
                     {filteredTrains.map((t, index) => (
-                      <div key={`${t.trainNumber || 'train'}-${index}`} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-850/40 transition-colors">
+                      <div
+                        key={`${t.trainNumber || 'train'}-${index}`}
+                        className={`rounded-xl p-3.5 sm:p-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 transition-all shadow-md ring-1 ring-white/[0.04] border ${
+                          !t.isHalt
+                            ? 'bg-slate-900/95 border-sky-500/35 hover:border-sky-400/60'
+                            : 'bg-slate-900/90 border-slate-700/80 hover:border-slate-600'
+                        }`}
+                      >
                         {/* Train Info */}
                         <div className="space-y-1.5">
                           <div className="flex items-center flex-wrap gap-2">
@@ -1268,15 +1291,15 @@ export default function StationExplorer() {
                                 {t.isHalt ? (
                                   <>
                                     {t.scheduledArrival && t.scheduledDeparture ? (
-                                      <>Arr: <span className="font-semibold text-slate-200">{t.scheduledArrival?.substring(0, 5)}</span> | Dep: <span className="font-semibold text-slate-200">{t.scheduledDeparture?.substring(0, 5)}</span></>
+                                      <>Arr: <span className="font-semibold text-slate-200">{formatClock12hWithDelay(t.scheduledArrival, 0)}</span> | Dep: <span className="font-semibold text-slate-200">{formatClock12hWithDelay(t.scheduledDeparture, 0)}</span></>
                                     ) : t.scheduledDeparture ? (
-                                      <>Dep: <span className="font-semibold text-slate-200">{t.scheduledDeparture?.substring(0, 5)}</span> <span className="text-emerald-400 text-xs font-semibold">(Originates)</span></>
+                                      <>Dep: <span className="font-semibold text-slate-200">{formatClock12hWithDelay(t.scheduledDeparture, 0)}</span> <span className="text-slate-300 text-xs font-semibold">(Originates)</span></>
                                     ) : (
-                                      <>Arr: <span className="font-semibold text-slate-200">{t.scheduledArrival?.substring(0, 5)}</span> <span className="text-emerald-400 text-xs font-semibold">(Terminates)</span></>
+                                      <>Arr: <span className="font-semibold text-slate-200">{formatClock12hWithDelay(t.scheduledArrival, 0)}</span> <span className="text-slate-300 text-xs font-semibold">(Terminates)</span></>
                                     )}
                                   </>
                                 ) : (
-                                  <>Scheduled Passage: <span className="font-semibold text-slate-200">{t.scheduledArrival?.substring(0, 5) || t.scheduledDeparture?.substring(0, 5)}</span></>
+                                  <>Scheduled Pass: <span className="font-semibold text-sky-200">{formatClock12hWithDelay(t.scheduledArrival || t.scheduledDeparture, 0)}</span></>
                                 )}
                               </span>
                             </div>
@@ -1289,15 +1312,11 @@ export default function StationExplorer() {
                             )}
                           </div>
 
-                          {/* STOP / PASS badge */}
+                          {/* Highlight ONLY Passes Through; keep stopping trains clean */}
                           <div className="flex items-center space-x-3">
-                            {t.isHalt ? (
-                              <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-950/60 border border-emerald-800/40 text-emerald-400 uppercase tracking-wide">
-                                🟢 STOP
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-indigo-950/60 border border-indigo-800/40 text-indigo-400 uppercase tracking-wide">
-                                🔵 NON-STOP
+                            {!t.isHalt && (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-extrabold bg-sky-500/15 border border-sky-400/45 text-sky-300 uppercase tracking-wide">
+                                Passes Through
                               </span>
                             )}
 
@@ -1468,7 +1487,7 @@ export default function StationExplorer() {
                     </button>
                   </div>
                 ) : liveData && liveData.trains && liveData.trains.length > 0 ? (
-                  <div className="divide-y divide-slate-800/70">
+                  <div className="p-2.5 sm:p-4 space-y-3 bg-slate-950/60">
                     {liveData.trains
                       .filter((t: any) => showDepartedOnLive || t.liveStatus !== 'DEPARTED')
                       .map((t: any, idx: number) => {
@@ -1552,12 +1571,12 @@ export default function StationExplorer() {
                             }
                           }}
                           title={`Track live route & status for Train ${t.trainNumber}`}
-                          className={`group px-3.5 py-3.5 sm:p-4.5 cursor-pointer transition-colors animate-fade-in border-l-2 ${
+                          className={`group rounded-xl px-3.5 py-3.5 sm:p-4.5 cursor-pointer transition-all animate-fade-in border shadow-md ring-1 ring-white/[0.04] ${
                             isFullCancelled
-                              ? 'border-l-rose-500/80 bg-rose-950/10 hover:bg-rose-950/20'
-                              : isStopping
-                              ? 'border-l-slate-700/70 hover:bg-slate-800/35'
-                              : 'border-l-slate-800/60 bg-slate-950/25 hover:bg-slate-800/30'
+                              ? 'border-rose-500/50 bg-rose-950/15 hover:bg-rose-950/25'
+                              : !isStopping
+                              ? 'border-sky-500/35 bg-slate-900/95 hover:border-sky-400/60'
+                              : 'border-slate-700/80 bg-slate-900/90 hover:border-slate-600'
                           }`}
                         >
                           {/* Row 1: Identity, Rake Type, Train Class & Tap Affordance */}
@@ -1598,21 +1617,17 @@ export default function StationExplorer() {
                             <ChevronRight className="h-4 w-4 text-slate-600 group-hover:text-slate-300 group-hover:translate-x-0.5 transition-all shrink-0 mt-1" />
                           </div>
 
-                          {/* Row 3: Halt Type, Live Status & Disruption Badges */}
+                          {/* Row 3: Highlight ONLY Passes Through / Halted Non-Stop / Passed + Live Status & Disruptions */}
                           <div className="mt-2.5 flex items-center flex-wrap gap-1.5">
-                            {isStopping ? (
-                              <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-800/90 text-slate-200 border border-slate-700/80">
-                                Halts Here
-                              </span>
-                            ) : isPassHaltedUnexpected ? (
-                              <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-500/40">
+                            {isPassHaltedUnexpected ? (
+                              <span className="inline-flex items-center text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/50">
                                 Halted (Non-Stop)
                               </span>
-                            ) : (
-                              <span className="inline-flex items-center text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-900/80 text-slate-400 border border-slate-800">
+                            ) : !isStopping ? (
+                              <span className="inline-flex items-center text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/45">
                                 Passes Through
                               </span>
-                            )}
+                            ) : null}
 
                             {renderLiveStatusBadge(t)}
 
@@ -1679,7 +1694,11 @@ export default function StationExplorer() {
                                 </div>
                               ) : (
                                 <div className="flex items-center gap-2 flex-wrap text-xs">
-                                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                                  <span className={`text-[11px] font-bold uppercase tracking-wide ${
+                                    isDeparted
+                                      ? 'px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-400/45'
+                                      : 'text-sky-300'
+                                  }`}>
                                     {isDeparted ? 'Passed' : isPassHaltedUnexpected ? 'Halted' : delayVal > 0 ? 'Exp Pass' : 'Pass'}
                                   </span>
                                   <span className="font-bold text-slate-100 text-sm">
@@ -1724,23 +1743,12 @@ export default function StationExplorer() {
                                 </button>
                               )}
 
-                              {isStopping ? (
-                                <div className={`text-center px-2.5 py-1 rounded-lg border min-w-[46px] ${
-                                  t.platform && t.platform !== '—' && t.platform.trim() !== ''
-                                    ? 'bg-slate-950 border-slate-700/80'
-                                    : 'bg-slate-950/40 border-slate-800/60 opacity-60'
-                                }`}>
-                                  <span className="block text-[9px] text-slate-500 font-bold uppercase tracking-wider">PF</span>
-                                  <span className="block font-black text-slate-100 text-sm leading-tight">
-                                    {t.platform && t.platform !== '—' && t.platform.trim() !== '' ? t.platform : '—'}
-                                  </span>
-                                </div>
-                              ) : (t.platform && t.platform !== '—' && t.platform.trim() !== '') ? (
-                                <div className="text-center bg-slate-950/80 border border-slate-800 px-2.5 py-1 rounded-lg min-w-[46px]">
-                                  <span className="block text-[9px] text-slate-500 font-bold uppercase tracking-wider">PF</span>
-                                  <span className="block font-bold text-slate-300 text-sm leading-tight">{t.platform}</span>
-                                </div>
-                              ) : null}
+                              {t.platform && t.platform !== '—' && t.platform.trim() !== '' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-700/80 bg-slate-950/90 text-[11px]">
+                                  <span className="text-slate-400 font-semibold">PF</span>
+                                  <span className="text-slate-100 font-extrabold">{t.platform}</span>
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>

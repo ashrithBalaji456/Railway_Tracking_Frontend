@@ -4431,6 +4431,13 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Added ISO-date support, `stationDayMap` day-delta arithmetic, and a `> 130 km/h` speed sanity guard inside `computeSegmentTravelProgress` so `>12h` and `>24h` non-stop legs calculate exact elapsed progress cleanly across midnights.
   - When a non-stopping block (`PASS_BLOCK`) is collapsed (`!isExpanded`), departed upstream halts automatically hand off icon ownership (`handoffToCollapsedPassBlock` / `prevHaltIsDeparted`) so the train icon renders along the collapsed dashed track at its exact `0..100%` km progress (`Train here • XX%`) between the two commercial halts via `gpsSnap.interpolatedDistanceKm`, `liveStatus.currentDistanceKm`, passing-station progress, or halt-to-halt travel progress.
 
+### 26.25. Distinct Spaced Train Cards, Inline PF Pills & Pass-Through-Only Highlighting (`StationExplorer`, `TrainsBetweenStations`)
+- **Separated Card Containers (`StationExplorer.tsx`, `TrainsBetweenStations.tsx`):**
+  - Replaced flat `divide-y` lists on both Station Timetable and Live Station Board with spaced `space-y-3` standalone `rounded-xl` cards (`border` + `ring-1 ring-white/[0.04]` + `shadow-md`) so adjacent trains never visually blend together, and added `px-2 sm:px-0`, `gap-4 sm:gap-5`, and `bg-[#0e172a] border-slate-700/85` separation on Trains Between Stations.
+- **Compact Inline `PF` Pill & `Passes Through` / `PASSED` Focus (`StationExplorer.tsx`):**
+  - Replaced the stacked vertical `PF` box (`min-w-[46px]`) with a single-line compact `PF X` badge shown only when a platform number is present.
+  - Removed noisy `Halts Here` / `🟢 STOP` badges on normal stopping trains and highlighted only non-stopping `Passes Through` cards (`border-sky-500/35`, sky badge) and `PASSED` pass-through statuses (`indigo-500/20` badge in `renderLiveStatusBadge` and Row 4), alongside `12h AM/PM` timings on Station Timetable.
+
 
 
 
