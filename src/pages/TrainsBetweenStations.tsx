@@ -11,7 +11,7 @@ import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleM
 import NearbyStationsPanel from '../components/NearbyStationsPanel';
 import RakeTypeBadge from '../components/RakeTypeBadge';
 import DisruptionBadge from '../components/DisruptionBadge';
-import { formatDurationInHours } from '../utils/liveStatusUtils';
+import { formatDurationInHours, formatCleanDisruptionMessage } from '../utils/liveStatusUtils';
 
 const BETWEEN_CACHE_TTL_MS = 10 * 60 * 1000;
 const betweenPlanCache = new Map<string, { trains: any[]; srcStation: any; dstStation: any; timestamp: number }>();
@@ -1191,8 +1191,8 @@ export default function TrainsBetweenStations() {
                             <span>{formatDistanceKm(t.firstLegDistanceKm)}</span>
                           </div>
                           {t.firstTrainDisruptionStatus && t.firstTrainDisruptionMessage && (
-                            <p className="text-[10px] font-medium text-rose-300/90 pt-0.5">
-                              {t.firstTrainDisruptionMessage}
+                            <p className="text-[10px] font-medium text-rose-300/90 pt-0.5 leading-snug">
+                              {formatCleanDisruptionMessage(t.firstTrainDisruptionMessage)}
                             </p>
                           )}
                         </div>
@@ -1238,8 +1238,8 @@ export default function TrainsBetweenStations() {
                             <span>{formatDistanceKm(t.secondLegDistanceKm)}</span>
                           </div>
                           {t.secondTrainDisruptionStatus && t.secondTrainDisruptionMessage && (
-                            <p className="text-[10px] font-medium text-rose-300/90 pt-0.5">
-                              {t.secondTrainDisruptionMessage}
+                            <p className="text-[10px] font-medium text-rose-300/90 pt-0.5 leading-snug">
+                              {formatCleanDisruptionMessage(t.secondTrainDisruptionMessage)}
                             </p>
                           )}
                         </div>
@@ -1306,8 +1306,8 @@ export default function TrainsBetweenStations() {
                             {translateName(t.firstTrainName, language)}
                           </h3>
                           {t.firstTrainDisruptionStatus && t.firstTrainDisruptionMessage && (
-                            <p className="text-[11px] font-medium text-rose-300/90 mt-1 line-clamp-2">
-                              {t.firstTrainDisruptionMessage}
+                            <p className="text-[11px] font-medium text-rose-300/90 mt-1 line-clamp-2 leading-snug">
+                              {formatCleanDisruptionMessage(t.firstTrainDisruptionMessage)}
                             </p>
                           )}
                         </div>

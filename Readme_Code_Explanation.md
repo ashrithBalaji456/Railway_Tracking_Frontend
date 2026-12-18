@@ -4444,6 +4444,13 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
 - **Live Board & Timetable (`StationExplorer.tsx`, `TrainDetails.tsx`):**
   - Derived early arrival even when `delayMinutes === 0`/`null` by comparing `actualArrival`/`expectedArrival` (or live `AT_STATION`/`ARRIVED` IST clock) against `scheduledArrival`, rendering actual arrival time (`→ HH:MM PM Act`) and non-green status/timing indicators consistently across Live Board, Timetable, and Train Timeline rows.
 
+### 26.27. Universal Temporary `New Destination` / `New Source` Timeline Injection & Clean NTES Notice Formatting
+- **Generic NTES Partial-Override Parser (`liveStatusUtils.ts` `parsePartialRouteOverride`, `formatCleanDisruptionMessage`):**
+  - Parses standard Indian Railways / NTES `New Destination: <Name>(<CODE>)(Non-Route Station)`, `New Source` / `New Origin`, and `Partially Cancelled from <X> to <Y>` phrasing across all zones without hardcoding station names.
+  - Formats robotic bracketed ALL-CAPS NTES advisories (partial cancellations, reschedules with `HH:MM hrs. late`, diversions) into clean Title Case station names + 12-hour `AM/PM` times + `Xh Ym` delays across `TrainDetails`, `StationExplorer`, `TrainsBetweenStations`, `LocalAndMetroPage`, and `DisruptionsPage`.
+- **Train Timeline & Banner Sync (`TrainDetails.tsx` `partialRouteOverride`, `effectiveTimelineStations`, `disruptionBannerText`):**
+  - Injects non-route alternate terminals/origins cleanly alongside cancelled cutoff endpoints (`New Destination` / `New Origin` chips, live position matching via `computeBaseBubble()`), keeping both the red banner and the timeline consistent across any short-terminated or short-originated train.
+
 
 
 

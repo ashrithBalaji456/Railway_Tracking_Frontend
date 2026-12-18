@@ -46,7 +46,7 @@ import { openGoogleMapsDirections, setCachedUserGps } from '../utils/googleMapsL
 import alarmAudioService from '../utils/alarmAudioService';
 import { sendPhoneNotification } from '../utils/nativeAlarmBridge';
 import DisruptionBadge from '../components/DisruptionBadge';
-import { formatDurationInHours } from '../utils/liveStatusUtils';
+import { formatDurationInHours, formatCleanDisruptionMessage } from '../utils/liveStatusUtils';
 
 interface SuburbanCityItem {
   city: string;
@@ -1366,8 +1366,8 @@ const LocalAndMetroPage: React.FC = () => {
                         </div>
                       )}
                       {tr.disruptionStatus && tr.disruptionMessage && (
-                        <div className="text-[10px] font-medium text-rose-300/90 mt-1 line-clamp-2">
-                          {tr.disruptionMessage}
+                        <div className="text-[10px] font-medium text-rose-300/90 mt-1 line-clamp-2 leading-snug">
+                          {formatCleanDisruptionMessage(tr.disruptionMessage)}
                         </div>
                       )}
                     </div>

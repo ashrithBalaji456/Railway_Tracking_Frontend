@@ -21,7 +21,7 @@ import { getStationDisplayName } from '../utils/stationUtils';
 import { getStationCategory } from '../utils/stationClusters';
 import { searchHistoryService } from '../services/searchHistoryService';
 import { getStationGastronomyBadge, type StationDelicacy } from '../data/stationGastronomy';
-import { getDepartedWindowInfo, formatDelayDisplay, formatDelayInHours, formatDurationInHours, getDelayTextColorClass, getDelayBadgeClasses } from '../utils/liveStatusUtils';
+import { getDepartedWindowInfo, formatDelayDisplay, formatDelayInHours, formatDurationInHours, getDelayTextColorClass, getDelayBadgeClasses, parsePartialRouteOverride, formatCleanDisruptionMessage } from '../utils/liveStatusUtils';
 import { useModalBackGesture } from '../utils/modalBackGesture';
 import StationWakeUpAlarmModal, { type WakeUpAlarmConfig } from '../components/StationWakeUpAlarmModal';
 import multiAlarmManager from '../utils/multiAlarmManager';
@@ -1144,6 +1144,20 @@ export default function TrainDetails() {
     };
   }, [dbDisruptionOnDate, liveStatus, passedDisruption, resolvedCabinCoords, route?.stations]);
 
+  const partialRouteOverride = useMemo(() => {
+    const msgParts: Array<string | undefined | null> = [
+      liveStatus?.disruptionMessage,
+      dbDisruptionOnDate?.message,
+      dbDisruptionOnDate?.description,
+      ...(Array.isArray(dbDisruptionOnDate?.exceptions) ? dbDisruptionOnDate.exceptions.map((e: any) => e?.message) : []),
+      passedDisruption?.message,
+      passedDisruption?.description,
+      ...(Array.isArray(passedDisruption?.exceptions) ? passedDisruption.exceptions.map((e: any) => e?.message) : []),
+    ];
+    const combined = msgParts.filter(Boolean).join(' | ');
+    return parsePartialRouteOverride(combined);
+  }, [dbDisruptionOnDate, liveStatus?.disruptionMessage, passedDisruption]);
+
   // One-time coordinate lookup when a diverted route boundary names an off-route cabin/bypass
   useEffect(() => {
     if (!divertedRouteInfo?.missingCabinToken || !divertedRouteInfo.missingCabinSide) return;
@@ -1295,6 +1309,13 @@ export default function TrainDetails() {
         const curUp = String(liveStatus.currentStationCode).toUpperCase();
         candidateCode = curUp;
         candidateIdx = routeIdxMap.get(curUp) ?? -1;
+        if (candidateIdx < 0) {
+          if (partialRouteOverride?.newDestination?.code && curUp === partialRouteOverride.newDestination.code) {
+            candidateIdx = stationsList.length;
+          } else if (partialRouteOverride?.newSource?.code && curUp === partialRouteOverride.newSource.code) {
+            candidateIdx = 0;
+          }
+        }
       }
 
       if (activeAtStationCode && (candidateCode == null || activeAtStationIdx >= candidateIdx)) {
@@ -1736,6 +1757,14 @@ export default function TrainDetails() {
 
         const startName = translateName(firstStation.stationName, language);
         const newSourceName = translateName(newSourceStation?.stationName || 'the next station', language);
+        if (partialRouteOverride?.newSource) {
+          const nsLabel = partialRouteOverride.newSource.code
+            ? `${partialRouteOverride.newSource.name} (${partialRouteOverride.newSource.code})`
+            : partialRouteOverride.newSource.name;
+          const cutFrom = partialRouteOverride.cancelledFrom?.name || startName;
+          const cutTo = partialRouteOverride.cancelledTo?.name || newSourceName;
+          return `Starts from ${nsLabel} (Temporary Origin) • Cancelled between ${cutFrom} and ${cutTo}.`;
+        }
 
         return `Cancelled between ${startName} and ${newSourceName}. Train starts from ${newSourceName}.`;
       }
@@ -1757,6 +1786,18 @@ export default function TrainDetails() {
         }
         const termName = translateName(newTerminus?.stationName || firstSkippedInTail.stationName, language);
         const endName = translateName(lastStation.stationName, language);
+        if (partialRouteOverride?.newDestination) {
+          const ndLabel = partialRouteOverride.newDestination.code
+            ? `${partialRouteOverride.newDestination.name} (${partialRouteOverride.newDestination.code})`
+            : partialRouteOverride.newDestination.name;
+          const cutFrom = partialRouteOverride.cancelledFrom
+            ? (partialRouteOverride.cancelledFrom.code ? `${partialRouteOverride.cancelledFrom.name} (${partialRouteOverride.cancelledFrom.code})` : partialRouteOverride.cancelledFrom.name)
+            : termName;
+          const cutTo = partialRouteOverride.cancelledTo
+            ? (partialRouteOverride.cancelledTo.code ? `${partialRouteOverride.cancelledTo.name} (${partialRouteOverride.cancelledTo.code})` : partialRouteOverride.cancelledTo.name)
+            : endName;
+          return `Ends at ${ndLabel} (Temporary Terminal) • Cancelled between ${cutFrom} and ${cutTo}.`;
+        }
         return `Train ends at ${termName}. Cancelled between ${termName} and ${endName}.`;
       }
 
@@ -1771,10 +1812,7 @@ export default function TrainDetails() {
     }
 
     if (liveStatus?.disruptionMessage) {
-      return liveStatus.disruptionMessage
-        .replace(/\[|\]/g, '')
-        .replace(/short[- ]terminated/gi, 'ends early')
-        .replace(/short[- ]originated/gi, 'starts late');
+      return formatCleanDisruptionMessage(liveStatus.disruptionMessage);
     }
     if (liveStatus?.isDiverted) {
       return 'Train is taking a different route today.';
@@ -1795,10 +1833,11 @@ export default function TrainDetails() {
 
     if (activeDateDisruption) {
       const rawType = (activeDateDisruption.primaryType || activeDateDisruption.status || activeDateDisruption.type || 'DISRUPTED').toUpperCase();
-      const baseMsg =
+      const rawMsgText =
         activeDateDisruption.message ||
         activeDateDisruption.description ||
         `Service status: ${activeDateDisruption.primaryType || activeDateDisruption.status || 'Disrupted'}`;
+      const baseMsg = formatCleanDisruptionMessage(rawMsgText) || rawMsgText;
       const dateTag = activeDateDisruption.startDate || selectedJourneyDate;
       if (rawType.includes('CANCEL') && !rawType.includes('PARTIAL')) {
         return `${dateTag ? `[${dateTag}] ` : ''}Cancelled: ${baseMsg}`;
@@ -1807,7 +1846,7 @@ export default function TrainDetails() {
         return `${dateTag ? `[${dateTag}] ` : ''}Diverted: ${baseMsg}`;
       }
       if (rawType.includes('RESCHED')) {
-        return `${dateTag ? `[${dateTag}] ` : ''}Rescheduled: ${baseMsg}`;
+        return `${dateTag ? `[${dateTag}] ` : ''}${baseMsg.toUpperCase().startsWith('RESCHED') ? baseMsg : `Rescheduled: ${baseMsg}`}`;
       }
       return `${dateTag ? `[${dateTag}] ` : ''}${baseMsg}`;
     }
@@ -3262,73 +3301,131 @@ export default function TrainDetails() {
 
   const effectiveTimelineStations = useMemo(() => {
     if (!route?.stations?.length) return [];
-    if (!showDivertedRoute || !divertedRouteInfo) return route.stations;
 
-    const { fromIdx, toIdx, viaList } = divertedRouteInfo;
-    if (fromIdx < 0 || toIdx <= fromIdx) {
-      return route.stations;
+    let baseStations = route.stations;
+    if (showDivertedRoute && divertedRouteInfo) {
+      const { fromIdx, toIdx, viaList } = divertedRouteInfo;
+      if (fromIdx >= 0 && toIdx > fromIdx) {
+        const head = route.stations.slice(0, fromIdx + 1);
+        const tail = route.stations.slice(toIdx);
+        const bypassedHaltsCount = route.stations.slice(fromIdx + 1, toIdx).filter((s: any) => s?.isHalt).length;
+        const bypassedTotalCount = Math.max(0, toIdx - fromIdx - 1);
+
+        const bypassSummaryMarker = {
+          sequenceNumber: 8999,
+          stationCode: 'BYPASS',
+          stationName: `Bypassed Normal Route (${bypassedHaltsCount} halt${bypassedHaltsCount === 1 ? '' : 's'}, ${bypassedTotalCount} total stops skipped)`,
+          isHalt: true,
+          haltMinutes: 0,
+          isDivertedPlaceholder: true,
+          isBypassedBanner: true,
+          distance: null,
+        };
+
+        const replacementStops =
+          viaList.length > 0
+            ? [
+                bypassSummaryMarker,
+                ...viaList.map((v, idx) => {
+                  const ls = liveStopByCode.get(String(v.stationCode || '').toUpperCase());
+                  const explicitDivertedHalt = Boolean(ls?.isHalt);
+                  const localCat = getStationCategory(String(v.stationCode || ''));
+                  const stationLabel = String(v.stationName || ls?.stationName || '');
+                  const isMajorDivertedJunction = Boolean(
+                    (localCat && (localCat === 'NSG1' || localCat === 'NSG2' || localCat === 'NSG3')) ||
+                    /\b(jn|junction|terminal|central|cantt)\b/i.test(stationLabel)
+                  );
+                  const keepExpandedInDivertedTimeline = explicitDivertedHalt || isMajorDivertedJunction;
+                  return {
+                    sequenceNumber: 9000 + idx,
+                    stationCode: v.stationCode,
+                    stationName: v.stationName,
+                    isHalt: keepExpandedInDivertedTimeline,
+                    isDivertedExplicitHalt: explicitDivertedHalt,
+                    isDivertedMajorJunction: isMajorDivertedJunction,
+                    haltMinutes: 0,
+                    isDivertedReplacement: true,
+                    arrivalTime: ls?.scheduledArrival || null,
+                    departureTime: ls?.scheduledDeparture || null,
+                    distance: ls?.distance ?? null,
+                  };
+                }),
+              ]
+            : [
+                {
+                  sequenceNumber: 9000,
+                  stationCode: 'DIVERT',
+                  stationName: `Diverted between ${divertedRouteInfo.fromLabel} and ${divertedRouteInfo.toLabel} (${bypassedTotalCount} stops skipped)`,
+                  isHalt: true,
+                  haltMinutes: 0,
+                  isDivertedPlaceholder: true,
+                  isBypassedBanner: true,
+                  distance: null,
+                },
+              ];
+
+        baseStations = [...head, ...replacementStops, ...tail];
+      }
     }
 
-    const head = route.stations.slice(0, fromIdx + 1);
-    const tail = route.stations.slice(toIdx);
-    const bypassedHaltsCount = route.stations.slice(fromIdx + 1, toIdx).filter((s: any) => s?.isHalt).length;
-    const bypassedTotalCount = Math.max(0, toIdx - fromIdx - 1);
+    // Inject temporary New Source / New Destination (Non-Route Station) for partially cancelled trains
+    if (partialRouteOverride && (partialRouteOverride.newSource || partialRouteOverride.newDestination) && baseStations.length > 0) {
+      const result = [...baseStations];
+      const hasStationActive = (code?: string | null) => {
+        if (!code) return false;
+        const up = code.toUpperCase();
+        return result.some((st: any) => String(st?.stationCode || '').toUpperCase() === up && !skippedStationCodeSet.has(up));
+      };
 
-    const bypassSummaryMarker = {
-      sequenceNumber: 8999,
-      stationCode: 'BYPASS',
-      stationName: `Bypassed Normal Route (${bypassedHaltsCount} halt${bypassedHaltsCount === 1 ? '' : 's'}, ${bypassedTotalCount} total stops skipped)`,
-      isHalt: true,
-      haltMinutes: 0,
-      isDivertedPlaceholder: true,
-      isBypassedBanner: true,
-      distance: null,
-    };
+      if (partialRouteOverride.newSource && !hasStationActive(partialRouteOverride.newSource.code)) {
+        const ns = partialRouteOverride.newSource;
+        const nsLive = ns.code ? liveStopByCode.get(ns.code.toUpperCase()) : undefined;
+        let insertOrigIdx = 0;
+        while (insertOrigIdx < result.length && skippedStationCodeSet.has(String(result[insertOrigIdx]?.stationCode || '').toUpperCase())) {
+          insertOrigIdx++;
+        }
+        result.splice(insertOrigIdx, 0, {
+          sequenceNumber: 9801,
+          stationCode: ns.code || 'ALT_ORIG',
+          stationName: ns.name,
+          isHalt: true,
+          haltMinutes: 0,
+          isPartialOverrideTerminal: true,
+          partialOverrideKind: 'NEW_SOURCE',
+          isNonRouteTerminal: ns.isNonRoute,
+          arrivalTime: null,
+          departureTime: nsLive?.scheduledDeparture || null,
+          distance: nsLive?.distance ?? null,
+        });
+      }
 
-    const replacementStops =
-      viaList.length > 0
-        ? [
-            bypassSummaryMarker,
-            ...viaList.map((v, idx) => {
-              const ls = liveStopByCode.get(String(v.stationCode || '').toUpperCase());
-              const explicitDivertedHalt = Boolean(ls?.isHalt);
-              const localCat = getStationCategory(String(v.stationCode || ''));
-              const stationLabel = String(v.stationName || ls?.stationName || '');
-              const isMajorDivertedJunction = Boolean(
-                (localCat && (localCat === 'NSG1' || localCat === 'NSG2' || localCat === 'NSG3')) ||
-                /\b(jn|junction|terminal|central|cantt)\b/i.test(stationLabel)
-              );
-              const keepExpandedInDivertedTimeline = explicitDivertedHalt || isMajorDivertedJunction;
-              return {
-                sequenceNumber: 9000 + idx,
-                stationCode: v.stationCode,
-                stationName: v.stationName,
-                isHalt: keepExpandedInDivertedTimeline,
-                isDivertedExplicitHalt: explicitDivertedHalt,
-                isDivertedMajorJunction: isMajorDivertedJunction,
-                haltMinutes: 0,
-                isDivertedReplacement: true,
-                arrivalTime: ls?.scheduledArrival || null,
-                departureTime: ls?.scheduledDeparture || null,
-                distance: ls?.distance ?? null,
-              };
-            }),
-          ]
-        : [
-            {
-              sequenceNumber: 9000,
-              stationCode: 'DIVERT',
-              stationName: `Diverted between ${divertedRouteInfo.fromLabel} and ${divertedRouteInfo.toLabel} (${bypassedTotalCount} stops skipped)`,
-              isHalt: true,
-              haltMinutes: 0,
-              isDivertedPlaceholder: true,
-              isBypassedBanner: true,
-              distance: null,
-            },
-          ];
+      if (partialRouteOverride.newDestination && !hasStationActive(partialRouteOverride.newDestination.code)) {
+        const nd = partialRouteOverride.newDestination;
+        const ndLive = nd.code ? liveStopByCode.get(nd.code.toUpperCase()) : undefined;
+        let insertDestIdx = result.length;
+        while (insertDestIdx > 0 && skippedStationCodeSet.has(String(result[insertDestIdx - 1]?.stationCode || '').toUpperCase())) {
+          insertDestIdx--;
+        }
+        result.splice(insertDestIdx, 0, {
+          sequenceNumber: 9899,
+          stationCode: nd.code || 'ALT_DEST',
+          stationName: nd.name,
+          isHalt: true,
+          haltMinutes: 0,
+          isPartialOverrideTerminal: true,
+          partialOverrideKind: 'NEW_DESTINATION',
+          isNonRouteTerminal: nd.isNonRoute,
+          arrivalTime: ndLive?.scheduledArrival || null,
+          departureTime: null,
+          distance: ndLive?.distance ?? null,
+        });
+      }
 
-    return [...head, ...replacementStops, ...tail];
-  }, [divertedRouteInfo, liveStopByCode, route?.stations, showDivertedRoute]);
+      return result;
+    }
+
+    return baseStations;
+  }, [divertedRouteInfo, liveStopByCode, partialRouteOverride, route?.stations, showDivertedRoute, skippedStationCodeSet]);
 
   const timelineItems = useMemo<TimelineItem[]>(() => {
     if (!effectiveTimelineStations || effectiveTimelineStations.length === 0) return [];
@@ -4917,12 +5014,14 @@ export default function TrainDetails() {
                       divertedRouteInfo?.skippedSeqSet?.has(Number(s.sequenceNumber))
                     );
                     const isStationCancelled = !!(
-                      isFullyCancelled ||
-                      isDivertedSkippedHalt ||
-                      liveStop?.status?.toLowerCase()?.includes('cancel') ||
-                      liveStop?.status?.toLowerCase()?.includes('skip') ||
-                      liveStop?.status?.toLowerCase()?.includes('divert') ||
-                      (haltCodeUpper && skippedStationCodeSet.has(haltCodeUpper))
+                      !s.isPartialOverrideTerminal && (
+                        isFullyCancelled ||
+                        isDivertedSkippedHalt ||
+                        liveStop?.status?.toLowerCase()?.includes('cancel') ||
+                        liveStop?.status?.toLowerCase()?.includes('skip') ||
+                        liveStop?.status?.toLowerCase()?.includes('divert') ||
+                        (haltCodeUpper && skippedStationCodeSet.has(haltCodeUpper))
+                      )
                     );
                     const isOriginYetToStartStop = originPreDepartureState.isYetToStart &&
                       originPreDepartureState.originCode === s.stationCode?.toUpperCase();
@@ -5166,6 +5265,11 @@ export default function TrainDetails() {
                                 )}
                               </>
                             )}
+                            {s.isPartialOverrideTerminal && (
+                              <span className="bg-amber-500/20 text-amber-200 border border-amber-400/50 text-[9px] font-extrabold px-1.5 py-0.2 rounded shadow-sm">
+                                {s.partialOverrideKind === 'NEW_SOURCE' ? 'New Origin' : 'New Destination'}
+                              </span>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-1 sm:gap-2 mt-0.5 text-[9px] sm:text-xs text-slate-400">
                             {(s.isDivertedReplacement || s.isDivertedPlaceholder) ? (
@@ -5174,6 +5278,15 @@ export default function TrainDetails() {
                               ) : !s.isBypassedBanner ? (
                                 <span className="font-semibold text-amber-300/80">Diverted Corridor</span>
                               ) : null
+                            ) : s.isPartialOverrideTerminal ? (
+                              s.distance !== undefined && s.distance !== null ? (
+                                <span className="font-semibold text-slate-400">{s.distance} km</span>
+                              ) : (
+                                <span className="font-semibold text-amber-300/85">
+                                  {s.partialOverrideKind === 'NEW_SOURCE' ? 'Temporary Origin' : 'Temporary Terminal'}
+                                  {s.isNonRouteTerminal ? ' (Non-Route)' : ''}
+                                </span>
+                              )
                             ) : (
                               <span className="font-semibold text-slate-400">
                                 {s.distance !== undefined && s.distance !== null ? `${s.distance} km` : `${s.sequenceNumber * 80} km`}

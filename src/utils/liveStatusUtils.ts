@@ -211,6 +211,163 @@ export function getDelayBadgeClasses(delayMinutes?: number | null): string {
   return 'bg-amber-950/55 text-amber-300 border-amber-500/45';
 }
 
+export interface PartialRouteStationRef {
+  name: string;
+  code: string | null;
+  isNonRoute: boolean;
+}
+
+export interface PartialRouteOverrideInfo {
+  newDestination?: PartialRouteStationRef | null;
+  newSource?: PartialRouteStationRef | null;
+  cancelledFrom?: { name: string; code: string | null } | null;
+  cancelledTo?: { name: string; code: string | null } | null;
+}
+
+const UPPER_ACRONYMS = new Set(['SMVT', 'MGR', 'CSMT', 'DR', 'LTT', 'KCG', 'NZM', 'ANVT', 'NDLS', 'BZA', 'MAS', 'ADI', 'ASV']);
+
+/**
+ * Formats ALL-CAPS NTES station names cleanly into Title Case while keeping acronyms/codes intact.
+ */
+export function formatStationTitleCase(raw?: string | null): string {
+  if (!raw) return '';
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned
+    .split(' ')
+    .map((word) => {
+      const pure = word.replace(/[^A-Za-z0-9]/g, '');
+      if (UPPER_ACRONYMS.has(pure.toUpperCase())) return word.toUpperCase();
+      if (/^(JN|JN\.|CANTT|CITY|ROAD|HALT|CABIN|CABBIN|SOUTH|NORTH|EAST|WEST|NEW|OLD)$/i.test(pure)) {
+        const mapped = pure.toUpperCase() === 'CABBIN' ? 'Cabin' : pure.charAt(0).toUpperCase() + pure.slice(1).toLowerCase();
+        return word.replace(pure, mapped);
+      }
+      if (word.length <= 1) return word.toUpperCase();
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
+function parseStationToken(rawToken?: string | null): PartialRouteStationRef | null {
+  if (!rawToken) return null;
+  let token = rawToken
+    .replace(/\[|\]/g, '')
+    .replace(/\.{2,}$/, '')
+    .trim();
+  if (!token) return null;
+
+  const isNonRoute = /\(Non[- ]?Route/i.test(token);
+  token = token.replace(/\(Non[- ]?Route[^)]*\)?/gi, '').trim();
+
+  const codeMatch = token.match(/\(([A-Z0-9]{1,6})\)/i);
+  const code = codeMatch ? codeMatch[1].toUpperCase() : null;
+  const rawName = token.replace(/\([^)]*\)/g, '').trim();
+  const name = formatStationTitleCase(rawName) || code || '';
+  if (!name) return null;
+  return { name, code, isNonRoute };
+}
+
+/**
+ * Parses Indian Railways / NTES partial-cancellation notices across all zones to extract
+ * temporary alternate New Destination or New Source stations (including non-route stations).
+ */
+export function parsePartialRouteOverride(rawMsg?: string | null): PartialRouteOverrideInfo | null {
+  if (!rawMsg) return null;
+  const clean = String(rawMsg).replace(/\[|\]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean) return null;
+
+  const destMatch = clean.match(
+    /\bNew\s+Destination\s*:?\s*([A-Z0-9 .,'&-]+?(?:\([A-Z0-9]{1,6}\))?(?:\s*\(Non[- ]?Route[^)]*\)?)?)(?=\s*\.\s|\s*\.$|\s*,\s*(?:New|Train|Partially|Short)|\s*\||$)/i
+  );
+  const srcMatch = clean.match(
+    /\bNew\s+(?:Source|Origin)\s*:?\s*([A-Z0-9 .,'&-]+?(?:\([A-Z0-9]{1,6}\))?(?:\s*\(Non[- ]?Route[^)]*\)?)?)(?=\s*\.\s|\s*\.$|\s*,\s*(?:New|Train|Partially|Short)|\s*\||$)/i
+  );
+  const spanMatch = clean.match(
+    /\b(?:Partially\s+Cancelled|Short[- ]?Terminated|Short[- ]?Originated)\s+(?:from|between)\s*:?\s*([^(|;]+?(?:\([A-Z0-9]{1,6}\))?)\s+(?:to|and|-)\s+([^(|;.]+?(?:\([A-Z0-9]{1,6}\))?)/i
+  );
+
+  const newDestination = destMatch ? parseStationToken(destMatch[1]) : null;
+  const newSource = srcMatch ? parseStationToken(srcMatch[1]) : null;
+  const fromRef = spanMatch ? parseStationToken(spanMatch[1]) : null;
+  const toRef = spanMatch ? parseStationToken(spanMatch[2]) : null;
+
+  if (!newDestination && !newSource && !(fromRef && toRef)) return null;
+  return {
+    newDestination,
+    newSource,
+    cancelledFrom: fromRef ? { name: fromRef.name, code: fromRef.code } : null,
+    cancelledTo: toRef ? { name: toRef.name, code: toRef.code } : null,
+  };
+}
+
+/**
+ * Structures raw NTES / RailRadar disruption notices into crisp, easy-to-read sentences
+ * with Title Case station names, 12-hour AM/PM clocks, and Xh Ym delay durations.
+ */
+export function formatCleanDisruptionMessage(rawMsg?: string | null): string {
+  if (!rawMsg) return '';
+  const stripped = String(rawMsg).replace(/\[|\]/g, '').replace(/\s+/g, ' ').trim();
+  if (!stripped) return '';
+
+  const formatEndpoint = (st?: { name: string; code: string | null } | null) => {
+    if (!st) return '';
+    return st.code ? `${st.name} (${st.code})` : st.name;
+  };
+
+  // 1. Structured Partial Cancellation (handles New Destination / New Source cleanly across any train)
+  const partialInfo = parsePartialRouteOverride(stripped);
+  if (partialInfo && /partial|short[- ]?terminat|short[- ]?originat|new destination|new source|new origin/i.test(stripped)) {
+    const cancelSpan =
+      partialInfo.cancelledFrom && partialInfo.cancelledTo
+        ? `Cancelled: ${formatEndpoint(partialInfo.cancelledFrom)} → ${formatEndpoint(partialInfo.cancelledTo)}`
+        : '';
+
+    if (partialInfo.newDestination && partialInfo.newSource) {
+      return `Starts from ${formatEndpoint(partialInfo.newSource)} • Ends at ${formatEndpoint(partialInfo.newDestination)}${cancelSpan ? ` • ${cancelSpan}` : ''}`;
+    }
+    if (partialInfo.newDestination) {
+      return `Ends at ${formatEndpoint(partialInfo.newDestination)} (Temporary Terminal)${cancelSpan ? ` • ${cancelSpan}` : ''}`;
+    }
+    if (partialInfo.newSource) {
+      return `Starts from ${formatEndpoint(partialInfo.newSource)} (Temporary Origin)${cancelSpan ? ` • ${cancelSpan}` : ''}`;
+    }
+    if (cancelSpan) {
+      return `Partially ${cancelSpan}`;
+    }
+  }
+
+  // 2. Structured Reschedule advisory (12h AM/PM + Xh Ym late)
+  const reschedMatch = stripped.match(
+    /start\s+from\s+(?:Train\s+Source\s*:?\s*)?([^(]+?(?:\([A-Z0-9]{1,6}\))?)\s+at\s+(\d{1,2}:\d{2})(?:\s+([0-9]{1,2}-[A-Za-z]{3}))?(?:\s*\(([^)]+)\))?(?:\s*\(Tentative\))?/i
+  );
+  if (reschedMatch) {
+    const srcRef = parseStationToken(reschedMatch[1]);
+    const time12 = formatClock12hWithDelay(reschedMatch[2], 0);
+    const datePart = reschedMatch[3] ? reschedMatch[3] : '';
+    let latePart = reschedMatch[4] || '';
+    if (/^tentative$/i.test(latePart.trim())) {
+      latePart = '';
+    }
+    const hmMatch = latePart.match(/(\d{1,2}):(\d{2})\s*hrs?\.?\s*late/i);
+    if (hmMatch) {
+      latePart = `${parseInt(hmMatch[1], 10)}h ${parseInt(hmMatch[2], 10)}m late`;
+    }
+    const meta = [datePart, latePart].filter(Boolean).join(' • ');
+    return `Rescheduled: Starts from ${formatEndpoint(srcRef) || 'Origin'} at ${time12}${meta ? ` (${meta})` : ''}`;
+  }
+
+  // 3. Generic cleanup: tidy station(CODE) spacing, remove (Non-Route S...) / (Tentative), and normalize hrs. late
+  return stripped
+    .replace(/\(Non[- ]?Route[^)]*\)?/gi, '')
+    .replace(/\(\s*Tentative\s*\)/gi, '')
+    .replace(/\b([A-Z][A-Z .,'&-]{2,})\(([A-Z0-9]{1,6})\)/g, (_m, n, c) => `${formatStationTitleCase(n)} (${c.toUpperCase()})`)
+    .replace(/\((\d{1,2}):(\d{2})\s*hrs?\.?\s*late\)/gi, (_m, h, m) => `(${parseInt(h, 10)}h ${parseInt(m, 10)}m late)`)
+    .replace(/short[- ]terminated/gi, 'ends early')
+    .replace(/short[- ]originated/gi, 'starts late')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 /**
  * Formats HH:mm or HH:mm:ss into 12h clock (e.g. "15:46" -> "3:46 PM") and optionally adds delay minutes.
  */

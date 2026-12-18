@@ -23,6 +23,7 @@ import {
 } from '../services/api';
 import type { TrainException, TrainExceptionSummary, TrainBetweenStations } from '../types';
 import DisruptionAlertModal from '../components/DisruptionAlertModal';
+import { formatCleanDisruptionMessage } from '../utils/liveStatusUtils';
 import CurvedSelect from '../components/CurvedSelect';
 import { formatDelayInHours, formatDurationInHours } from '../utils/liveStatusUtils';
 import { useModalBackGesture } from '../utils/modalBackGesture';
@@ -853,7 +854,7 @@ export default function DisruptionsPage() {
 
             const src = ex.sourceStationName || ex.sourceStationCode || 'Source';
             const dst = ex.destinationStationName || ex.destinationStationCode || 'Destination';
-            const message = ex.message || ex.description;
+            const message = formatCleanDisruptionMessage(ex.message || ex.description);
 
             return (
               <div

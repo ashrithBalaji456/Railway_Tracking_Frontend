@@ -9,7 +9,7 @@ import RecentSearchesDropdown from '../components/RecentSearchesDropdown';
 import { getStationDisplayName } from '../utils/stationUtils';
 import { getStationGastronomy, STATION_GASTRONOMY } from '../data/stationGastronomy';
 import { STATION_AMENITIES, type StationAmenity, getStationAmenitiesForStation, getStationCategoryDetails } from '../data/stationAmenities';
-import { getDepartedWindowInfo, formatDelayInHours, formatDurationInHours, formatClock12hWithDelay, getDelayTextColorClass, getDelayBadgeClasses, computeClockDiffMins } from '../utils/liveStatusUtils';
+import { getDepartedWindowInfo, formatDelayInHours, formatDurationInHours, formatClock12hWithDelay, getDelayTextColorClass, getDelayBadgeClasses, computeClockDiffMins, formatCleanDisruptionMessage } from '../utils/liveStatusUtils';
 import { useModalBackGesture } from '../utils/modalBackGesture';
 import { X, Mail, Send, MessageSquare } from 'lucide-react';
 import whatsappShareService from '../utils/whatsappShareService';
@@ -1277,8 +1277,8 @@ export default function StationExplorer() {
                             )}
                           </div>
                           {(dayFilter === 'ALL_DAYS' || dayFilter === 'TODAY' || selectedDayCode() === getRelativeDayCode(0)) && t.disruptionStatus && t.disruptionMessage && (
-                            <p className="text-[11px] font-medium text-rose-300/90 mt-1">
-                              {t.disruptionMessage}
+                            <p className="text-[11px] font-medium text-rose-300/90 mt-1 leading-snug">
+                              {formatCleanDisruptionMessage(t.disruptionMessage)}
                             </p>
                           )}
                         </div>
@@ -1685,7 +1685,7 @@ export default function StationExplorer() {
                                 ? 'bg-amber-950/30 border-amber-500/30 text-amber-200'
                                 : 'bg-rose-950/30 border-rose-500/30 text-rose-200'
                             }`}>
-                              {t.disruptionMessage}
+                              {formatCleanDisruptionMessage(t.disruptionMessage)}
                             </p>
                           )}
 
