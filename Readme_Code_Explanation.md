@@ -4423,6 +4423,14 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Replaced sequential `favorites` → `alerts` awaiting inside `checkStatus` with `Promise.allSettled([...])`, while keeping `fetchInitialLive` gated on `train.runningDays` so non-running dates still skip `/live` calls.
   - Replaced linear `Array.find` / `Array.some` scans inside the `HALT` and `PASS_BLOCK` timeline loops with memoized `liveStopByCode`, `routeSeqByCode`, and `skippedStationCodeSet` lookups plus memoized `timelineItems = useMemo(...)`.
 
+### 26.24. Monotonic Bubble Anchor Resolution & Distance-Proportional Timeline Gliding (`TrainDetails`)
+- **Prefix Collision Fix & Monotonic Confirmed-Stop Floor (`computeBaseBubble`):**
+  - Replaced first-match substring scanning on `lastLocationInfo` with exact word-boundary code matching + **longest-name-first** sorting (`Peddapalli Bypass Cabin` beats `Peddapalli`), and enforced a monotonic floor comparing `activeAtStationCode` (`AT_STATION` / `ARRIVED` not departed) and `latestConfirmedCode` (`actualArrival`, `actualDeparture`, `DEPARTED`, `PASSED`) against `route.stations` order so an upstream `DEPARTED` halt never steals the live bubble from a downstream `AT STATION` cabin.
+- **Distance-Proportional Connectors & Non-Jumping Line Gliding (`computeSegmentGapPx`, `computeSegmentTravelProgress`):**
+  - Added multi-tier scaled vertical segment spacers (`halt`: `0..340px` across `4 km` to `1,000+ km`, `collapsed_block`: `38..360px`, `pass_inner`: `0..54px`) with km indicators (`Non-stop run • XX.X km`) so short hops stay tight, `100 km` stretches visibly expand, and `1,000+ km` Duronto/non-stop runs scale distinctly further without saturating at `320 km`.
+  - Added ISO-date support, `stationDayMap` day-delta arithmetic, and a `> 130 km/h` speed sanity guard inside `computeSegmentTravelProgress` so `>12h` and `>24h` non-stop legs calculate exact elapsed progress cleanly across midnights.
+  - When a non-stopping block (`PASS_BLOCK`) is collapsed (`!isExpanded`), departed upstream halts automatically hand off icon ownership (`handoffToCollapsedPassBlock` / `prevHaltIsDeparted`) so the train icon renders along the collapsed dashed track at its exact `0..100%` km progress (`Train here • XX%`) between the two commercial halts via `gpsSnap.interpolatedDistanceKm`, `liveStatus.currentDistanceKm`, passing-station progress, or halt-to-halt travel progress.
+
 
 
 

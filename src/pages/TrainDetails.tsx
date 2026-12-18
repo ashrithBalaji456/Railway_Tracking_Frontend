@@ -1203,47 +1203,118 @@ export default function TrainDetails() {
     const computeBaseBubble = (): string | null => {
       if (isReached) return resolveReachedCode();
 
-      if (liveStatus.lastLocationInfo && route?.stations) {
+      const stationsList = route?.stations || [];
+      const routeIdxMap = new Map<string, number>();
+      stationsList.forEach((rs: any, i: number) => {
+        const c = rs?.stationCode ? String(rs.stationCode).toUpperCase() : '';
+        if (c && !routeIdxMap.has(c)) routeIdxMap.set(c, i);
+      });
+
+      const isStopAtStationNow = (st: any) => {
+        if (!st?.stationCode || isSkippedStation(st.stationCode)) return false;
+        const s = (st.status || '').toLowerCase();
+        const isDep = s.includes('depart') || Boolean(st.actualDeparture);
+        return !isDep && (s.includes('at-station') || s.includes('at_station') || s === 'arrived');
+      };
+
+      const isStopConfirmedProgress = (st: any) => {
+        if (!st?.stationCode || isSkippedStation(st.stationCode)) return false;
+        const s = (st.status || '').toLowerCase();
+        return Boolean(
+          st.actualArrival ||
+          st.actualDeparture ||
+          s.includes('at-station') ||
+          s.includes('at_station') ||
+          s === 'arrived' ||
+          s.includes('depart') ||
+          s === 'passed'
+        );
+      };
+
+      let activeAtStationCode: string | null = null;
+      let activeAtStationIdx = -1;
+      let latestConfirmedCode: string | null = null;
+      let latestConfirmedIdx = -1;
+
+      if (Array.isArray(liveStatus.stations) && liveStatus.stations.length > 0) {
+        for (let i = 0; i < liveStatus.stations.length; i++) {
+          const st = liveStatus.stations[i];
+          const code = st?.stationCode ? String(st.stationCode).toUpperCase() : '';
+          if (!code) continue;
+          const rIdx = routeIdxMap.get(code) ?? i;
+          if (isStopAtStationNow(st) && rIdx >= activeAtStationIdx) {
+            activeAtStationIdx = rIdx;
+            activeAtStationCode = code;
+          }
+          if (isStopConfirmedProgress(st) && rIdx >= latestConfirmedIdx) {
+            latestConfirmedIdx = rIdx;
+            latestConfirmedCode = code;
+          }
+        }
+      }
+
+      // If telemetry explicitly confirms train is currently AT_STATION / ARRIVED downstream, prefer that directly
+      if (activeAtStationCode && activeAtStationIdx >= latestConfirmedIdx) {
+        return activeAtStationCode;
+      }
+
+      let candidateCode: string | null = null;
+      let candidateIdx = -1;
+
+      if (liveStatus.lastLocationInfo && stationsList.length > 0) {
         const locText = liveStatus.lastLocationInfo;
         const locLower = locText.toLowerCase();
 
-        const matchedByCode = route.stations.find((s: any) =>
-          s.stationCode &&
-          new RegExp(`\\b${s.stationCode}\\b`, 'i').test(locText) &&
-          !isSkippedStation(s.stationCode)
-        );
-        if (matchedByCode?.stationCode) {
-          return matchedByCode.stationCode.toUpperCase();
-        }
+        // Exact code boundary matches take precedence, preferring the furthest/most specific match
+        const codeMatches = stationsList
+          .map((s: any, idx: number) => ({ s, idx }))
+          .filter(({ s }: any) => s.stationCode && new RegExp(`\\b${s.stationCode}\\b`, 'i').test(locText) && !isSkippedStation(s.stationCode));
+        if (codeMatches.length > 0) {
+          const best = codeMatches[codeMatches.length - 1];
+          candidateCode = best.s.stationCode.toUpperCase();
+          candidateIdx = best.idx;
+        } else {
+          // Match longest station name first so "Peddapalli" never swallows "Peddapalli Bypass Cabin"
+          const nameMatches = stationsList
+            .map((s: any, idx: number) => ({
+              s,
+              idx,
+              nameClean: String(s.stationName || '').toLowerCase().trim(),
+            }))
+            .filter(({ s, nameClean }: any) => !isSkippedStation(s.stationCode) && nameClean.length >= 3 && locLower.includes(nameClean))
+            .sort((a: any, b: any) => (b.nameClean.length - a.nameClean.length) || (b.idx - a.idx));
 
-        const matchedByName = route.stations.find((s: any) => {
-          if (!s.stationName || isSkippedStation(s.stationCode)) return false;
-          const sName = s.stationName.toLowerCase().trim();
-          if (sName.length < 3) return false;
-          return locLower.includes(sName);
-        });
-        if (matchedByName?.stationCode) {
-          return matchedByName.stationCode.toUpperCase();
-        }
-      }
-
-      if (liveStatus.currentStationCode && liveStatus.currentStationCode !== '-' && !isSkippedStation(liveStatus.currentStationCode)) {
-        return liveStatus.currentStationCode.toUpperCase();
-      }
-
-      if (liveStatus.stations && liveStatus.stations.length > 0) {
-        const atStationStop = liveStatus.stations.find((st: any) => {
-          if (!st?.stationCode || isSkippedStation(st.stationCode)) return false;
-          const s = (st.status || '').toLowerCase();
-          const isDep = s.includes('depart') || Boolean(st.actualDeparture);
-          return !isDep && (s.includes('at-station') || s.includes('at_station') || s === 'arrived');
-        });
-        if (atStationStop?.stationCode) {
-          return atStationStop.stationCode.toUpperCase();
+          if (nameMatches.length > 0) {
+            candidateCode = nameMatches[0].s.stationCode.toUpperCase();
+            candidateIdx = nameMatches[0].idx;
+          }
         }
       }
 
-      const firstActiveStation = route?.stations?.find((s: any) => !isSkippedStation(s.stationCode));
+      if (!candidateCode && liveStatus.currentStationCode && liveStatus.currentStationCode !== '-' && !isSkippedStation(liveStatus.currentStationCode)) {
+        const curUp = String(liveStatus.currentStationCode).toUpperCase();
+        candidateCode = curUp;
+        candidateIdx = routeIdxMap.get(curUp) ?? -1;
+      }
+
+      if (activeAtStationCode && (candidateCode == null || activeAtStationIdx >= candidateIdx)) {
+        return activeAtStationCode;
+      }
+
+      // Monotonic guard: never freeze at an upstream DEPARTED stop if a downstream stop already has confirmed live progress
+      if (latestConfirmedCode && (candidateCode == null || latestConfirmedIdx > candidateIdx)) {
+        return latestConfirmedCode;
+      }
+
+      if (candidateCode) {
+        return candidateCode;
+      }
+
+      if (activeAtStationCode) {
+        return activeAtStationCode;
+      }
+
+      const firstActiveStation = stationsList.find((s: any) => !isSkippedStation(s.stationCode));
       if (firstActiveStation && firstActiveStation.stationCode) {
         return firstActiveStation.stationCode.toUpperCase();
       }
@@ -3298,6 +3369,139 @@ export default function TrainDetails() {
     return items;
   }, [effectiveTimelineStations]);
 
+  // Distance-proportional track connector height so short hops (4 km) stay compact while long (100 km) and ultra-long (1000+ km) non-stop runs scale proportionally
+  const computeSegmentGapPx = (km: number | null | undefined, mode: 'halt' | 'pass_inner' | 'collapsed_block'): number => {
+    if (km == null || !isFinite(km) || km <= 0) {
+      return mode === 'collapsed_block' ? 38 : 0;
+    }
+    if (mode === 'collapsed_block') {
+      if (km <= 60) return Math.round(38 + km * 1.0);
+      if (km <= 250) return Math.round(98 + (km - 60) * 0.55);
+      if (km <= 1200) return Math.round(203 + (km - 250) * 0.16);
+      return Math.min(360, Math.round(355 + (km - 1200) * 0.02));
+    }
+    if (mode === 'pass_inner') {
+      if (km <= 3) return 0;
+      return Math.min(54, Math.round((km - 3) * 1.35));
+    }
+    // 'halt': direct segment gap below a stopping station
+    if (km <= 12) return Math.round(km);
+    if (km <= 60) return Math.round(12 + (km - 12) * 1.25);
+    if (km <= 250) return Math.round(72 + (km - 60) * 0.60);
+    return Math.min(340, Math.round(186 + (km - 250) * 0.16));
+  };
+
+  // Smooth non-jumping segment progress (0..1) along the connecting track once a train departs a station
+  const computeSegmentTravelProgress = (
+    curStop: any,
+    nextStop: any,
+    liveCur: any,
+    liveNext: any,
+    isAtSt: boolean,
+    isDepartedSt: boolean
+  ): number => {
+    void bottomTick; // Re-evaluate elapsed progression smoothly every 15s tick
+    if (!showLive || originPreDepartureState.isYetToStart || isAtSt || !isDepartedSt) {
+      return 0;
+    }
+    const curCode = curStop?.stationCode ? String(curStop.stationCode).toUpperCase() : '';
+    const curDist = typeof curStop?.distance === 'number' ? curStop.distance : (typeof liveCur?.distance === 'number' ? liveCur.distance : null);
+    const nextDist = typeof nextStop?.distance === 'number' ? nextStop.distance : (typeof liveNext?.distance === 'number' ? liveNext.distance : null);
+
+    if (onboardGpsActive && gpsSnap && curCode && gpsSnap.segmentStartCode === curCode) {
+      if (curDist != null && nextDist != null && nextDist > curDist + 0.3 && typeof gpsSnap.interpolatedDistanceKm === 'number') {
+        return Math.min(0.95, Math.max(0.05, (gpsSnap.interpolatedDistanceKm - curDist) / (nextDist - curDist)));
+      }
+      return Math.min(0.94, Math.max(0.06, gpsSnap.segmentProgress));
+    }
+
+    const liveDist = typeof liveStatus?.currentDistanceKm === 'number' ? liveStatus.currentDistanceKm : null;
+
+    if (curDist != null && nextDist != null && nextDist > curDist + 0.3 && liveDist != null && liveDist > curDist && liveDist < nextDist) {
+      return Math.min(0.94, Math.max(0.05, (liveDist - curDist) / (nextDist - curDist)));
+    }
+
+    const parseClockMins = (val?: string | null): number | null => {
+      if (!val) return null;
+      let clean = String(val).trim();
+      if (clean.includes('T')) {
+        const ms = Date.parse(clean);
+        if (!isNaN(ms)) {
+          const d = new Date(ms);
+          return d.getHours() * 60 + d.getMinutes();
+        }
+        clean = clean.slice(clean.indexOf('T') + 1, clean.indexOf('T') + 6);
+      }
+      const m = clean.match(/^(\d{1,2}):(\d{2})/);
+      if (!m) return null;
+      const hh = Number(m[1]);
+      const mm = Number(m[2]);
+      return isNaN(hh) || isNaN(mm) ? null : hh * 60 + mm;
+    };
+
+    const depStr = liveCur?.actualDeparture || liveCur?.expectedDeparture || curStop?.departureTime;
+    const arrStr = liveNext?.expectedArrival || liveNext?.actualArrival || nextStop?.arrivalTime || liveNext?.expectedDeparture || nextStop?.departureTime;
+
+    // Exact ISO timestamp elapsed check when full dates are available
+    if (depStr && arrStr && String(depStr).includes('T') && String(arrStr).includes('T')) {
+      const depMs = Date.parse(depStr);
+      const arrMs = Date.parse(arrStr);
+      if (!isNaN(depMs) && !isNaN(arrMs) && arrMs > depMs) {
+        return Math.min(0.94, Math.max(0.06, (Date.now() - depMs) / (arrMs - depMs)));
+      }
+    }
+
+    const depMinsRaw = parseClockMins(depStr);
+    if (depMinsRaw != null) {
+      const now = new Date();
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      const curDay = curStop?.sequenceNumber != null ? (stationDayMap.get(curStop.sequenceNumber) || 1) : 1;
+      const nextDay = nextStop?.sequenceNumber != null ? (stationDayMap.get(nextStop.sequenceNumber) || curDay) : curDay;
+      const dayDelta = Math.max(0, nextDay - curDay);
+
+      let totalSpanMins: number | null = null;
+      const arrMinsRaw = parseClockMins(arrStr);
+      if (arrMinsRaw != null) {
+        totalSpanMins = (arrMinsRaw - depMinsRaw) + dayDelta * 1440;
+        while (totalSpanMins <= 0) totalSpanMins += 1440;
+        if (curDist != null && nextDist != null && nextDist > curDist) {
+          // Physical speed guard (> 130 km/h) prevents 24h+ non-stop legs from collapsing to < 1h
+          while (((nextDist - curDist) / (totalSpanMins / 60)) > 130 && totalSpanMins < 14400) {
+            totalSpanMins += 1440;
+          }
+        }
+      } else if (curDist != null && nextDist != null && nextDist > curDist) {
+        const spd = Math.max(30, originPreDepartureState.effectiveLiveSpeed || 60);
+        totalSpanMins = ((nextDist - curDist) / spd) * 60;
+      }
+
+      if (totalSpanMins != null && totalSpanMins >= 2) {
+        let elapsed: number | null = null;
+        if (arrMinsRaw != null && totalSpanMins > 720) {
+          const remClock = (arrMinsRaw - nowMins + 1440) % 1440;
+          for (let k = 0; k <= 3; k++) {
+            const candidate = nowMins - (depMinsRaw - k * 1440);
+            if (candidate >= 0 && candidate <= totalSpanMins) {
+              const candRemMod = (totalSpanMins - candidate) % 1440;
+              if (Math.abs(candRemMod - remClock) < 15 || Math.abs(Math.abs(candRemMod - remClock) - 1440) < 15) {
+                elapsed = candidate;
+                break;
+              }
+            }
+          }
+        }
+        if (elapsed == null) {
+          let depMins = depMinsRaw;
+          while (depMins > nowMins + 180) depMins -= 1440;
+          elapsed = Math.max(0, nowMins - depMins);
+        }
+        return Math.min(0.94, Math.max(0.06, elapsed / totalSpanMins));
+      }
+    }
+
+    return 0.42;
+  };
+
   const toggleBlock = (blockId: string) => {
     setExpandedBlocks(prev => ({
       ...prev,
@@ -4746,11 +4950,52 @@ export default function TrainDetails() {
                       liveStop?.status?.toLowerCase()?.includes('at-station')
                     );
 
+                    const nextTimelineItem = itemIdx < timelineItems.length - 1 ? timelineItems[itemIdx + 1] : null;
+                    const nextPassBlockIsInTrain =
+                      nextTimelineItem?.type === 'PASS_BLOCK' &&
+                      showLive &&
+                      nextTimelineItem.stations?.some((ps: any) => ps.stationCode?.toUpperCase() === bubbleStationCode);
+                    const isNextPassBlockExpanded =
+                      nextTimelineItem?.type === 'PASS_BLOCK' &&
+                      (expandedBlocks[nextTimelineItem.id] !== undefined
+                        ? expandedBlocks[nextTimelineItem.id]
+                        : nextPassBlockIsInTrain);
+                    const handoffToCollapsedPassBlock = Boolean(
+                      isTrainHere &&
+                      isDeparted &&
+                      !isAtStation &&
+                      nextTimelineItem?.type === 'PASS_BLOCK' &&
+                      !isNextPassBlockExpanded
+                    );
+                    const outgoingNextStation =
+                      nextTimelineItem?.type === 'HALT'
+                        ? nextTimelineItem.station
+                        : nextTimelineItem?.type === 'PASS_BLOCK'
+                          ? nextTimelineItem.stations?.[0]
+                          : null;
+                    const outgoingNextCodeUpper = outgoingNextStation?.stationCode ? String(outgoingNextStation.stationCode).toUpperCase() : '';
+                    const outgoingNextLiveStop = outgoingNextCodeUpper ? liveStopByCode.get(outgoingNextCodeUpper) : undefined;
+                    const outgoingKm =
+                      typeof s.distance === 'number' && typeof outgoingNextStation?.distance === 'number'
+                        ? Math.max(0, outgoingNextStation.distance - s.distance)
+                        : null;
+                    const outgoingGapPx =
+                      nextTimelineItem?.type === 'HALT'
+                        ? computeSegmentGapPx(outgoingKm, 'halt')
+                        : nextTimelineItem?.type === 'PASS_BLOCK' && isNextPassBlockExpanded
+                          ? computeSegmentGapPx(outgoingKm, 'pass_inner')
+                          : 0;
+                    const haltSegProgress = isTrainHere
+                      ? computeSegmentTravelProgress(s, outgoingNextStation, liveStop, outgoingNextLiveStop, isAtStation, isDeparted)
+                      : 0;
+                    const moveIconOntoHaltSpacer = Boolean(isTrainHere && isDeparted && !isAtStation && !handoffToCollapsedPassBlock && outgoingGapPx >= 24);
+                    const showIconInsideHaltRow = Boolean(isTrainHere && !moveIconOntoHaltSpacer && !handoffToCollapsedPassBlock);
+
                     return (
                       <div key={s.sequenceNumber}>
                         {showHaltDayDivider && renderDayDivider(haltDay, `day-halt-${haltDay}-${s.sequenceNumber}`)}
                         <div
-                          ref={isTrainHere ? activeTrainRowRef : undefined}
+                          ref={showIconInsideHaltRow ? activeTrainRowRef : undefined}
                           className={`flex items-center py-2 sm:py-3.5 relative rounded-lg transition-colors group ${
                             isStationCancelled ? 'bg-rose-950/15 hover:bg-rose-950/25' : 'hover:bg-slate-850/40'
                           }`}
@@ -4827,8 +5072,8 @@ export default function TrainDetails() {
                             )}
                           </div>
 
-                          {/* Smooth continuously gliding Train Icon bubble based on live GPS progress */}
-                          {isTrainHere && (() => {
+                          {/* Smooth continuously gliding Train Icon bubble based on live GPS / telemetry progress */}
+                          {showIconInsideHaltRow && (() => {
                             const continuousPct =
                               onboardGpsActive && gpsSnap && gpsSnap.segmentStartCode === s.stationCode?.toUpperCase() && !isAtStation
                                 ? Math.min(96, Math.max(50, Math.round(50 + gpsSnap.segmentProgress * 46)))
@@ -5101,11 +5346,89 @@ export default function TrainDetails() {
                           ) : null}
                         </div>
                         </div>
+                        {outgoingGapPx > 0 && (
+                          <div
+                            ref={moveIconOntoHaltSpacer ? activeTrainRowRef : undefined}
+                            style={{ height: `${outgoingGapPx}px` }}
+                            className="flex items-stretch relative select-none"
+                          >
+                            <div className="w-16 sm:w-24 text-right pr-1 sm:pr-2 shrink-0 flex items-center justify-end">
+                              {outgoingKm != null && outgoingKm >= 8 && (
+                                <span className="text-[9px] font-mono text-slate-600">
+                                  {outgoingKm.toFixed(1)} km
+                                </span>
+                              )}
+                            </div>
+                            <div className="w-7 sm:w-10 relative flex items-center justify-center shrink-0 self-stretch">
+                              {nextTimelineItem?.type === 'PASS_BLOCK' ? (
+                                <div className="absolute top-0 bottom-0 w-0 border-l-2 border-dashed border-sky-600/70 left-1/2 -translate-x-1/2" />
+                              ) : (
+                                <div className={`absolute top-0 bottom-0 w-1 sm:w-1.5 left-1/2 -translate-x-1/2 ${
+                                  isStationCancelled ? 'bg-rose-900/60' : 'bg-sky-600'
+                                }`} />
+                              )}
+                              {moveIconOntoHaltSpacer && (
+                                <div
+                                  style={{ top: `${Math.min(90, Math.max(10, Math.round(haltSegProgress * 100)))}%` }}
+                                  className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 bg-gradient-to-br from-sky-400 to-sky-600 text-white w-8 h-8 sm:w-9 sm:h-9 rounded-full shadow-[0_0_16px_rgba(56,189,248,0.65)] border-2 border-slate-900 flex items-center justify-center pointer-events-none transition-[top] duration-700 ease-linear"
+                                >
+                                  <Train className="h-4 w-4 sm:h-5 sm:w-5" />
+                                  <span className="absolute -bottom-1.5 bg-sky-950 text-[6px] sm:text-[7px] font-black px-1 rounded uppercase tracking-wider border border-sky-400 select-none">
+                                    {onboardGpsActive ? 'GPS' : 'Live'}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex-1 min-w-0 px-1 sm:px-2 flex items-center">
+                              {nextTimelineItem?.type === 'HALT' && outgoingKm != null && outgoingKm >= 35 && (
+                                <span className="text-[9px] text-slate-600 font-medium tracking-wide">
+                                  Non-stop run • {outgoingKm.toFixed(1)} km
+                                </span>
+                              )}
+                            </div>
+                            <div className="w-16 sm:w-24 shrink-0" />
+                          </div>
+                        )}
                       </div>
                     );
                   } else {
+                    const prevHaltItem = itemIdx > 0 && timelineItems[itemIdx - 1]?.type === 'HALT' ? (timelineItems[itemIdx - 1] as any).station : null;
+                    const nextHaltItem = itemIdx < timelineItems.length - 1 && timelineItems[itemIdx + 1]?.type === 'HALT' ? (timelineItems[itemIdx + 1] as any).station : null;
+                    const blockStartDist = typeof prevHaltItem?.distance === 'number'
+                      ? prevHaltItem.distance
+                      : (typeof item.stations?.[0]?.distance === 'number' ? item.stations[0].distance : null);
+                    const blockEndDist = typeof nextHaltItem?.distance === 'number'
+                      ? nextHaltItem.distance
+                      : (typeof item.stations?.[item.stations.length - 1]?.distance === 'number' ? item.stations[item.stations.length - 1].distance : null);
+                    const blockTotalKm =
+                      blockStartDist != null && blockEndDist != null && blockEndDist > blockStartDist
+                        ? blockEndDist - blockStartDist
+                        : null;
+                    const collapsedHeightPx = computeSegmentGapPx(blockTotalKm, 'collapsed_block');
+
                     const isTrainInBlock = showLive && item.stations?.some(
                       (ps: any) => ps.stationCode?.toUpperCase() === bubbleStationCode
+                    );
+                    const prevHaltCodeUpper = prevHaltItem?.stationCode ? String(prevHaltItem.stationCode).toUpperCase() : '';
+                    const prevHaltLive = prevHaltCodeUpper ? liveStopByCode.get(prevHaltCodeUpper) : undefined;
+                    const nextHaltCodeUpper = nextHaltItem?.stationCode ? String(nextHaltItem.stationCode).toUpperCase() : '';
+                    const nextHaltLive = nextHaltCodeUpper ? liveStopByCode.get(nextHaltCodeUpper) : undefined;
+                    const prevHaltIsDeparted = Boolean(
+                      showLive &&
+                      prevHaltCodeUpper &&
+                      bubbleStationCode === prevHaltCodeUpper &&
+                      !originPreDepartureState.isYetToStart &&
+                      (
+                        prevHaltLive?.status?.toUpperCase() === 'DEPARTED' ||
+                        prevHaltLive?.status?.toLowerCase()?.includes('depart') ||
+                        liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart') ||
+                        Boolean(prevHaltLive?.actualDeparture)
+                      ) &&
+                      !(
+                        prevHaltLive?.status?.toUpperCase() === 'AT_STATION' ||
+                        prevHaltLive?.status?.toUpperCase() === 'ARRIVED' ||
+                        prevHaltLive?.status?.toLowerCase()?.includes('at-station')
+                      )
                     );
                     const isBlockSkippedByDiversion = Boolean(
                       !isTrainInBlock &&
@@ -5119,6 +5442,45 @@ export default function TrainDetails() {
                       item.stations.every((ps: any) => ps?.isDivertedReplacement)
                     );
                     const isExpanded = expandedBlocks[item.id] !== undefined ? expandedBlocks[item.id] : isTrainInBlock;
+                    const showIconInCollapsedBlock = !isExpanded && (isTrainInBlock || prevHaltIsDeparted);
+
+                    let collapsedBlockFrac = 0.5;
+                    if (showIconInCollapsedBlock) {
+                      const gpsOrLiveDist =
+                        onboardGpsActive && gpsSnap && typeof gpsSnap.interpolatedDistanceKm === 'number'
+                          ? gpsSnap.interpolatedDistanceKm
+                          : (typeof liveStatus?.currentDistanceKm === 'number' ? liveStatus.currentDistanceKm : null);
+
+                      if (blockStartDist != null && blockTotalKm != null && blockTotalKm > 0 && gpsOrLiveDist != null && gpsOrLiveDist > blockStartDist && gpsOrLiveDist < blockEndDist!) {
+                        collapsedBlockFrac = Math.min(0.95, Math.max(0.05, (gpsOrLiveDist - blockStartDist) / blockTotalKm));
+                      } else if (isTrainInBlock) {
+                        const idxInBlock = Math.max(
+                          0,
+                          item.stations.findIndex((ps: any) => ps.stationCode?.toUpperCase() === bubbleStationCode)
+                        );
+                        const activePassStation = item.stations[idxInBlock];
+                        const nextBlockStation = item.stations[idxInBlock + 1] || nextHaltItem;
+                        const activePassCode = activePassStation?.stationCode ? String(activePassStation.stationCode).toUpperCase() : '';
+                        const nextPassCode = nextBlockStation?.stationCode ? String(nextBlockStation.stationCode).toUpperCase() : '';
+                        const activePassLive = activePassCode ? liveStopByCode.get(activePassCode) : undefined;
+                        const nextPassLive = nextPassCode ? liveStopByCode.get(nextPassCode) : undefined;
+                        const pStRaw = String(activePassLive?.status || '').toLowerCase();
+                        const pDeparted = pStRaw.includes('depart') || pStRaw === 'passed' || Boolean(activePassLive?.actualDeparture);
+                        const pAt = !pDeparted && (pStRaw.includes('at-station') || pStRaw.includes('at_station') || pStRaw === 'arrived');
+                        const innerSegProg = computeSegmentTravelProgress(activePassStation, nextBlockStation, activePassLive, nextPassLive, pAt, pDeparted);
+
+                        if (blockStartDist != null && blockTotalKm != null && blockTotalKm > 0 && typeof activePassStation?.distance === 'number') {
+                          const nextPassDist = typeof nextBlockStation?.distance === 'number' ? nextBlockStation.distance : activePassStation.distance;
+                          const interpDist = activePassStation.distance + innerSegProg * Math.max(0, nextPassDist - activePassStation.distance);
+                          collapsedBlockFrac = Math.min(0.95, Math.max(0.05, (interpDist - blockStartDist) / blockTotalKm));
+                        } else {
+                          collapsedBlockFrac = Math.min(0.95, Math.max(0.05, (idxInBlock + innerSegProg) / Math.max(1, item.stations.length)));
+                        }
+                      } else if (prevHaltIsDeparted) {
+                        collapsedBlockFrac = computeSegmentTravelProgress(prevHaltItem, nextHaltItem, prevHaltLive, nextHaltLive, false, true);
+                      }
+                    }
+
                     const blockStartDay = item.stations?.[0]
                       ? (stationDayMap.get(item.stations[0].sequenceNumber) || lastRenderedDay)
                       : lastRenderedDay;
@@ -5138,28 +5500,29 @@ export default function TrainDetails() {
                         {showCollapsedBlockDayDivider && renderDayDivider(blockStartDay, `day-block-${blockStartDay}-${item.id}`)}
                         {/* Collapse/Expand Toggle Row */}
                         <div
-                          ref={!isExpanded && isTrainInBlock ? activeTrainRowRef : undefined}
+                          ref={showIconInCollapsedBlock ? activeTrainRowRef : undefined}
+                          style={!isExpanded ? { minHeight: `${collapsedHeightPx}px` } : undefined}
                           className="flex items-center py-1.5 relative hover:bg-slate-850/20 rounded-lg transition-colors"
                         >
-                          <div className="w-16 sm:w-24 text-right pr-1 sm:pr-2 shrink-0">
+                          <div className="w-16 sm:w-24 text-right pr-1 sm:pr-2 shrink-0 flex flex-col items-end">
                             <span className="text-[9px] sm:text-[10px] text-slate-500 font-bold font-mono">
                               +{item.stations.length}
                             </span>
+                            {!isExpanded && blockTotalKm != null && blockTotalKm >= 5 && (
+                              <span className="text-[8px] font-mono text-slate-600">
+                                {blockTotalKm.toFixed(1)} km
+                              </span>
+                            )}
                           </div>
 
-                          <div className="w-7 sm:w-10 relative flex items-center justify-center shrink-0 self-stretch min-h-[32px]">
+                          <div
+                            style={!isExpanded ? { minHeight: `${collapsedHeightPx}px` } : undefined}
+                            className="w-7 sm:w-10 relative flex items-center justify-center shrink-0 self-stretch min-h-[32px]"
+                          >
                             <div className="absolute top-0 bottom-0 w-0 border-l-2 border-dashed border-sky-600/70 left-1/2 -translate-x-1/2" />
 
-                            {!isExpanded && isTrainInBlock && (() => {
-                              const idxInBlock = Math.max(
-                                0,
-                                item.stations.findIndex((ps: any) => ps.stationCode?.toUpperCase() === bubbleStationCode)
-                              );
-                              const frac =
-                                onboardGpsActive && gpsSnap
-                                  ? (idxInBlock + gpsSnap.segmentProgress) / Math.max(1, item.stations.length)
-                                  : 0.5;
-                              const topPct = Math.min(86, Math.max(14, Math.round(14 + frac * 72)));
+                            {showIconInCollapsedBlock && (() => {
+                              const topPct = Math.min(95, Math.max(5, Math.round(collapsedBlockFrac * 100)));
                               return (
                                 <div
                                   style={{ top: `${topPct}%` }}
@@ -5177,9 +5540,14 @@ export default function TrainDetails() {
                           <div className="flex-1 min-w-0 px-1 sm:px-2 text-left">
                             <button
                               onClick={() => toggleBlock(item.id)}
-                              className="text-[10px] sm:text-xs font-bold text-sky-400 hover:text-sky-300 flex items-center space-x-1 py-1 px-2 rounded-md bg-sky-950/40 border border-sky-900/30 cursor-pointer transition-all hover:bg-sky-900/20 active:scale-95"
+                              className="text-[10px] sm:text-xs font-bold text-sky-400 hover:text-sky-300 flex items-center flex-wrap gap-1 py-1 px-2 rounded-md bg-sky-950/40 border border-sky-900/30 cursor-pointer transition-all hover:bg-sky-900/20 active:scale-95"
                             >
                               <span>{isExpanded ? 'Hide' : 'Show'} {item.stations.length} non-stopping stations</span>
+                              {!isExpanded && blockTotalKm != null && blockTotalKm >= 10 && (
+                                <span className="text-[9px] font-mono text-slate-400 font-semibold">
+                                  ({blockTotalKm.toFixed(1)} km)
+                                </span>
+                              )}
                               {isBlockSkippedByDiversion && (
                                 <span className="ml-1 bg-amber-500/20 text-amber-300 px-1.5 py-0.2 rounded text-[8px] font-bold uppercase tracking-wider border border-amber-500/40">
                                   Skipped (Diverted)
@@ -5191,9 +5559,9 @@ export default function TrainDetails() {
                                 </span>
                               )}
                               <ChevronDown className={`h-3 w-3 transform transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
-                              {!isExpanded && isTrainInBlock && (
-                                <span className="ml-1 bg-sky-500/20 text-sky-400 px-1 py-0.2 rounded text-[7px] font-bold uppercase tracking-wider animate-pulse border border-sky-500/30">
-                                  Train here
+                              {showIconInCollapsedBlock && (
+                                <span className="ml-1 bg-sky-500/20 text-sky-300 px-1.5 py-0.2 rounded text-[7px] font-bold uppercase tracking-wider border border-sky-500/30">
+                                  Train here • {Math.round(collapsedBlockFrac * 100)}%
                                 </span>
                               )}
                             </button>
@@ -5205,7 +5573,7 @@ export default function TrainDetails() {
                         {/* Render pass-through stations list extended edge-to-edge to align with main timeline */}
                         {isExpanded && (
                           <div className="bg-slate-950/55 border-y border-slate-800/80 py-1.5 my-1 space-y-0.5">
-                            {item.stations.map((passStation: any) => {
+                            {item.stations.map((passStation: any, passIdx: number) => {
                               const passDay = stationDayMap.get(passStation.sequenceNumber) || passCursorDay;
                               const showPassDayDivider = passDay > passCursorDay;
                               if (showPassDayDivider) {
@@ -5256,11 +5624,24 @@ export default function TrainDetails() {
                                   ? passLiveStop.delayMinutes
                                   : (liveStatus?.delayMinutes ?? 0));
 
+                              const nextPassTarget = item.stations[passIdx + 1] || nextHaltItem;
+                              const nextPassTargetCode = nextPassTarget?.stationCode ? String(nextPassTarget.stationCode).toUpperCase() : '';
+                              const nextPassTargetLive = nextPassTargetCode ? liveStopByCode.get(nextPassTargetCode) : undefined;
+                              const passGapKm =
+                                typeof passStation.distance === 'number' && typeof nextPassTarget?.distance === 'number'
+                                  ? Math.max(0, nextPassTarget.distance - passStation.distance)
+                                  : null;
+                              const passInnerGapPx = computeSegmentGapPx(passGapKm, 'pass_inner');
+                              const passSegProgress = isTrainAtPassStation
+                                ? computeSegmentTravelProgress(passStation, nextPassTarget, passLiveStop, nextPassTargetLive, isPassAtStation, isPassStopDeparted)
+                                : 0;
+                              const moveIconOntoPassSpacer = Boolean(isTrainAtPassStation && isPassStopDeparted && !isPassAtStation && passInnerGapPx >= 18);
+
                               return (
                                 <div key={passStation.sequenceNumber}>
                                   {showPassDayDivider && renderDayDivider(passDay, `day-pass-${passDay}-${passStation.sequenceNumber}`)}
                                   <div
-                                    ref={isTrainAtPassStation ? activeTrainRowRef : undefined}
+                                    ref={isTrainAtPassStation && !moveIconOntoPassSpacer ? activeTrainRowRef : undefined}
                                     className={`flex items-center py-1.5 relative rounded transition-colors ${
                                     isTrainAtPassStation ? 'bg-sky-500/15 border border-sky-500/40 shadow-sm my-0.5' :
                                     isPassCancelled ? 'bg-rose-950/20 hover:bg-rose-950/30' : 'hover:bg-slate-900/50'
@@ -5308,7 +5689,7 @@ export default function TrainDetails() {
                                     <div className={`absolute top-0 bottom-0 w-0 border-l-2 border-dashed left-1/2 -translate-x-1/2 ${
                                       isPassCancelled ? 'border-rose-900/60' : 'border-sky-600/60'
                                     }`} />
-                                    {isTrainAtPassStation ? (
+                                    {isTrainAtPassStation && !moveIconOntoPassSpacer ? (
                                       <div className="relative flex items-center justify-center w-full h-full">
                                         <div className="h-4 w-4 rounded-full bg-slate-900 border-2 border-sky-400 z-10 flex items-center justify-center relative shadow-sm shadow-sky-500/40">
                                           <div className="h-2 w-2 bg-sky-400 rounded-full" />
@@ -5317,12 +5698,14 @@ export default function TrainDetails() {
                                         <div
                                           style={{
                                             top: `${
-                                              onboardGpsActive && gpsSnap && gpsSnap.segmentStartCode === passStation.stationCode?.toUpperCase()
+                                              onboardGpsActive && gpsSnap && gpsSnap.segmentStartCode === passStation.stationCode?.toUpperCase() && !isPassAtStation
                                                 ? Math.min(96, Math.max(50, Math.round(50 + gpsSnap.segmentProgress * 46)))
-                                                : 50
+                                                : isPassStopDeparted && !isPassAtStation
+                                                  ? 82
+                                                  : 50
                                             }%`,
                                           }}
-                                          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 bg-gradient-to-br from-sky-400 to-sky-600 text-white w-8 h-8 sm:w-9 sm:h-9 rounded-full shadow-lg shadow-sky-500/40 border-2 border-slate-900 animate-pulse flex items-center justify-center pointer-events-none transition-[top] duration-700 ease-linear"
+                                          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 bg-gradient-to-br from-sky-400 to-sky-600 text-white w-8 h-8 sm:w-9 sm:h-9 rounded-full shadow-lg shadow-sky-500/40 border-2 border-slate-900 flex items-center justify-center pointer-events-none transition-[top] duration-700 ease-linear"
                                         >
                                           <Train className="h-4 w-4 sm:h-5 sm:w-5" />
                                           <span className="absolute -bottom-1.5 bg-sky-950 text-[6px] sm:text-[7px] font-black px-1 rounded uppercase tracking-wider border border-sky-400 select-none">
@@ -5486,6 +5869,39 @@ export default function TrainDetails() {
                                     ) : null}
                                   </div>
                                   </div>
+                                  {passInnerGapPx > 0 && (
+                                    <div
+                                      ref={moveIconOntoPassSpacer ? activeTrainRowRef : undefined}
+                                      style={{ height: `${passInnerGapPx}px` }}
+                                      className="flex items-stretch relative select-none"
+                                    >
+                                      <div className="w-16 sm:w-24 text-right pr-1 sm:pr-2 shrink-0 flex items-center justify-end">
+                                        {passGapKm != null && passGapKm >= 6 && (
+                                          <span className="text-[8px] font-mono text-slate-600">
+                                            {passGapKm.toFixed(1)} km
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="w-7 sm:w-10 relative flex items-center justify-center shrink-0 self-stretch">
+                                        <div className={`absolute top-0 bottom-0 w-0 border-l-2 border-dashed left-1/2 -translate-x-1/2 ${
+                                          isPassCancelled ? 'border-rose-900/60' : 'border-sky-600/60'
+                                        }`} />
+                                        {moveIconOntoPassSpacer && (
+                                          <div
+                                            style={{ top: `${Math.min(88, Math.max(12, Math.round(passSegProgress * 100)))}%` }}
+                                            className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 bg-gradient-to-br from-sky-400 to-sky-600 text-white w-8 h-8 sm:w-9 sm:h-9 rounded-full shadow-lg shadow-sky-500/40 border-2 border-slate-900 flex items-center justify-center pointer-events-none transition-[top] duration-700 ease-linear"
+                                          >
+                                            <Train className="h-4 w-4 sm:h-5 sm:w-5" />
+                                            <span className="absolute -bottom-1.5 bg-sky-950 text-[6px] sm:text-[7px] font-black px-1 rounded uppercase tracking-wider border border-sky-400 select-none">
+                                              {onboardGpsActive ? 'GPS' : 'Live'}
+                                            </span>
+                                          </div>
+                                        )}
+                                      </div>
+                                      <div className="flex-1 min-w-0 px-1 sm:px-2" />
+                                      <div className="w-16 sm:w-24 shrink-0" />
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })}
