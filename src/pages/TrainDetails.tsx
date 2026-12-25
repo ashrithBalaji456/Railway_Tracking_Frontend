@@ -4818,13 +4818,50 @@ export default function TrainDetails() {
       )}
 
       {/* RailJournal-style Live Corridor & Crossing Schematic */}
-      {detailTab === 'NEAR' && (trainNumber || train?.trainNumber) && (
-        <TrainCorridorNearView
-          trainNumber={trainNumber || train?.trainNumber || ''}
-          centerStationCode={bubbleStationCode || liveStatus?.currentStationCode || undefined}
-          journeyDate={selectedJourneyDate || undefined}
-        />
-      )}
+      {detailTab === 'NEAR' && (trainNumber || train?.trainNumber) && (() => {
+        const rs = String(liveStatus?.runStatus || liveStatus?.status || '').trim().toLowerCase();
+        const routeStops = route?.stations || [];
+        const lastStop = routeStops.length >= 2 ? routeStops[routeStops.length - 1] : null;
+        const lastCode = String(lastStop?.stationCode || '').trim().toUpperCase();
+        const lastLiveStop = lastCode && Array.isArray(liveStatus?.stations)
+          ? liveStatus.stations.find((ls: any) => String(ls?.stationCode || '').trim().toUpperCase() === lastCode)
+          : null;
+        const isCancelledRun = Boolean(liveStatus?.isCancelled) || (rs.includes('cancel') && !rs.includes('partial'));
+        const lastStopStatus = String(lastLiveStop?.status || '').trim().toLowerCase();
+        const isCompletedRun =
+          rs === 'completed' ||
+          rs === 'reached' ||
+          rs === 'reached-destination' ||
+          rs === 'reached_destination' ||
+          rs === 'terminated' ||
+          rs === 'finished' ||
+          Boolean(
+            lastLiveStop &&
+            !lastLiveStop.isPredicted &&
+            lastStopStatus !== 'upcoming' &&
+            lastStopStatus !== 'scheduled' &&
+            lastLiveStop.actualArrival &&
+            String(lastLiveStop.actualArrival).trim() !== '' &&
+            lastLiveStop.actualArrival !== '-'
+          );
+        const inactiveReason: 'COMPLETED' | 'CANCELLED' | null = isCancelledRun
+          ? 'CANCELLED'
+          : isCompletedRun
+          ? 'COMPLETED'
+          : null;
+        const destLabel = lastStop?.stationName
+          ? `${lastStop.stationName}${lastCode ? ` (${lastCode})` : ''}`
+          : (train?.destinationStation || undefined);
+        return (
+          <TrainCorridorNearView
+            trainNumber={trainNumber || train?.trainNumber || ''}
+            centerStationCode={bubbleStationCode || liveStatus?.currentStationCode || undefined}
+            journeyDate={selectedJourneyDate || undefined}
+            inactiveReason={inactiveReason}
+            destinationLabel={destLabel}
+          />
+        );
+      })()}
 
       {/* Complete Station Route Timeline */}
       <div className={detailTab === 'NEAR' ? 'hidden' : 'bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg p-2.5 sm:p-5 space-y-3 sm:space-y-6'}>

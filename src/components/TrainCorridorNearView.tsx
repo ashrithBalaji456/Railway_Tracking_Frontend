@@ -64,6 +64,8 @@ interface TrainCorridorNearViewProps {
   trainNumber: string;
   centerStationCode?: string | null;
   journeyDate?: string;
+  inactiveReason?: 'COMPLETED' | 'CANCELLED' | null;
+  destinationLabel?: string | null;
 }
 
 const TOP_PAD = 66;
@@ -204,6 +206,8 @@ export default function TrainCorridorNearView({
   trainNumber,
   centerStationCode,
   journeyDate,
+  inactiveReason = null,
+  destinationLabel,
 }: TrainCorridorNearViewProps) {
   const navigate = useNavigate();
   const [data, setData] = useState<TrainCorridorPayload | null>(null);
@@ -216,6 +220,13 @@ export default function TrainCorridorNearView({
 
   const loadCorridor = useCallback(
     async (isManual = false) => {
+      if (inactiveReason) {
+        setLoading(false);
+        setRefreshing(false);
+        setError('');
+        setData(null);
+        return;
+      }
       const trainChanged = prevTrainNumberRef.current !== trainNumber;
       prevTrainNumberRef.current = trainNumber;
       if (isManual || !trainChanged) setRefreshing(true);
@@ -244,7 +255,7 @@ export default function TrainCorridorNearView({
         setRefreshing(false);
       }
     },
-    [trainNumber, centerStationCode, journeyDate]
+    [trainNumber, centerStationCode, journeyDate, inactiveReason]
   );
 
   useEffect(() => {
@@ -468,6 +479,23 @@ export default function TrainCorridorNearView({
 
   const hasOsmTracks = useMemo(() => segments.some((s) => s.trackSource === 'OSM'), [segments]);
 
+  if (inactiveReason) {
+    const destText = destinationLabel || 'its destination';
+    return (
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center space-y-2.5">
+        <TrainFront className="w-8 h-8 text-slate-500 mx-auto" />
+        <p className="text-sm font-bold text-slate-100">
+          {inactiveReason === 'CANCELLED'
+            ? 'This train run is cancelled'
+            : `This rake has already reached ${destText}`}
+        </p>
+        <p className="text-xs text-slate-400 max-w-md mx-auto">
+          Near / Crossings is only available for active or running trains, so past or completed rakes aren&apos;t shown next to current live traffic.
+        </p>
+      </div>
+    );
+  }
+
   if (loading && !data) {
     return (
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 flex flex-col items-center justify-center gap-3 text-slate-300">
@@ -558,9 +586,16 @@ export default function TrainCorridorNearView({
       </div>
 
       {stations.length === 0 ? (
-        <div className="p-8 text-center text-sm text-slate-400">
+        <div className="p-8 text-center text-sm text-slate-400 space-y-1.5">
           <TrainFront className="w-7 h-7 mx-auto mb-2 text-slate-600" />
-          No corridor stations loaded for this train yet.
+          <p className="font-semibold text-slate-200">
+            {data?.currentStationName
+              ? `This rake is not currently running (last at ${data.currentStationName}).`
+              : 'No active corridor traffic available for this rake.'}
+          </p>
+          <p className="text-xs text-slate-500">
+            Near / Crossings is only shown while a train is active or about to start.
+          </p>
         </div>
       ) : (
         <div className="overflow-x-auto">
