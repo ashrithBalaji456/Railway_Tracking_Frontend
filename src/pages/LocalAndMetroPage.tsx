@@ -67,6 +67,14 @@ interface SuburbanTrainItem {
   scheduledTime?: string;
   disruptionStatus?: string | null;
   disruptionMessage?: string | null;
+  disruptionDate?: string | null;
+}
+
+function formatShortRakeDate(ymd?: string | null): string | null {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd.trim())) return null;
+  const [y, m, d] = ymd.trim().split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(dt);
 }
 
 const CITY_TERMINALS: Record<string, { code: string; name: string }> = {
@@ -301,16 +309,18 @@ const LocalAndMetroPage: React.FC = () => {
 
             const dep = String(j.originDepartureTime || '').trim();
             const arr = String(j.destinationArrivalTime || '').trim();
+            const formattedArr = arr ? formatClock12hWithDelay(arr, 0) : '';
             mapped.push({
               trainNumber: num,
               trainName: tName,
               city: `${betweenFromStation.stationCode} → ${betweenToStation.stationCode}`,
-              lineTag: arr ? `${tag} • Arr ${arr}` : tag,
+              lineTag: formattedArr ? `${tag} • Arr ${formattedArr}` : tag,
               sourceStation: `${j.originStationName || j.originStationCode} (${j.originStationCode})`,
               destinationStation: `${j.destinationStationName || j.destinationStationCode} (${j.destinationStationCode})`,
               scheduledTime: dep,
               disruptionStatus: j.firstTrainDisruptionStatus ?? null,
               disruptionMessage: j.firstTrainDisruptionMessage ?? null,
+              disruptionDate: j.firstTrainJourneyDate ?? null,
             });
           }
           mapped.sort((a, b) => (parseHhMmToMinutes(a.scheduledTime) ?? 9999) - (parseHhMmToMinutes(b.scheduledTime) ?? 9999));
@@ -1343,6 +1353,11 @@ const LocalAndMetroPage: React.FC = () => {
                           {tr.lineTag}
                         </span>
                         <DisruptionBadge status={tr.disruptionStatus} />
+                        {tr.disruptionStatus && formatShortRakeDate(tr.disruptionDate) && (
+                          <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300">
+                            Rake: {formatShortRakeDate(tr.disruptionDate)}
+                          </span>
+                        )}
                         {tr.scheduledTime && (
                           <span
                             className={`text-xs font-extrabold flex items-center gap-1 px-2 py-0.5 rounded ${
@@ -1369,6 +1384,7 @@ const LocalAndMetroPage: React.FC = () => {
                       )}
                       {tr.disruptionStatus && tr.disruptionMessage && (
                         <div className="text-[10px] font-medium text-rose-300/90 mt-1 line-clamp-2 leading-snug">
+                          {formatShortRakeDate(tr.disruptionDate) ? `[${formatShortRakeDate(tr.disruptionDate)} rake] ` : ''}
                           {formatCleanDisruptionMessage(tr.disruptionMessage)}
                         </div>
                       )}
@@ -1468,26 +1484,20 @@ const LocalAndMetroPage: React.FC = () => {
                     return (
                       <div
                         key={`${hit.lineId}-${hit.stop.name}`}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => {
-                          setSelectedMetroId(hit.cityId);
-                          setMetroFromStation(hit.stop.name);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setSelectedMetroId(hit.cityId);
-                            setMetroFromStation(hit.stop.name);
-                          }
-                        }}
-                        className={`text-left p-3 rounded-xl border transition cursor-pointer flex flex-col justify-between gap-2 ${
+                        className={`text-left p-3 rounded-xl border transition flex flex-col justify-between gap-2 ${
                           isSource
                             ? 'bg-emerald-950/60 border-emerald-400 ring-1 ring-emerald-400/50'
                             : 'bg-slate-950 border-slate-800 hover:border-emerald-500/50'
                         }`}
                       >
-                        <div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedMetroId(hit.cityId);
+                            setMetroFromStation(hit.stop.name);
+                          }}
+                          className="w-full text-left cursor-pointer"
+                        >
                           <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white truncate">
                               <span
@@ -1504,16 +1514,22 @@ const LocalAndMetroPage: React.FC = () => {
                             <span>{hit.lineName}</span>
                             <span>~{formatDurationInHours(hit.walkMinutes)} walk</span>
                           </div>
-                        </div>
+                        </button>
 
                         <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
-                          <span className="text-[10px] font-semibold text-slate-400">
-                            {isSource ? 'Selected From' : 'Tap to set From'}
-                          </span>
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
+                            onClick={() => {
+                              setSelectedMetroId(hit.cityId);
+                              setMetroFromStation(hit.stop.name);
+                            }}
+                            className="text-[10px] font-semibold text-slate-400 hover:text-emerald-300 cursor-pointer"
+                          >
+                            {isSource ? 'Selected From' : 'Tap to set From'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
                               openGoogleMapsDirections({
                                 originLat: metroGps?.lat,
                                 originLng: metroGps?.lng,

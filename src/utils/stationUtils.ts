@@ -1,11 +1,9 @@
-import allStationsMeta from '../data/allStationsMeta.json';
+import { getStationsMetaSync } from './staticDataLoader';
 
 /**
  * Utility functions for Indian Railway station code-to-name lookup and formatting.
  * Ensures users always see human-readable station names instead of cryptic codes (e.g., 'SC -> R').
  */
-
-const ALL_STATIONS_META = allStationsMeta as unknown as Record<string, string[]>;
 
 function toTitleCaseStation(raw: string): string {
   return raw
@@ -278,8 +276,8 @@ export function getStationDisplayName(codeOrName?: string | null): string {
     return `${STATION_NAMES[upper]} (${upper})`;
   }
 
-  // Fallback to bundled 10,794-station directory (fixes SIPT -> Siddipet, WADI -> Wadi, etc.)
-  const metaRow = ALL_STATIONS_META[upper];
+  // Fallback to lazily loaded 10,794-station directory (fixes SIPT -> Siddipet, WADI -> Wadi, etc.)
+  const metaRow = getStationsMetaSync()?.[upper];
   if (metaRow && metaRow[0]) {
     const rawName = metaRow[0].trim();
     const formattedName = rawName === rawName.toUpperCase() ? toTitleCaseStation(rawName) : rawName;

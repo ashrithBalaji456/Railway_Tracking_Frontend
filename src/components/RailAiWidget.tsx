@@ -2,7 +2,6 @@ import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { X, Send, AlertCircle, Brain, Search, Zap, CheckCircle2, Cpu } from 'lucide-react';
 import api from '../services/api';
-import { getStationGastronomy } from '../data/stationGastronomy';
 import { useModalBackGesture } from '../utils/modalBackGesture';
 
 interface RailAiResponseData {
@@ -151,12 +150,15 @@ export default function RailAiWidget() {
         }
       ]);
     }
-  }, [isOpen, trainCtx]);
+  }, [isOpen, trainCtx, messages.length]);
 
   useEffect(() => {
     // Scroll to bottom
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
+
+  const sendMessageRef = useRef<any>(null);
+  const openPromptTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const handleOpenWithPrompt = (e: any) => {
@@ -167,13 +169,17 @@ export default function RailAiWidget() {
       if (ctx) setStoryContext(ctx);
       setIsOpen(true);
       if (prompt) {
-        setTimeout(() => {
-          handleSendMessage(prompt, train, ctx);
+        if (openPromptTimerRef.current) window.clearTimeout(openPromptTimerRef.current);
+        openPromptTimerRef.current = window.setTimeout(() => {
+          sendMessageRef.current?.(prompt, train, ctx);
         }, 150);
       }
     };
     window.addEventListener('rail-ai:open' as any, handleOpenWithPrompt);
-    return () => window.removeEventListener('rail-ai:open' as any, handleOpenWithPrompt);
+    return () => {
+      window.removeEventListener('rail-ai:open' as any, handleOpenWithPrompt);
+      if (openPromptTimerRef.current) window.clearTimeout(openPromptTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -186,7 +192,7 @@ export default function RailAiWidget() {
     return () => window.removeEventListener('railtracker:train-live-bar', syncBarMode);
   }, [location.pathname]);
 
-  const resolveLocalFallback = (query: string, ctxOverride?: any): string | null => {
+  const resolveLocalFallback = async (query: string, ctxOverride?: any): Promise<string | null> => {
     const q = query.toLowerCase();
     const ctx = ctxOverride || storyContext;
 
@@ -194,6 +200,7 @@ export default function RailAiWidget() {
     if (q.includes('food') || q.includes('specialt') || q.includes('stall') || q.includes('snack') || q.includes('delicac') || q.includes('eat')) {
       const codeMatch = query.match(/\(([A-Z0-9]{2,6})\)/i) || query.match(/at\s+([A-Za-z0-9\s]+?)(?:\s*\(|$|\?)/i);
       const extractedCode = codeMatch ? codeMatch[1].trim() : undefined;
+      const { getStationGastronomy } = await import('../data/stationGastronomy');
       const food = getStationGastronomy(extractedCode);
       return `🍛 **${food.delicacyTitle}** (${food.state})\n\n` +
         `• **Signature Trackside Delicacy:** ${food.badgeEmoji} ${food.badgeShortText} — ${food.description}\n` +
@@ -233,11 +240,11 @@ export default function RailAiWidget() {
           return `🎫 **Timings & IRCTC Booking Rules for Himalayan Queen & Vistadome:**\n\n` +
             `• **52453 Himalayan Queen (UNESCO Toy Train):**\n` +
             `  * **Kalka (KLK) Departure:** 05:45 AM | **Shimla (SML) Arrival:** 11:05 AM (5h 20m)\n` +
-            `  * **Return (52454):** Departs Shimla at 18:30 PM, arrives Kalka at 23:30 PM.\n` +
+            `  * **Return (52454):** Departs Shimla at 06:30 PM, arrives Kalka at 11:30 PM.\n` +
             `  * **Classes & Fare:** Chair Car (CC) ~₹470. Features cushioned bucket seats with oversized observation windows across 102 tunnels.\n\n` +
             `• **52459 Him Darshan Express (All-Vistadome):**\n` +
             `  * **Kalka (KLK) Departure:** 07:00 AM | **Shimla (SML) Arrival:** 12:30 PM (5h 30m)\n` +
-            `  * **Return (52460):** Departs Shimla at 15:50 PM, arrives Kalka at 21:15 PM.\n` +
+            `  * **Return (52460):** Departs Shimla at 03:50 PM, arrives Kalka at 09:15 PM.\n` +
             `  * **Classes & Fare:** Executive Vistadome (EV) ~₹630. Features all-glass ceilings, panoramic window blinds, and reversible swivel seats.\n\n` +
             `📋 **Official IRCTC Booking Rules:**\n` +
             `• **Advance Reservation Period (ARP):** Opens **30 days** in advance at 08:00 AM on IRCTC (unlike regular broad-gauge 60-day ARP).\n` +
@@ -326,7 +333,7 @@ export default function RailAiWidget() {
           data.response?.includes('provide a valid train number') ||
           data.response?.includes('GEMINI_API_KEY')
         ) {
-          const smartFallback = resolveLocalFallback(textToSend, effectiveCtx);
+          const smartFallback = await resolveLocalFallback(textToSend, effectiveCtx);
           if (smartFallback) {
             data.response = smartFallback;
             data.toolsUsed = ['Himalayan Rail Corridor & Heritage Knowledgebase'];
@@ -341,7 +348,7 @@ export default function RailAiWidget() {
           responseType: data.responseType
         }]);
       } else {
-        const fallbackText = resolveLocalFallback(textToSend, effectiveCtx);
+        const fallbackText = await resolveLocalFallback(textToSend, effectiveCtx);
         if (fallbackText) {
           setMessages((prev) => [...prev, {
             sender: 'ai',
@@ -358,7 +365,7 @@ export default function RailAiWidget() {
         }
       }
     } catch (err: any) {
-      const fallbackText = resolveLocalFallback(textToSend, effectiveCtx);
+      const fallbackText = await resolveLocalFallback(textToSend, effectiveCtx);
       if (fallbackText) {
         setMessages((prev) => [...prev, {
           sender: 'ai',
@@ -378,6 +385,7 @@ export default function RailAiWidget() {
       setLoading(false);
     }
   };
+  sendMessageRef.current = handleSendMessage;
 
   const handleSuggestClick = (suggestion: string) => {
     handleSendMessage(suggestion);
@@ -400,19 +408,19 @@ export default function RailAiWidget() {
 
   return (
     <div
-      className={`fixed right-2 sm:right-6 ${isOpen ? 'z-50' : 'z-40'} flex flex-col items-end transition-all duration-200 ${
-        isTrainPage
-          ? trainBottomPositionClass
-          : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
-      }`}
+      className={`fixed right-1.5 sm:right-6 ${isOpen ? 'z-50' : 'z-40'} flex flex-col items-end transition-all duration-200 ${isTrainPage
+        ? trainBottomPositionClass
+        : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
+        }`}
     >
       {/* Floating Chat Bubble Button */}
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
-          className="bg-indigo-600 hover:bg-indigo-500 text-white p-2.5 sm:p-3.5 rounded-full shadow-2xl hover:shadow-indigo-500/20 hover:scale-105 transition-all cursor-pointer flex items-center justify-center border border-indigo-500/40 relative group"
+          aria-label="Open RailAI Assistant"
+          className="bg-indigo-600 hover:bg-indigo-500 text-white p-2 sm:p-3.5 rounded-full shadow-2xl hover:shadow-indigo-500/20 hover:scale-105 transition-all cursor-pointer flex items-center justify-center border border-indigo-500/40 relative group opacity-95 hover:opacity-100"
         >
-          <Brain className="h-5 w-5 sm:h-6 sm:w-6" />
+          <Brain className="h-4 w-4 sm:h-6 sm:w-6" />
           <span className="absolute -top-1 -right-1 flex h-3 w-3">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
             <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
@@ -500,11 +508,10 @@ export default function RailAiWidget() {
                       )}
 
                       <div
-                        className={`rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                          m.sender === 'user'
-                            ? 'bg-indigo-600 text-white rounded-tr-none'
-                            : 'bg-slate-950/80 border border-slate-850 text-slate-250 rounded-tl-none'
-                        }`}
+                        className={`rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${m.sender === 'user'
+                          ? 'bg-indigo-600 text-white rounded-tr-none'
+                          : 'bg-slate-950/80 border border-slate-850 text-slate-250 rounded-tl-none'
+                          }`}
                       >
                         {m.sender === 'ai' ? renderFormattedText(m.text) : m.text}
                       </div>
@@ -512,13 +519,12 @@ export default function RailAiWidget() {
                       {/* Confidence badge */}
                       {m.sender === 'ai' && m.responseType === 'INTELLIGENCE' && m.confidence && (
                         <div className="flex items-center space-x-1 ml-1">
-                          <span className={`h-1.5 w-1.5 rounded-full ${
-                            m.confidence === 'HIGH' ? 'bg-emerald-500' :
+                          <span className={`h-1.5 w-1.5 rounded-full ${m.confidence === 'HIGH' ? 'bg-emerald-500' :
                             m.confidence === 'MEDIUM' ? 'bg-amber-500' : 'bg-red-500'
-                          }`}></span>
+                            }`}></span>
                           <span className="text-[9px] text-slate-600 uppercase tracking-wider font-bold">
                             {m.confidence === 'HIGH' ? 'Verified by live data' :
-                             m.confidence === 'MEDIUM' ? 'Partially verified' : 'Limited data'}
+                              m.confidence === 'MEDIUM' ? 'Partially verified' : 'Limited data'}
                           </span>
                         </div>
                       )}

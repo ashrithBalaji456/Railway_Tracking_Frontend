@@ -10,8 +10,9 @@ import InAppNotificationToast from './components/InAppNotificationToast';
 import ActiveAlarmBanner from './components/ActiveAlarmBanner';
 import PermissionPromptBanner from './components/PermissionPromptBanner';
 import WelcomeGuideModal from './components/WelcomeGuideModal';
-import RailAiWidget from './components/RailAiWidget';
 import ProtectedRoute from './components/ProtectedRoute';
+
+const RailAiWidget = lazy(() => import('./components/RailAiWidget'));
 
 const ExploreHub = lazy(() => import('./pages/ExploreHub'));
 const LocalAndMetroPage = lazy(() => import('./pages/LocalAndMetroPage'));
@@ -98,9 +99,11 @@ function AppLayout({
       </main>
 
       {!isFullPageCanvas && <Footer />}
-      {!isTrainTrackingPage && <div className="h-20 sm:h-24 shrink-0" aria-hidden="true" />}
+      {!isTrainTrackingPage && <div className="h-24 shrink-0" aria-hidden="true" />}
       {!isTrainTrackingPage && <BottomNavDock />}
-      <RailAiWidget />
+      <Suspense fallback={null}>
+        <RailAiWidget />
+      </Suspense>
       <InAppNotificationToast />
       <PermissionPromptBanner />
       <WelcomeGuideModal

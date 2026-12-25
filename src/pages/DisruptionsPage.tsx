@@ -25,7 +25,7 @@ import type { TrainException, TrainExceptionSummary, TrainBetweenStations } from
 import DisruptionAlertModal from '../components/DisruptionAlertModal';
 import { formatCleanDisruptionMessage } from '../utils/liveStatusUtils';
 import CurvedSelect from '../components/CurvedSelect';
-import { formatDelayInHours, formatDurationInHours } from '../utils/liveStatusUtils';
+import { formatClock12hWithDelay, formatDelayInHours, formatDurationInHours } from '../utils/liveStatusUtils';
 import { useModalBackGesture } from '../utils/modalBackGesture';
 
 export default function DisruptionsPage() {
@@ -1241,15 +1241,15 @@ export default function DisruptionsPage() {
 
                         <div className="flex items-center gap-3 text-xs text-slate-400">
                           <div>
-                            Dep: <span className="text-slate-200 font-semibold">{train.departureTime || '—'}</span> ({train.fromStationCode})
+                            Dep: <span className="text-slate-200 font-semibold">{train.departureTime ? formatClock12hWithDelay(train.departureTime, 0) : '—'}</span> ({train.fromStationCode})
                           </div>
                           <div>→</div>
                           <div>
-                            Arr: <span className="text-slate-200 font-semibold">{train.arrivalTime || '—'}</span> ({train.toStationCode})
+                            Arr: <span className="text-slate-200 font-semibold">{train.arrivalTime ? formatClock12hWithDelay(train.arrivalTime, 0) : '—'}</span> ({train.toStationCode})
                           </div>
                           {train.durationMinutes && (
                             <div className="text-slate-500">
-                              ({Math.floor(train.durationMinutes / 60)}h {train.durationMinutes % 60}m)
+                              ({formatDurationInHours(train.durationMinutes)})
                             </div>
                           )}
                         </div>

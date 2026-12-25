@@ -14,8 +14,9 @@ import { getStationCoords } from '../utils/stationClusters';
 import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleMapsLinks';
 import NearbyStationsPanel from '../components/NearbyStationsPanel';
 import RakeTypeBadge from '../components/RakeTypeBadge';
+import DisruptionBadge from '../components/DisruptionBadge';
 import CurvedSelect from '../components/CurvedSelect';
-import { formatDelayInHours, formatDurationInHours } from '../utils/liveStatusUtils';
+import { formatClock12hWithDelay, formatDelayInHours, formatDurationInHours, formatCleanDisruptionMessage, getIstDateYmd } from '../utils/liveStatusUtils';
 import { useModalBackGesture } from '../utils/modalBackGesture';
 
 const JOURNEY_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -133,6 +134,12 @@ export default function JourneyPlanner() {
     setEmailModalJourney(journey);
   };
 
+  const emailCloseTimerRef = useRef<number | null>(null);
+  const journeyPlanReqSeqRef = useRef(0);
+  useEffect(() => () => {
+    if (emailCloseTimerRef.current) window.clearTimeout(emailCloseTimerRef.current);
+  }, []);
+
   const handleSendItineraryEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailInput.trim() || !emailModalJourney) return;
@@ -152,7 +159,8 @@ export default function JourneyPlanner() {
           type: 'success',
           message: `Itinerary sent to ${emailInput.trim()} via Brevo!`,
         });
-        setTimeout(() => {
+        if (emailCloseTimerRef.current) window.clearTimeout(emailCloseTimerRef.current);
+        emailCloseTimerRef.current = window.setTimeout(() => {
           setEmailModalJourney(null);
           setEmailStatus(null);
         }, 2200);
@@ -218,9 +226,14 @@ export default function JourneyPlanner() {
           setDestQuery(`${dMatch.stationName} (${dMatch.stationCode})`);
 
           const dateParam = dt ? `&date=${dt}` : '';
-          const planRes: any = await api.get(`/api/v1/journey/plan?source=${src}&destination=${dst}${dateParam}`);
+          const nearbyParam = nb !== null ? `&nearby=${nb === 'true'}` : `&nearby=${includeNearby}`;
+          const reqId = ++journeyPlanReqSeqRef.current;
+          const planRes: any = await api.get(`/api/v1/journey/plan?source=${src}&destination=${dst}${dateParam}${nearbyParam}`);
+          if (reqId !== journeyPlanReqSeqRef.current) return;
           if (planRes.success && planRes.data) {
             setJourneys(planRes.data);
+            setOverlayData({});
+            setShowOverlay(false);
             setSearched(true);
             journeyPlanCache.set(cacheKey, {
               journeys: planRes.data,
@@ -244,17 +257,21 @@ export default function JourneyPlanner() {
       setSourceList([]);
       return;
     }
+    let cancelled = false;
     const delayDebounce = setTimeout(async () => {
       try {
-        const response: any = await api.get(`/api/v1/stations?query=${sourceQuery}`);
-        if (response.success && response.data) {
+        const response: any = await api.get(`/api/v1/stations?query=${encodeURIComponent(sourceQuery)}`);
+        if (!cancelled && response.success && response.data) {
           setSourceList(response.data);
         }
       } catch (err) {
-        console.error('Error searching source stations', err);
+        if (!cancelled) console.error('Error searching source stations', err);
       }
     }, 250);
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [sourceQuery]);
 
   // Debounced Autocomplete for Destination Station
@@ -263,17 +280,21 @@ export default function JourneyPlanner() {
       setDestList([]);
       return;
     }
+    let cancelled = false;
     const delayDebounce = setTimeout(async () => {
       try {
-        const response: any = await api.get(`/api/v1/stations?query=${destQuery}`);
-        if (response.success && response.data) {
+        const response: any = await api.get(`/api/v1/stations?query=${encodeURIComponent(destQuery)}`);
+        if (!cancelled && response.success && response.data) {
           setDestList(response.data);
         }
       } catch (err) {
-        console.error('Error searching dest stations', err);
+        if (!cancelled) console.error('Error searching dest stations', err);
       }
     }, 250);
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [destQuery]);
 
   const executePlanSearch = async (srcStation: any, dstStation: any, dateVal?: string) => {
@@ -299,16 +320,21 @@ export default function JourneyPlanner() {
     setError('');
     setSearched(true);
     setJourneys([]); // Clear stale results immediately
+    setOverlayData({});
+    setShowOverlay(false);
 
     const effectiveDate = dateVal !== undefined ? dateVal : travelDate;
     const dateParam = effectiveDate ? `&date=${effectiveDate}` : '';
-    
-    navigate(`/journey?source=${srcStation.stationCode}&destination=${dstStation.stationCode}${dateParam}`, { replace: true });
+    const nearbyParam = `&nearby=${includeNearby}`;
+    const reqId = ++journeyPlanReqSeqRef.current;
+
+    navigate(`/journey?source=${srcStation.stationCode}&destination=${dstStation.stationCode}${dateParam}${nearbyParam}`, { replace: true });
 
     try {
       const response: any = await api.get(
-        `/api/v1/journey/plan?source=${srcStation.stationCode}&destination=${dstStation.stationCode}${dateParam}`
+        `/api/v1/journey/plan?source=${srcStation.stationCode}&destination=${dstStation.stationCode}${dateParam}${nearbyParam}`
       );
+      if (reqId !== journeyPlanReqSeqRef.current) return;
       if (response && response.success && response.data) {
         setJourneys(response.data);
       } else if (Array.isArray(response)) {
@@ -319,10 +345,11 @@ export default function JourneyPlanner() {
         setJourneys([]);
       }
     } catch (err: any) {
+      if (reqId !== journeyPlanReqSeqRef.current) return;
       setError(err.message || 'Failed to solve journey routes.');
       setJourneys([]);
     } finally {
-      setLoading(false);
+      if (reqId === journeyPlanReqSeqRef.current) setLoading(false);
     }
   };
 
@@ -336,16 +363,8 @@ export default function JourneyPlanner() {
 
   const formatTimeToAMPM = (timeStr?: string) => {
     if (!timeStr) return '--:--';
-    if (timeStr.includes('AM') || timeStr.includes('PM')) return timeStr;
-    const parts = timeStr.split(':');
-    let hours = parseInt(parts[0], 10);
-    const rawMin = (parts[1] || '00').substring(0, 2);
-    const minutes = rawMin.length === 1 ? `0${rawMin}` : rawMin;
-    if (isNaN(hours)) return timeStr;
-    const ampm = hours >= 12 ? 'PM' : 'AM';
-    hours = hours % 12;
-    hours = hours ? hours : 12;
-    return `${hours}:${minutes} ${ampm}`;
+    const out = formatClock12hWithDelay(timeStr, 0);
+    return out || timeStr;
   };
 
   const formatCompactDuration = (mins?: number) => {
@@ -428,19 +447,15 @@ export default function JourneyPlanner() {
     return [raw1, raw2];
   };
 
-  // RailRadar Delay Engine: Delays are deterministic or live
-  const getTypicalDelayMinutes = (trainNumber: string) => {
-    if (overlayData[trainNumber] !== undefined) return overlayData[trainNumber];
-    const num = parseInt(trainNumber, 10);
-    if (isNaN(num)) return 0;
-    // Exactly matches RailRadar sample modulo delay formula
-    if (trainNumber === '07052') return 0;
-    return num % 55;
+  // Only real backend delay-overlay metrics — never synthetic modulo/fallback delays
+  const getTypicalDelayMinutes = (trainNumber: string): number | null => {
+    const val = overlayData[trainNumber];
+    return typeof val === 'number' && !Number.isNaN(val) ? val : null;
   };
 
   const getDirectTrainDelayNote = (j: any) => {
     const delay = getTypicalDelayMinutes(j.firstTrainNumber);
-    if (delay > 0) {
+    if (delay !== null && delay > 0) {
       const destName = translateName(j.destinationStationName, language) || j.destinationStationCode;
       return `Train ${j.firstTrainNumber} usually runs ${formatDelayInHours(delay)} late into ${destName} (${j.destinationStationCode}).`;
     }
@@ -451,15 +466,18 @@ export default function JourneyPlanner() {
     const stationName = translateName(j.transferStationName, language) || j.transferStationCode;
     const code = j.transferStationCode;
     const train1 = j.firstTrainNumber;
-    const delay = getTypicalDelayMinutes(train1) || 35;
-    const delayText = formatDelayInHours(delay);
-
-    const layover = j.layoverMinutes || 180;
-    const buffer = Math.max(15, layover - delay);
-    const bufferText = formatDurationInHours(buffer);
+    const delay = getTypicalDelayMinutes(train1);
+    const layover = j.layoverMinutes;
     const nextTrain = j.secondTrainNumber;
     const nextTime = formatTimeToAMPM(j.transferDepartureTime);
-    return `Change at ${stationName} (${code}). Train ${train1} usually runs ${delayText} late, leaving you ${bufferText} to switch. If missed, the next train is ${nextTrain} at ${nextTime}.`;
+    if (delay !== null && delay > 0 && typeof layover === 'number') {
+      const delayText = formatDelayInHours(delay);
+      const buffer = Math.max(0, layover - delay);
+      const bufferText = formatDurationInHours(buffer);
+      return `Change at ${stationName} (${code}). Train ${train1} averages ${delayText} late, leaving ~${bufferText} to switch to ${nextTrain} (${nextTime}).`;
+    }
+    const layoverText = typeof layover === 'number' ? ` (${formatDurationInHours(layover)} layover)` : '';
+    return `Change at ${stationName} (${code})${layoverText} to board ${nextTrain} at ${nextTime}.`;
   };
 
   const swapStations = () => {
@@ -486,15 +504,16 @@ export default function JourneyPlanner() {
       return;
     }
     setShowOverlay(true);
-    if (Object.keys(overlayData).length > 0) return;
-
     const trainNumbers: string[] = [];
     journeys.forEach((j) => {
       if (j.firstTrainNumber) trainNumbers.push(j.firstTrainNumber);
       if (j.secondTrainNumber) trainNumbers.push(j.secondTrainNumber);
     });
     const unique = Array.from(new Set(trainNumbers));
+    if (unique.length === 0) return;
     const overlayKey = `${unique.join(',')}|${travelDate}`;
+    const hasAllTrains = unique.every((tn) => overlayData[tn] !== undefined);
+    if (hasAllTrains) return;
     const cachedOverlay = journeyOverlayCache.get(overlayKey);
     if (cachedOverlay && Date.now() - cachedOverlay.timestamp < JOURNEY_CACHE_TTL_MS) {
       setOverlayData(cachedOverlay.data);
@@ -949,7 +968,7 @@ export default function JourneyPlanner() {
         ))}
 
         {/* + Add Another City Button */}
-        <div className="pt-1">
+        <div className="pt-1 space-y-2">
           <button
             type="button"
             onClick={() => setIntermediateCities(prev => [...prev, ''])}
@@ -958,6 +977,55 @@ export default function JourneyPlanner() {
             <Plus className="w-4 h-4" />
             <span>Add Another City</span>
           </button>
+
+          {intermediateCities.some((c) => c.trim().length > 0) && (() => {
+            const parseStopCode = (raw: string): string | null => {
+              const m = raw.match(/\(([A-Za-z0-9]{2,6})\)/);
+              if (m) return m[1].toUpperCase();
+              const clean = raw.trim().toUpperCase();
+              return /^[A-Z0-9]{2,5}$/.test(clean) ? clean : null;
+            };
+            const chain: Array<{ code: string; label: string }> = [];
+            if (selectedSource?.stationCode) {
+              chain.push({ code: selectedSource.stationCode.toUpperCase(), label: selectedSource.stationCode.toUpperCase() });
+            }
+            intermediateCities.forEach((raw) => {
+              const code = parseStopCode(raw);
+              if (code) chain.push({ code, label: code });
+            });
+            if (selectedDest?.stationCode) {
+              chain.push({ code: selectedDest.stationCode.toUpperCase(), label: selectedDest.stationCode.toUpperCase() });
+            }
+            return (
+              <div className="rounded-xl border border-slate-700/80 bg-slate-950/60 p-2.5 space-y-1.5 text-[11px] text-slate-300">
+                <p className="text-slate-400 leading-snug">
+                  Main search finds origin-to-destination trains directly. Tap a leg below to search stopovers through your Via stations (use station codes like <span className="font-mono text-slate-200">TPTY</span> or <span className="font-mono text-slate-200">Tirupati (TPTY)</span>).
+                </p>
+                {chain.length >= 3 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {chain.slice(0, -1).map((from, i) => {
+                      const to = chain[i + 1];
+                      return (
+                        <button
+                          key={`${from.code}-${to.code}-${i}`}
+                          type="button"
+                          onClick={() => executePlanSearch(
+                            { stationCode: from.code, stationName: from.code },
+                            { stationCode: to.code, stationName: to.code },
+                            travelDate
+                          )}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/35 border border-blue-500/40 text-blue-200 font-bold cursor-pointer transition"
+                        >
+                          <span>Leg {i + 1}:</span>
+                          <span className="font-mono">{from.code} → {to.code}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Transfers & Nearby Controls */}
@@ -1099,7 +1167,7 @@ export default function JourneyPlanner() {
               </div>
 
               <span className="font-mono text-slate-400 text-xs hidden sm:inline">
-                {travelDate || new Date().toISOString().split('T')[0]}
+                {travelDate || getIstDateYmd(0)}
               </span>
 
               {journeys.length > 0 && (
@@ -1158,6 +1226,9 @@ export default function JourneyPlanner() {
                               <span className="font-bold text-white text-xs sm:text-sm tracking-wide">{j.firstTrainNumber}</span>
                               <span className="text-xs text-slate-300 font-medium truncate">{translateName(j.firstTrainName, language)}</span>
                               <RakeTypeBadge rakeType={j.firstTrainRakeType} size="xs" />
+                              {j.firstTrainDisruptionStatus && (
+                                <DisruptionBadge status={j.firstTrainDisruptionStatus} size="sm" />
+                              )}
                             </div>
                             <Link
                               to={`/trains/${j.firstTrainNumber}?journeyDate=${encodeURIComponent(j.firstTrainJourneyDate || travelDate || '')}${j.originStationCode ? `&station=${encodeURIComponent(j.originStationCode)}` : ''}`}
@@ -1168,6 +1239,13 @@ export default function JourneyPlanner() {
                               <span>Timetable</span>
                             </Link>
                           </div>
+
+                          {j.firstTrainDisruptionStatus && j.firstTrainDisruptionMessage && (
+                            <p className="text-[11px] font-medium text-rose-300/90 leading-snug">
+                              {j.firstTrainJourneyDate ? `${j.firstTrainJourneyDate} rake • ` : ''}
+                              {formatCleanDisruptionMessage(j.firstTrainDisruptionMessage)}
+                            </p>
+                          )}
 
                           <div className="flex items-center justify-between gap-2 pt-1 text-xs">
                             <div className="text-left min-w-[70px]">

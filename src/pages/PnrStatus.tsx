@@ -22,6 +22,7 @@ import {
   Send
 } from 'lucide-react';
 import api from '../services/api';
+import { getIstDateYmd } from '../utils/liveStatusUtils';
 import whatsappShareService from '../utils/whatsappShareService';
 import SmartPnrPredictorCard from '../components/SmartPnrPredictorCard';
 import CustomSoundManagerModal from '../components/CustomSoundManagerModal';
@@ -142,11 +143,7 @@ export default function PnrStatus() {
   const [reminderPnr, setReminderPnr] = useState('');
   const [reminderTrain, setReminderTrain] = useState('');
   const [reminderTrainName, setReminderTrainName] = useState('');
-  const [reminderDate, setReminderDate] = useState(() => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return tomorrow.toISOString().split('T')[0];
-  });
+  const [reminderDate, setReminderDate] = useState(() => getIstDateYmd(1));
   const [reminderEmail, setReminderEmail] = useState(localStorage.getItem('email') || '');
   const [reminderLoading, setReminderLoading] = useState(false);
   const [reminderTesting, setReminderTesting] = useState(false);
@@ -304,7 +301,7 @@ export default function PnrStatus() {
         pnr: targetPnr,
         trainNumber: effectiveTrain,
         trainName: reminderTrainName.trim() || 'Rajdhani Express',
-        travelDate: reminderDate || new Date().toISOString().split('T')[0],
+        travelDate: reminderDate || getIstDateYmd(0),
         email: reminderEmail.trim()
       });
       setReminderMessage({
@@ -671,7 +668,7 @@ export default function PnrStatus() {
               </label>
               <input
                 type="date"
-                min={new Date().toISOString().split("T")[0]}
+                min={getIstDateYmd(0)}
                 value={reminderDate}
                 onChange={(e) => setReminderDate(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm font-semibold text-white focus:outline-none focus:border-indigo-500 [color-scheme:dark]"
@@ -869,7 +866,7 @@ export default function PnrStatus() {
                     pnr: effectivePnr,
                     trainNumber: effectiveTrain,
                     trainName: reminderTrainName.trim() || undefined,
-                    travelDate: reminderDate || new Date().toISOString().split("T")[0]
+                    travelDate: reminderDate || getIstDateYmd(0)
                   });
                 }}
                 title="Share this journey reminder to WhatsApp"

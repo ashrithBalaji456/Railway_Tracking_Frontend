@@ -1,4 +1,4 @@
-import stationCoordsRaw from '../data/stationCoordinates.json';
+import { getStationCoordsSync } from './staticDataLoader';
 import { ALL_STATIONS } from './stationSearchHelper';
 import { haversineKm, type MetroRouteOption } from './metroRouter';
 import type { MetroCitySystem, MetroStationStop } from '../data/metroSystemsData';
@@ -40,20 +40,25 @@ interface IndexedRailStation {
   lng: number;
 }
 
-const stationCoordsMap = stationCoordsRaw as unknown as Record<string, number[]>;
-
 let cachedRailIndex: IndexedRailStation[] | null = null;
 let cachedRailByCode: Map<string, IndexedRailStation> | null = null;
+let cachedRailHasNames = false;
 
 function ensureRailIndex() {
-  if (cachedRailIndex && cachedRailByCode) {
+  const stationCoordsMap = getStationCoordsSync();
+  const hasNamesNow = ALL_STATIONS.length > 0;
+  if (cachedRailIndex && cachedRailByCode && cachedRailIndex.length > 0 && (!hasNamesNow || cachedRailHasNames)) {
     return { list: cachedRailIndex, byCode: cachedRailByCode };
+  }
+  if (!stationCoordsMap) {
+    return { list: [] as IndexedRailStation[], byCode: new Map<string, IndexedRailStation>() };
   }
 
   const nameByCode = new Map<string, string>();
   for (const st of ALL_STATIONS) {
     nameByCode.set(st.stationCode.toUpperCase(), st.stationName);
   }
+  cachedRailHasNames = hasNamesNow;
 
   const list: IndexedRailStation[] = [];
   const byCode = new Map<string, IndexedRailStation>();

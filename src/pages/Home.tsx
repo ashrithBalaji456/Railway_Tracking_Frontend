@@ -8,6 +8,10 @@ import { getStationDisplayName, formatRouteSubtitle } from '../utils/stationUtil
 import RecentSearchesBar from '../components/RecentSearchesBar';
 import RecentSearchesDropdown from '../components/RecentSearchesDropdown';
 import { getStationCategory } from '../utils/stationClusters';
+import {
+  ensureStationsMetaLoaded,
+  ensureTrainsMetaLoaded,
+} from '../utils/staticDataLoader';
 import { 
   searchStationsFast, 
   mergeAndRankStationResults,
@@ -54,18 +58,40 @@ export default function Home() {
   const [liveTrainsCount, setLiveTrainsCount] = useState<number>(() => getTotalTrainsCount());
   const [searchingTrainRemote, setSearchingTrainRemote] = useState(false);
 
-  // Sync compressed train catalog (including new specials) from backend once per 6h cache window
+  // Sync compressed train catalog + lazily warm local station/train directory chunks after initial paint
   useEffect(() => {
     let active = true;
+    const refreshTrains = () => {
+      if (!active) return;
+      setLiveTrainsCount(getTotalTrainsCount());
+      setTrainsList(searchTrainsFast(latestTrainQueryRef.current, 100));
+    };
+    const refreshStations = () => {
+      if (!active) return;
+      setStationsList((prev) => (prev.length === 0 ? searchStationsFast(stationQuery.trim(), 100) : prev));
+    };
+    window.addEventListener('railtrack:trains-meta-ready', refreshTrains);
+    window.addEventListener('railtrack:stations-meta-ready', refreshStations);
+    void ensureTrainsMetaLoaded().then(() => {
+      // Allow stationSearchHelper listener to populate ALL_TRAINS first
+      setTimeout(refreshTrains, 0);
+    });
+    void ensureStationsMetaLoaded().then(() => {
+      setTimeout(refreshStations, 0);
+    });
     hydrateTrainCatalogFromBackend((url) => api.get(url)).then((updatedCount) => {
       if (active && updatedCount > 0) {
         setLiveTrainsCount(updatedCount);
-        if (!trainQuery.trim()) {
+        if (!latestTrainQueryRef.current) {
           setTrainsList(searchTrainsFast('', 100));
         }
       }
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      window.removeEventListener('railtrack:trains-meta-ready', refreshTrains);
+      window.removeEventListener('railtrack:stations-meta-ready', refreshStations);
+    };
   }, []);
 
   // Close dropdowns on outside click

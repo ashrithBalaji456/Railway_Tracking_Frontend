@@ -338,7 +338,7 @@ export default function LockScreenTestAlarmModal({
   // If armed and modal is closed, show a persistent floating countdown pill at bottom
   if (!isOpen && isArmed && secondsRemaining !== null) {
     return (
-      <div className="fixed bottom-5 right-4 z-50 bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white p-3.5 rounded-2xl shadow-2xl border-2 border-amber-300 flex items-center gap-3 animate-pulse">
+      <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-5 left-2 right-2 sm:left-auto sm:right-4 z-50 bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white p-3.5 rounded-2xl shadow-2xl border-2 border-amber-300 flex items-center gap-3 animate-pulse">
         <Radio className="w-5 h-5 text-yellow-200 animate-spin" />
         <div className="text-left">
           <div className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5">

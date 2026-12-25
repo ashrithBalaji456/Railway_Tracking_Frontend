@@ -1,11 +1,7 @@
 // Station clusters for Indian Railway major city / twin-station hubs
 // Enables "Search nearby stations" (All Stations) feature with dynamic GPS radius discovery
 
-import stationCoordinates from '../data/stationCoordinates.json';
-import allStationsMeta from '../data/allStationsMeta.json';
-
-const coordsMap = (stationCoordinates as unknown) as Record<string, [number, number]>;
-const metaMap = (allStationsMeta as unknown) as Record<string, [string, string, string, string, string]>;
+import { getStationCoordsSync, getStationsMetaSync } from './staticDataLoader';
 
 // Official Indian Railways PRS City Cluster Hubs
 export const STATION_CLUSTERS: Record<string, { city: string; stations: string[] }> = {
@@ -363,9 +359,11 @@ export function getStationCluster(stationCode?: string, maxRadiusKm = 55): strin
     }
   }
 
+  const coordsMap = getStationCoordsSync();
+  const metaMap = getStationsMetaSync();
   // 2. Dynamic geospatial discovery (<= maxRadiusKm)
-  const originCoords = coordsMap[upper];
-  if (originCoords && originCoords.length === 2) {
+  const originCoords = coordsMap?.[upper];
+  if (coordsMap && metaMap && originCoords && originCoords.length === 2) {
     const [lat1, lon1] = originCoords;
     const nearbyCandidates: Array<{ code: string; distance: number; weight: number }> = [];
 
@@ -409,7 +407,7 @@ export function getStationCluster(stationCode?: string, maxRadiusKm = 55): strin
  */
 export function getStationCoords(stationCode?: string): { lat: number; lng: number } | null {
   if (!stationCode) return null;
-  const c = coordsMap[stationCode.trim().toUpperCase()];
+  const c = getStationCoordsSync()?.[stationCode.trim().toUpperCase()];
   if (!c || c.length < 2) return null;
   return { lat: c[0], lng: c[1] };
 }
@@ -421,7 +419,7 @@ export function getStationCoords(stationCode?: string): { lat: number; lng: numb
 export function getStationCategory(stationCode?: string, fallbackCategory?: string): string | undefined {
   const upCode = stationCode?.trim().toUpperCase();
   if (upCode) {
-    const meta = metaMap[upCode];
+    const meta = getStationsMetaSync()?.[upCode];
     const localCat = meta?.[3]?.trim().toUpperCase().replace('-', '');
     if (localCat && /^(NSG|SG|HG)[1-6]$/.test(localCat)) {
       return localCat;
@@ -460,10 +458,12 @@ export function getNearbyClusterStationsMeta(
     if (up && up !== anchorUpper) combined.add(up);
   }
 
+  const coordsMap = getStationCoordsSync();
+  const metaMap = getStationsMetaSync();
   const out: NearbyStationMeta[] = [];
   for (const code of combined) {
-    const coords = coordsMap[code];
-    const meta = metaMap[code];
+    const coords = coordsMap?.[code];
+    const meta = metaMap?.[code];
     const dist = anchorUpper ? getStationDistanceKm(anchorUpper, code) : null;
     out.push({
       code,
@@ -479,8 +479,9 @@ export function getNearbyClusterStationsMeta(
 
 export function getStationDistanceKm(code1?: string, code2?: string): number | null {
   if (!code1 || !code2) return null;
-  const c1 = coordsMap[code1.trim().toUpperCase()];
-  const c2 = coordsMap[code2.trim().toUpperCase()];
+  const coordsMap = getStationCoordsSync();
+  const c1 = coordsMap?.[code1.trim().toUpperCase()];
+  const c2 = coordsMap?.[code2.trim().toUpperCase()];
   if (!c1 || !c2) return null;
   return haversineDistanceKm(c1[0], c1[1], c2[0], c2[1]);
 }
@@ -494,7 +495,7 @@ export function getClusterCityName(stationCode?: string): string | null {
   if (STATION_CLUSTERS[upper]?.city) {
     return STATION_CLUSTERS[upper].city;
   }
-  const meta = metaMap[upper];
+  const meta = getStationsMetaSync()?.[upper];
   if (meta) {
     // meta format: [name, state, zone, category, district]
     return meta[4] || meta[0] || null;
@@ -512,9 +513,10 @@ export function isBacktrackingRoute(srcCode?: string, transferCode?: string, dst
   const t = transferCode.trim().toUpperCase();
   const d = dstCode.trim().toUpperCase();
 
-  const sCoords = coordsMap[s];
-  const tCoords = coordsMap[t];
-  const dCoords = coordsMap[d];
+  const coordsMap = getStationCoordsSync();
+  const sCoords = coordsMap?.[s];
+  const tCoords = coordsMap?.[t];
+  const dCoords = coordsMap?.[d];
 
   if (!sCoords || !tCoords || !dCoords) return false;
 

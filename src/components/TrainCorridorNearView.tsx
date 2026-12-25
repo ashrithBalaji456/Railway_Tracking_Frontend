@@ -228,9 +228,11 @@ export default function TrainCorridorNearView({
   const currentCardRef = useRef<HTMLDivElement | null>(null);
   const hasAutoScrolledRef = useRef(false);
   const prevTrainNumberRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   const loadCorridor = useCallback(
     async (isManual = false) => {
+      const reqId = ++loadSeqRef.current;
       if (inactiveReason) {
         setLoading(false);
         setRefreshing(false);
@@ -250,6 +252,7 @@ export default function TrainCorridorNearView({
           4,
           journeyDate || undefined
         );
+        if (reqId !== loadSeqRef.current) return;
         const payload = (res?.data?.data ?? res?.data ?? res) as TrainCorridorPayload;
         if (payload && Array.isArray(payload.stations)) {
           setData(payload);
@@ -257,13 +260,16 @@ export default function TrainCorridorNearView({
           setError('Corridor crossing data is temporarily unavailable.');
         }
       } catch (err: any) {
+        if (reqId !== loadSeqRef.current) return;
         setError(
           err?.response?.data?.message ||
             'Unable to load nearby crossing trains right now. Please try again.'
         );
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (reqId === loadSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [trainNumber, centerStationCode, journeyDate, inactiveReason]
@@ -386,6 +392,18 @@ export default function TrainCorridorNearView({
           item.pinX = freeDir;
         } else if (freeAny !== undefined) {
           item.pinX = freeAny;
+        } else {
+          // Spread excess crowded trains longitudinally along free rails instead of stacking on one point
+          for (let step = 1; step <= 6; step++) {
+            const dy = (step % 2 === 1 ? 1 : -1) * Math.ceil(step / 2) * 14;
+            const cy = Math.max(24, Math.min(totalHeight - 24, item.trackY + dy));
+            const freeSpread = item.dirPool.find((rx) => !collides(rx, cy)) ?? item.railPool.find((rx) => !collides(rx, cy));
+            if (freeSpread !== undefined) {
+              item.pinX = freeSpread;
+              item.trackY = cy;
+              break;
+            }
+          }
         }
       }
       usedPins.push({ x: item.pinX, y: item.trackY });
@@ -429,8 +447,12 @@ export default function TrainCorridorNearView({
         if (placed) break;
       }
       if (!placed) {
-        chosenX = Math.max(20, Math.min(96, item.pinX));
-        chosenY = Math.max(6, basePy + (isOpp ? 14 : -14) * placedPills.length);
+        // Fallback grid inside safe bounds so 12+ clustered pills never pile on (chosenX, 6)
+        const idx = placedPills.length;
+        const laneX = [22, 60, 96][idx % 3];
+        const rowShift = Math.floor(idx / 3) * 13 * (isOpp ? 1 : -1);
+        chosenX = laneX;
+        chosenY = Math.max(6, Math.min(totalHeight + 80, basePy + rowShift));
       }
       item.pillX = chosenX;
       item.pillTopY = chosenY;
@@ -568,7 +590,7 @@ export default function TrainCorridorNearView({
 
   const lastUpdatedStr = data?.fetchedAtMs
     ? new Date(data.fetchedAtMs)
-        .toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })
+        .toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })
         .toUpperCase()
     : null;
 
@@ -645,11 +667,11 @@ export default function TrainCorridorNearView({
       ) : (
         <div className="overflow-x-auto">
           <div
-            className="relative mx-auto min-w-[358px] sm:min-w-0 max-w-[820px] px-1.5 sm:px-4"
+            className="relative mx-auto min-w-[388px] sm:min-w-0 max-w-[820px] px-1.5 sm:px-4"
             style={{ height: effectiveHeight }}
           >
             {/* Left column: clickable train cards */}
-            <div className="absolute left-1.5 sm:left-4 top-0 bottom-0 w-[148px] sm:w-[248px] z-20">
+            <div className="absolute left-1.5 sm:left-4 top-0 bottom-0 w-[130px] sm:w-[248px] z-20">
               {positionedTrains.map(({ train: t, cardY }) => {
                 const isCurrent = t.relation === 'CURRENT';
                 const rel = relationBadge(t.relation);
@@ -709,14 +731,15 @@ export default function TrainCorridorNearView({
               })}
             </div>
 
-            {/* Center SVG schematic: true 1/2/3/4 per-segment rails + station loops + rail-snapped pins */}
+            {/* Center SVG schematic: 1:1 width/height scale on both mobile & desktop (no vertical drift) */}
             <div
-              className="absolute top-0 bottom-0 left-[156px] sm:left-[262px] w-[114px] sm:w-[152px] z-10 pointer-events-none"
+              className="absolute top-0 bottom-0 left-[136px] sm:left-[262px] w-[152px] z-10 pointer-events-none"
             >
               <svg
                 viewBox={`0 0 ${SVG_WIDTH} ${effectiveHeight}`}
-                preserveAspectRatio="xMidYMin meet"
-                className="w-full h-full block overflow-visible"
+                width={SVG_WIDTH}
+                height={effectiveHeight}
+                className="w-[152px] h-full block overflow-visible"
               >
                 {/* 1. Continuous open-section rails (strictly between turnout throats yTop+46 .. yBot-46) */}
                 {segments.map((seg, i) => {
@@ -963,7 +986,7 @@ export default function TrainCorridorNearView({
             </div>
 
             {/* Right column: station labels */}
-            <div className="absolute right-1.5 sm:right-4 top-0 bottom-0 left-[274px] sm:left-[414px] z-10">
+            <div className="absolute right-1.5 sm:right-4 top-0 bottom-0 left-[290px] sm:left-[414px] z-10">
               {stations.map((s, idx) => {
                 const y = stationYs[idx];
                 const t12 = format12h(s.actualOrExpectedTime || s.scheduledArrival || s.scheduledDeparture);

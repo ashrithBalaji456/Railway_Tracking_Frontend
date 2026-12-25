@@ -252,9 +252,10 @@ export default function StationExplorer() {
   const weekdayCodes = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
   const getRelativeDayCode = (offset: number) => {
-    const date = new Date();
-    date.setDate(date.getDate() + offset);
-    return weekdayCodes[date.getDay()];
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const [y, m, d] = today.split('-').map(Number);
+    const shifted = new Date(Date.UTC(y, m - 1, d + offset));
+    return weekdayCodes[shifted.getUTCDay()];
   };
 
   const selectedDayCode = () => {

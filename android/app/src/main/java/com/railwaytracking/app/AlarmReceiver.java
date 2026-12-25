@@ -35,7 +35,7 @@ public class AlarmReceiver extends BroadcastReceiver {
                     String pf = alarm.optString("platform", "");
                     int tm = alarm.optInt("triggerMinutes", 30);
                     long targetMs = alarm.optLong("targetTriggerMillis", 0L);
-                    if (!tn.isEmpty() && !sc.isEmpty() && targetMs > now - 10 * 60 * 1000L) {
+                    if (!tn.isEmpty() && !sc.isEmpty() && (tm == 0 || targetMs > now - 10 * 60 * 1000L)) {
                         AdaptiveAlarmManager.getInstance().scheduleAlarmClock(context, Math.max(now + 15000L, targetMs), tn, tname, sc, sn, pf, tm);
                         AdaptiveAlarmManager.getInstance().scheduleNextSync(context, tn, sc, 60_000L);
                     }
@@ -68,8 +68,9 @@ public class AlarmReceiver extends BroadcastReceiver {
         String stationCode = intent.getStringExtra("stationCode");
         boolean isTestAlarm = intent.getBooleanExtra("isTestAlarm", false);
 
+        boolean isMetroSnooze = intent.getBooleanExtra("isMetroSnooze", false);
         // Hard guard: NEVER fire an empty/orphaned alarm when user has no alarm set
-        if (!isTestAlarm) {
+        if (!isTestAlarm && !isMetroSnooze) {
             if (trainNumber == null || trainNumber.trim().isEmpty() || stationCode == null || stationCode.trim().isEmpty()) {
                 Log.w(TAG, "Aborting phantom AlarmReceiver trigger with missing trainNumber/stationCode.");
                 return;
@@ -104,7 +105,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             String targetAlarmId = alarmId != null ? alarmId : AdaptiveAlarmManager.buildAlarmId(trainNumber, stationCode);
             org.json.JSONObject targetAlarm = alarmsMap.optJSONObject(targetAlarmId);
             double targetDist = targetAlarm != null ? targetAlarm.optDouble("distanceKm", -1.0) : -1.0;
-            double lastKnownDist = prefs.getFloat("lastKnownDistanceKm", -1.0f);
+            double lastKnownDist = AdaptiveAlarmManager.getLastKnownDistanceKm(prefs, trainNumber);
 
             boolean isPhysicalArrivalConfirmed = (targetDist > 0 && lastKnownDist > 0 && lastKnownDist >= (targetDist - 1.0));
             if (!isPhysicalArrivalConfirmed) {
@@ -114,9 +115,10 @@ public class AlarmReceiver extends BroadcastReceiver {
                         + " km (target " + targetDist + " km, remaining " + remainingDist + " km). Keeping screen OFF and delegating to distance-based sync.");
                 String tn = targetAlarm != null ? targetAlarm.optString("trainName") : ("Train " + trainNumber);
                 String sn = targetAlarm != null ? targetAlarm.optString("stationName") : stationCode;
+                String pf = targetAlarm != null ? targetAlarm.optString("platform", "") : "";
                 // Schedule safety backup clock at realistic distance ETA (>= 5 mins) instead of a 60s screen-waking loop
                 long backupDelayMs = Math.max(5 * 60 * 1000L, AdaptiveAlarmManager.estimateDynamicEtaMillis(remainingDist));
-                AdaptiveAlarmManager.getInstance().scheduleAlarmClock(context, System.currentTimeMillis() + backupDelayMs, trainNumber, tn, stationCode, sn, 0);
+                AdaptiveAlarmManager.getInstance().scheduleAlarmClock(context, System.currentTimeMillis() + backupDelayMs, trainNumber, tn, stationCode, sn, pf, 0);
                 // Only nudge telemetry sync if not already polled within the last 30s
                 long lastSyncMs = targetAlarm != null ? targetAlarm.optLong("lastSyncMillis", 0L) : 0L;
                 if (System.currentTimeMillis() - lastSyncMs > 30_000L) {
@@ -126,26 +128,19 @@ public class AlarmReceiver extends BroadcastReceiver {
             }
         }
 
-        // Physical arrival / timed trigger confirmed -> NOW wake screen and CPU so device rings cleanly
+        // Physical arrival / timed trigger confirmed -> NOW wake CPU briefly for handoff to AlarmForegroundService
+        android.os.PowerManager.WakeLock cpuLock = null;
         try {
             android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
-                android.os.PowerManager.WakeLock cpuLock = pm.newWakeLock(
-                    android.os.PowerManager.PARTIAL_WAKE_LOCK | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                cpuLock = pm.newWakeLock(
+                    android.os.PowerManager.PARTIAL_WAKE_LOCK,
                     "railtrack:alarm_receiver_cpu"
                 );
-                cpuLock.acquire(20000L);
-
-                android.os.PowerManager.WakeLock screenLock = pm.newWakeLock(
-                    android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
-                    android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP |
-                    android.os.PowerManager.ON_AFTER_RELEASE,
-                    "railtrack:alarm_receiver_screen_wakeup"
-                );
-                screenLock.acquire(10000L);
+                cpuLock.acquire(15_000L);
             }
         } catch (Exception ex) {
-            Log.w(TAG, "Screen wakeup lock warning: " + ex.getMessage());
+            Log.w(TAG, "CPU wakeup lock warning: " + ex.getMessage());
         }
 
         // Dismiss the stale telemetry progress notification so user never sees old distance (e.g. 5.9km away) when alarm rings!
@@ -178,8 +173,16 @@ public class AlarmReceiver extends BroadcastReceiver {
             }
         } catch (Exception ex) {
             Log.e(TAG, "Failed to start AlarmForegroundService: " + ex.getMessage());
-            // Fallback direct playback
+            // Full fallback: persist ringing state, post full-screen STOP ALARM notification, then play audio
+            AdaptiveAlarmManager.postDirectRingingFallback(
+                    context, alarmId, trainNumber, stationCode, intent.getStringExtra("stationName"),
+                    intent.getStringExtra("platform"), triggerMinutes, title, body
+            );
             AlarmSoundPlayer.getInstance().startAlarm(context);
+        } finally {
+            if (cpuLock != null && cpuLock.isHeld()) {
+                try { cpuLock.release(); } catch (Exception ignored) {}
+            }
         }
     }
 }

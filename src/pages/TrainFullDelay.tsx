@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Clock, AlertTriangle, TrendingUp } from 'lucide-react';
 import api, { getTrainDelayReport } from '../services/api';
 import type { StationDelayItem, TrainDelayReport } from '../types';
-import { formatClock12hWithDelay, formatDelayInHours } from '../utils/liveStatusUtils';
+import { formatClock12hWithDelay, formatDelayInHours, getDelayTextColorClass } from '../utils/liveStatusUtils';
 import { getTrainSnapshotForDelayView } from '../utils/trainNavigationCache';
 
 interface FullDelayLocationState {
@@ -27,16 +27,42 @@ export default function TrainFullDelay() {
   const [loading, setLoading] = useState<boolean>(!(locState?.delayReport ?? cachedSnap?.delayReport));
   const [error, setError] = useState<string>('');
 
+  const prevTrainNumRef = useMemo(() => ({ current: trainNumber }), []);
   // Only fetch if user opened /trains/:trainNumber/delay directly without cached session data
   useEffect(() => {
-    if (!trainNumber || delayReport) return;
+    if (!trainNumber) return;
+    const isRouteSwitch = prevTrainNumRef.current !== trainNumber;
+    prevTrainNumRef.current = trainNumber;
+
+    const freshSnap = getTrainSnapshotForDelayView(trainNumber);
+    const freshLoc = locState?.delayReport && (!isRouteSwitch || locState?.train?.trainNumber === trainNumber)
+      ? locState
+      : null;
+    const nextDelay = freshLoc?.delayReport ?? freshSnap?.delayReport ?? null;
+    const nextTrain = freshLoc?.train ?? freshSnap?.train ?? null;
+    const nextRoute = freshLoc?.route ?? freshSnap?.route ?? null;
+
+    if (isRouteSwitch) {
+      setDelayReport(nextDelay);
+      setTrain(nextTrain);
+      setRoute(nextRoute);
+      setError('');
+    } else if (delayReport) {
+      return;
+    }
+
+    if (nextDelay) {
+      setLoading(false);
+      return;
+    }
+
     let cancelled = false;
     setLoading(true);
     setError('');
     Promise.all([
       getTrainDelayReport(trainNumber),
-      route ? Promise.resolve({ data: route }) : api.get(`/api/v1/trains/${trainNumber}/route`).catch(() => null),
-      train ? Promise.resolve({ data: train }) : api.get(`/api/v1/trains/${trainNumber}`).catch(() => null),
+      nextRoute ? Promise.resolve({ data: nextRoute }) : api.get(`/api/v1/trains/${trainNumber}/route`).catch(() => null),
+      nextTrain ? Promise.resolve({ data: nextTrain }) : api.get(`/api/v1/trains/${trainNumber}`).catch(() => null),
     ])
       .then(([delayRes, routeRes, trainRes]: any[]) => {
         if (cancelled) return;
@@ -45,8 +71,8 @@ export default function TrainFullDelay() {
         } else {
           setError('Historical delay details are unavailable for this train.');
         }
-        if (routeRes?.data && !route) setRoute(routeRes.data);
-        if (trainRes?.data && !train) setTrain(trainRes.data);
+        if (routeRes?.data && !nextRoute) setRoute(routeRes.data);
+        if (trainRes?.data && !nextTrain) setTrain(trainRes.data);
       })
       .catch((err: any) => {
         if (!cancelled) {
@@ -131,8 +157,8 @@ export default function TrainFullDelay() {
   const getSeverityColors = (delayMinutes: number | null) => {
     if (delayMinutes == null || delayMinutes <= 0) {
       return {
-        dot: 'bg-sky-500 border-sky-300/60',
-        text: 'text-emerald-400',
+        dot: delayMinutes != null && delayMinutes < 0 ? 'bg-sky-500 border-sky-300/60' : 'bg-slate-400 border-slate-300/60',
+        text: getDelayTextColorClass(delayMinutes),
       };
     }
     if (delayMinutes <= 20) {
@@ -208,7 +234,7 @@ export default function TrainFullDelay() {
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 grid grid-cols-3 divide-x divide-slate-800 shadow-lg">
             <div className="pr-2 sm:pr-4 text-center">
               <div className="text-[11px] text-slate-400 font-medium">Punctual</div>
-              <div className="text-xl sm:text-2xl font-black text-emerald-400 mt-1">
+              <div className="text-xl sm:text-2xl font-black text-slate-100 mt-1">
                 {summaryStats.pct != null ? `${summaryStats.pct}%` : 'N/A'}
               </div>
               <div className="text-[10px] text-slate-500 mt-0.5">On-time rate</div>

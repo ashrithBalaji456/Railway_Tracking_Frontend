@@ -41,9 +41,164 @@ public class AdaptiveAlarmManager {
     public static final String PREF_ALARMS_MAP = "alarms_map_json";
     public static final String SYNC_CHANNEL_ID = "railtrack_adaptive_sync_v2";
     public static final String TELEMETRY_CHANNEL_ID = "railtrack_live_telemetry_v2";
+    public static final String DEFAULT_BACKEND_URL = "https://railway-tracking-backend-gwa2.onrender.com";
+    public static final java.util.TimeZone IST_TZ = java.util.TimeZone.getTimeZone("Asia/Kolkata");
 
     private static AdaptiveAlarmManager instance;
-    private static final Object SYNC_COORD_LOCK = new Object();
+    public static final Object SYNC_COORD_LOCK = new Object();
+
+    public static void dispatchBackupEmailAsync(
+            String backendUrl,
+            String email,
+            String trainNumber,
+            String trainName,
+            String stationCode,
+            String stationName,
+            String platform,
+            int etaMinutes,
+            String action
+    ) {
+        if (email == null || !email.contains("@")) return;
+        final String safeUrl = sanitizeBackendUrl(backendUrl);
+        new Thread(() -> {
+            java.net.HttpURLConnection conn = null;
+            try {
+                java.net.URL url = new java.net.URL(safeUrl + "/api/v1/alarm/approaching");
+                conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+
+                JSONObject payload = new JSONObject();
+                payload.put("email", email.trim());
+                payload.put("trainNumber", trainNumber != null ? trainNumber : "");
+                payload.put("trainName", trainName != null ? trainName : "Express");
+                payload.put("stationCode", stationCode != null ? stationCode : "");
+                payload.put("stationName", stationName != null ? stationName : "");
+                payload.put("etaMinutes", etaMinutes);
+                payload.put("platform", platform != null ? platform : "");
+                if (action != null && !action.isEmpty()) {
+                    payload.put("action", action);
+                }
+
+                try (java.io.OutputStream os = conn.getOutputStream()) {
+                    os.write(payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    os.flush();
+                }
+
+                int code = conn.getResponseCode();
+                Log.d(TAG, "Dispatched backup alarm email (action=" + action + ") code=" + code);
+            } catch (Exception e) {
+                Log.w(TAG, "Failed dispatching backup email: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    public static String sanitizeBackendUrl(String raw) {
+        if (raw == null) return DEFAULT_BACKEND_URL;
+        String clean = raw.trim();
+        while (clean.endsWith("/")) {
+            clean = clean.substring(0, clean.length() - 1);
+        }
+        if (clean.startsWith("https://") && clean.length() > 8) {
+            return clean;
+        }
+        return DEFAULT_BACKEND_URL;
+    }
+
+    public static float getLastKnownDistanceKm(SharedPreferences prefs, String trainNumber) {
+        if (prefs == null) return -1.0f;
+        String clean = trainNumber != null ? trainNumber.trim() : "";
+        if (!clean.isEmpty()) {
+            String key = "lastKnownDistanceKm_" + clean;
+            if (prefs.contains(key)) {
+                return prefs.getFloat(key, -1.0f);
+            }
+        }
+        return prefs.getFloat("lastKnownDistanceKm", -1.0f);
+    }
+
+    public static void putLastKnownDistanceKm(SharedPreferences prefs, String trainNumber, double km) {
+        if (prefs == null || km <= 0) return;
+        String clean = trainNumber != null ? trainNumber.trim() : "";
+        SharedPreferences.Editor ed = prefs.edit();
+        if (!clean.isEmpty()) {
+            ed.putFloat("lastKnownDistanceKm_" + clean, (float) km);
+        }
+        ed.putFloat("lastKnownDistanceKm", (float) km);
+        ed.apply();
+    }
+
+    public static void postDirectRingingFallback(
+            Context context,
+            String alarmId,
+            String trainNumber,
+            String stationCode,
+            String stationName,
+            String platform,
+            int triggerMinutes,
+            String title,
+            String body
+    ) {
+        if (context == null) return;
+        String cleanPlatform = (platform != null && !platform.equalsIgnoreCase("null") && !platform.equalsIgnoreCase("undefined")) ? platform : "";
+        String resolvedId = (alarmId != null && !alarmId.isEmpty()) ? alarmId : buildAlarmId(trainNumber, stationCode);
+        String resolvedStation = (stationName != null && !stationName.isEmpty()) ? stationName : (stationCode != null ? stationCode : "Station");
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit()
+                .putString("ringing_alarm_id", resolvedId)
+                .putString("ringing_train_number", trainNumber != null ? trainNumber : "")
+                .putString("ringing_station_code", stationCode != null ? stationCode : "")
+                .putString("ringing_station_name", resolvedStation)
+                .putString("ringing_platform", cleanPlatform)
+                .putInt("ringing_trigger_minutes", triggerMinutes)
+                .apply();
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel ch = new NotificationChannel(
+                            AlarmForegroundService.CHANNEL_ID,
+                            AlarmForegroundService.CHANNEL_NAME,
+                            NotificationManager.IMPORTANCE_HIGH
+                    );
+                    ch.setSound(null, null);
+                    ch.enableVibration(true);
+                    ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                    ch.setBypassDnd(true);
+                    nm.createNotificationChannel(ch);
+                }
+                Intent mainIntent = new Intent(context, MainActivity.class);
+                mainIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                mainIntent.putExtra("from_alarm", true);
+                PendingIntent fullPi = PendingIntent.getActivity(
+                        context, 1001, mainIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                Intent stopIntent = new Intent(context, StopAlarmReceiver.class);
+                stopIntent.setAction(StopAlarmReceiver.ACTION_STOP_ALARM);
+                PendingIntent stopPi = PendingIntent.getBroadcast(
+                        context, 1002, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                Notification notif = new NotificationCompat.Builder(context, AlarmForegroundService.CHANNEL_ID)
+                        .setSmallIcon(context.getApplicationInfo().icon != 0 ? context.getApplicationInfo().icon : android.R.drawable.ic_lock_idle_alarm)
+                        .setContentTitle(title != null && !title.isEmpty() ? title : ("🔔 " + resolvedStation + " Alarm"))
+                        .setContentText(body != null && !body.isEmpty() ? body : ("Train " + (trainNumber != null ? trainNumber : "") + " is near your station."))
+                        .setPriority(NotificationCompat.PRIORITY_MAX)
+                        .setCategory(NotificationCompat.CATEGORY_ALARM)
+                        .setVisibility(Notification.VISIBILITY_PUBLIC)
+                        .setOngoing(true)
+                        .setAutoCancel(false)
+                        .setSound(null)
+                        .setContentIntent(fullPi)
+                        .setFullScreenIntent(fullPi, true)
+                        .addAction(android.R.drawable.ic_menu_close_clear_cancel, "🛑 STOP ALARM", stopPi)
+                        .build();
+                nm.notify(AlarmForegroundService.NOTIFICATION_ID, notif);
+            }
+        } catch (Exception ignored) {}
+    }
 
     public static synchronized AdaptiveAlarmManager getInstance() {
         if (instance == null) {
@@ -119,17 +274,22 @@ public class AdaptiveAlarmManager {
 
     public static int getAlarmReqCode(String trainNumber, String stationCode) {
         String id = buildAlarmId(trainNumber, stationCode);
-        return 10000 + (Math.abs(id.hashCode()) % 40000);
+        return 10000 + ((id.hashCode() & 0x7fffffff) % 40000);
     }
 
     public static int getSyncReqCode(String trainNumber, String stationCode) {
         String id = buildAlarmId(trainNumber, stationCode) + "_SYNC";
-        return 50000 + (Math.abs(id.hashCode()) % 40000);
+        return 50000 + ((id.hashCode() & 0x7fffffff) % 40000);
+    }
+
+    public static int getPreWakeReqCode(String trainNumber, String stationCode) {
+        String id = buildAlarmId(trainNumber, stationCode) + "_PREWAKE";
+        return 90000 + ((id.hashCode() & 0x7fffffff) % 40000);
     }
 
     public static int getNotificationId(String trainNumber, String stationCode) {
         String id = buildAlarmId(trainNumber, stationCode) + "_NOTIF";
-        return 7000 + (Math.abs(id.hashCode()) % 2000);
+        return 7000 + ((id.hashCode() & 0x7fffffff) % 2000);
     }
 
     public synchronized void armAlarm(
@@ -205,14 +365,14 @@ public class AdaptiveAlarmManager {
             alarmObj.put("scheduledTime", scheduledTime != null ? scheduledTime : "");
             alarmObj.put("distanceKm", distanceKm);
             alarmObj.put("journeyDate", journeyDate != null ? journeyDate : "");
-            alarmObj.put("backendUrl", backendUrl != null ? backendUrl : "https://railway-tracking-backend-gwa2.onrender.com");
+            alarmObj.put("backendUrl", sanitizeBackendUrl(backendUrl));
             alarmObj.put("backupEmail", backupEmail != null ? backupEmail : "");
             alarmObj.put("targetTriggerMillis", targetTriggerMillis);
             alarmObj.put("lastSyncMillis", System.currentTimeMillis());
 
             alarmsMap.put(alarmId, alarmObj);
 
-            // Save map and legacy fallback values
+            // Save map and legacy fallback values atomically under SYNC_COORD_LOCK
             SharedPreferences.Editor editor = prefs.edit()
                     .putString(PREF_ALARMS_MAP, alarmsMap.toString())
                     .putBoolean("isArmed", true)
@@ -226,11 +386,12 @@ public class AdaptiveAlarmManager {
                     .putString("scheduledTime", scheduledTime != null ? scheduledTime : "")
                     .putFloat("distanceKm", (float) distanceKm)
                     .putString("journeyDate", journeyDate != null ? journeyDate : "")
-                    .putString("backendUrl", backendUrl != null ? backendUrl : "https://railway-tracking-backend-gwa2.onrender.com")
+                    .putString("backendUrl", sanitizeBackendUrl(backendUrl))
                     .putLong("targetTriggerMillis", targetTriggerMillis)
                     .putLong("lastSyncMillis", System.currentTimeMillis())
                     .putLong("lastTrainSyncMillis_" + (trainNumber != null ? trainNumber.trim() : ""), System.currentTimeMillis());
             if (currentDistanceKm > 0) {
+                editor.putFloat("lastKnownDistanceKm_" + (trainNumber != null ? trainNumber.trim() : ""), (float) currentDistanceKm);
                 editor.putFloat("lastKnownDistanceKm", (float) currentDistanceKm);
             }
             editor.apply();
@@ -242,7 +403,7 @@ public class AdaptiveAlarmManager {
 
             // 2. Schedule adaptive periodic background sync with far-distance + approach cadence
             long timeUntilTarget = targetTriggerMillis - System.currentTimeMillis();
-            double effectiveCurrDist = currentDistanceKm > 0 ? currentDistanceKm : prefs.getFloat("lastKnownDistanceKm", -1.0f);
+            double effectiveCurrDist = currentDistanceKm > 0 ? currentDistanceKm : getLastKnownDistanceKm(prefs, trainNumber);
             double remainingKm = (distanceKm > 0 && effectiveCurrDist > 0 && distanceKm >= effectiveCurrDist)
                     ? (distanceKm - effectiveCurrDist)
                     : -1.0;
@@ -305,8 +466,22 @@ public class AdaptiveAlarmManager {
             String platform,
             int triggerMinutes
     ) {
+        scheduleAlarmClock(context, targetTriggerMillis, trainNumber, trainName, stationCode, stationName, platform, triggerMinutes, false);
+    }
+
+    public boolean scheduleAlarmClock(
+            Context context,
+            long targetTriggerMillis,
+            String trainNumber,
+            String trainName,
+            String stationCode,
+            String stationName,
+            String platform,
+            int triggerMinutes,
+            boolean isMetroSnooze
+    ) {
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (alarmManager == null) return;
+        if (alarmManager == null) return false;
 
         int reqCode = getAlarmReqCode(trainNumber, stationCode);
         String alarmId = buildAlarmId(trainNumber, stationCode);
@@ -321,6 +496,9 @@ public class AdaptiveAlarmManager {
         intent.putExtra("platform", platform != null ? platform : "");
         intent.putExtra("triggerMinutes", triggerMinutes);
         intent.putExtra("alarmId", alarmId);
+        if (isMetroSnooze) {
+            intent.putExtra("isMetroSnooze", true);
+        }
 
         PendingIntent pendingIntent = PendingIntent.getBroadcast(
                 context,
@@ -356,8 +534,8 @@ public class AdaptiveAlarmManager {
             }
             Log.d(TAG, "Scheduled system AlarmClock for ID [" + alarmId + "] at: " + new Date(effectiveAlarmClockMillis));
 
-            // Schedule 5-second CPU Pre-Wakeup for timed alarms so CPU/audio hardware are warm without lighting screen early
-            if (triggerMinutes > 0) {
+            // Schedule 5-second CPU Pre-Wakeup in a disjoint request-code range
+            if (triggerMinutes > 0 && !isMetroSnooze) {
                 long preWakeMillis = targetTriggerMillis - 5000L;
                 if (preWakeMillis > System.currentTimeMillis()) {
                     Intent preWakeIntent = new Intent(context, AlarmReceiver.class);
@@ -365,7 +543,7 @@ public class AdaptiveAlarmManager {
                     preWakeIntent.putExtra("alarmId", alarmId);
                     PendingIntent piPreWake = PendingIntent.getBroadcast(
                         context,
-                        reqCode + 500,
+                        getPreWakeReqCode(trainNumber, stationCode),
                         preWakeIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                     );
@@ -377,12 +555,28 @@ public class AdaptiveAlarmManager {
                     Log.d(TAG, "Scheduled 5-second CPU Pre-Wakeup for ID [" + alarmId + "] at: " + new Date(preWakeMillis));
                 }
             }
+            return true;
         } catch (SecurityException se) {
-            Log.e(TAG, "SecurityException scheduling alarm clock: " + se.getMessage());
+            Log.w(TAG, "Exact alarm permission revoked; falling back to setAndAllowWhileIdle: " + se.getMessage());
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, effectiveAlarmClockMillis, pendingIntent);
+                } else {
+                    alarmManager.set(AlarmManager.RTC_WAKEUP, effectiveAlarmClockMillis, pendingIntent);
+                }
+                return true;
+            } catch (Exception fallbackEx) {
+                Log.e(TAG, "Fallback alarm scheduling failed: " + fallbackEx.getMessage());
+                return false;
+            }
         }
     }
 
     public void scheduleNextSync(Context context, String trainNumber, String stationCode, long delayMillis) {
+        scheduleNextSync(context, trainNumber, stationCode, delayMillis, false);
+    }
+
+    public void scheduleNextSync(Context context, String trainNumber, String stationCode, long delayMillis, boolean alreadyAligned) {
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return;
 
@@ -409,7 +603,7 @@ public class AdaptiveAlarmManager {
         );
 
         long nowMillis = System.currentTimeMillis();
-        long alignedDelay = alignDelayToSharedClockGrid(context, nowMillis, delayMillis);
+        long alignedDelay = alreadyAligned ? delayMillis : alignDelayToSharedClockGrid(context, nowMillis, delayMillis);
         long triggerAt = nowMillis + alignedDelay;
         try {
             // Use hardware RTC_WAKEUP (setExactAndAllowWhileIdle) so CPU runs silently during Doze
@@ -467,7 +661,7 @@ public class AdaptiveAlarmManager {
             preWakeIntent.setAction(AlarmReceiver.ACTION_PREWAKE);
             PendingIntent piPreWake = PendingIntent.getBroadcast(
                     context,
-                    alarmReq + 500,
+                    getPreWakeReqCode(trainNumber, stationCode),
                     preWakeIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
@@ -484,45 +678,65 @@ public class AdaptiveAlarmManager {
             alarmManager.cancel(piSync);
         }
 
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        JSONObject alarmsMap = getAlarmsMap(prefs);
-        alarmsMap.remove(alarmId);
+        synchronized (SYNC_COORD_LOCK) {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            JSONObject alarmsMap = getAlarmsMap(prefs);
+            alarmsMap.remove(alarmId);
 
-        SharedPreferences.Editor editor = prefs.edit();
-        editor.putString(PREF_ALARMS_MAP, alarmsMap.toString());
+            SharedPreferences.Editor editor = prefs.edit();
+            editor.putString(PREF_ALARMS_MAP, alarmsMap.toString());
 
-        if (alarmsMap.length() == 0) {
-            if (alarmManager != null) {
-                Intent legacyIntent = new Intent(context, AlarmReceiver.class);
-                PendingIntent piLegacy = PendingIntent.getBroadcast(context, 8801, legacyIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                alarmManager.cancel(piLegacy);
-            }
-            editor.clear();
-            stopAudioAndServices(context);
-        } else {
-            // Keep legacy keys populated with one remaining alarm
-            Iterator<String> keys = alarmsMap.keys();
-            if (keys.hasNext()) {
-                JSONObject rem = alarmsMap.optJSONObject(keys.next());
-                if (rem != null) {
-                    editor.putBoolean("isArmed", true)
-                            .putString("trainNumber", rem.optString("trainNumber"))
-                            .putString("trainName", rem.optString("trainName"))
-                            .putString("stationCode", rem.optString("stationCode"))
-                            .putString("stationName", rem.optString("stationName"))
-                            .putInt("triggerMinutes", rem.optInt("triggerMinutes"))
-                            .putLong("targetTriggerMillis", rem.optLong("targetTriggerMillis"));
+            if (alarmsMap.length() == 0) {
+                if (alarmManager != null) {
+                    Intent legacyIntent = new Intent(context, AlarmReceiver.class);
+                    PendingIntent piLegacy = PendingIntent.getBroadcast(context, 8801, legacyIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    alarmManager.cancel(piLegacy);
+                }
+                // Remove only train-alarm keys; preserve syncJitterOffsetMs, route_coords_*, onboard_gps_mode_*, and Metro ringing state
+                editor.putBoolean("isArmed", false)
+                        .remove("trainNumber")
+                        .remove("trainName")
+                        .remove("stationCode")
+                        .remove("stationName")
+                        .remove("platform")
+                        .remove("triggerMinutes")
+                        .remove("expectedArrival")
+                        .remove("scheduledTime")
+                        .remove("distanceKm")
+                        .remove("journeyDate")
+                        .remove("targetTriggerMillis")
+                        .remove("lastSyncMillis");
+                stopAudioAndServices(context);
+            } else {
+                // Keep ALL legacy fallback keys synced with one remaining alarm
+                Iterator<String> keys = alarmsMap.keys();
+                if (keys.hasNext()) {
+                    JSONObject rem = alarmsMap.optJSONObject(keys.next());
+                    if (rem != null) {
+                        editor.putBoolean("isArmed", true)
+                                .putString("trainNumber", rem.optString("trainNumber"))
+                                .putString("trainName", rem.optString("trainName"))
+                                .putString("stationCode", rem.optString("stationCode"))
+                                .putString("stationName", rem.optString("stationName"))
+                                .putString("platform", rem.optString("platform", ""))
+                                .putString("expectedArrival", rem.optString("expectedArrival", ""))
+                                .putString("scheduledTime", rem.optString("scheduledTime", ""))
+                                .putString("journeyDate", rem.optString("journeyDate", ""))
+                                .putString("backendUrl", sanitizeBackendUrl(rem.optString("backendUrl", "")))
+                                .putFloat("distanceKm", (float) rem.optDouble("distanceKm", -1.0))
+                                .putInt("triggerMinutes", rem.optInt("triggerMinutes"))
+                                .putLong("targetTriggerMillis", rem.optLong("targetTriggerMillis"));
+                    }
                 }
             }
+            editor.apply();
+            Log.d(TAG, "Adaptive alarm cancelled for ID [" + alarmId + "]. Remaining active alarms: " + alarmsMap.length());
         }
-        editor.apply();
 
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.cancel(getNotificationId(trainNumber, stationCode));
         }
-
-        Log.d(TAG, "Adaptive alarm cancelled for ID [" + alarmId + "]. Remaining active alarms: " + alarmsMap.length());
     }
 
     public synchronized void cancelAllAlarms(Context context) {
@@ -545,7 +759,7 @@ public class AdaptiveAlarmManager {
 
                     Intent pwi = new Intent(context, AlarmReceiver.class);
                     pwi.setAction(AlarmReceiver.ACTION_PREWAKE);
-                    PendingIntent piPw = PendingIntent.getBroadcast(context, alarmReq + 500, pwi, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    PendingIntent piPw = PendingIntent.getBroadcast(context, getPreWakeReqCode(tn, sc), pwi, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                     alarmManager.cancel(piPw);
 
                     int syncReq = getSyncReqCode(tn, sc);
@@ -560,7 +774,24 @@ public class AdaptiveAlarmManager {
             alarmManager.cancel(piLegacy);
         }
 
-        prefs.edit().clear().apply();
+        synchronized (SYNC_COORD_LOCK) {
+            prefs.edit()
+                    .putString(PREF_ALARMS_MAP, "{}")
+                    .putBoolean("isArmed", false)
+                    .remove("trainNumber")
+                    .remove("trainName")
+                    .remove("stationCode")
+                    .remove("stationName")
+                    .remove("platform")
+                    .remove("triggerMinutes")
+                    .remove("expectedArrival")
+                    .remove("scheduledTime")
+                    .remove("distanceKm")
+                    .remove("journeyDate")
+                    .remove("targetTriggerMillis")
+                    .remove("lastSyncMillis")
+                    .apply();
+        }
         stopAudioAndServices(context);
         Log.d(TAG, "All adaptive alarms and sync listeners cancelled successfully.");
     }
@@ -666,6 +897,7 @@ public class AdaptiveAlarmManager {
         createSyncChannel(nm);
 
         SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+        sdf.setTimeZone(IST_TZ);
         String formattedTime = sdf.format(new Date(newTriggerMillis));
         String delayText = formatDelayHoursAndMinutes(delayMinutes);
 
@@ -687,7 +919,7 @@ public class AdaptiveAlarmManager {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true);
 
-        nm.notify(SYNC_CHANNEL_ID.hashCode(), builder.build());
+        nm.notify(SYNC_CHANNEL_ID.hashCode() + ((trainNumber != null ? trainNumber : "").hashCode() & 0x7fff) % 1000, builder.build());
     }
 
     public void postScheduleShiftNotification(
@@ -860,16 +1092,50 @@ public class AdaptiveAlarmManager {
         if (rawTime == null || rawTime.trim().isEmpty()) {
             return "Scheduled";
         }
+        long isoMs = parseIsoInstantMillis(rawTime);
+        if (isoMs > 0) {
+            SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+            sdf.setTimeZone(IST_TZ);
+            return sdf.format(new Date(isoMs));
+        }
         int[] hm = parseHourMinute(rawTime);
         if (hm != null) {
-            Calendar c = Calendar.getInstance();
+            Calendar c = Calendar.getInstance(IST_TZ);
             c.set(Calendar.HOUR_OF_DAY, hm[0]);
             c.set(Calendar.MINUTE, hm[1]);
             SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+            sdf.setTimeZone(IST_TZ);
             return sdf.format(c.getTime());
         }
         Log.w(TAG, "formatTimeClean fallback: " + rawTime);
         return rawTime.trim();
+    }
+
+    private static long parseIsoInstantMillis(String raw) {
+        if (raw == null) return 0L;
+        String s = raw.trim();
+        if (!s.contains("T")) return 0L;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (s.endsWith("Z") || s.matches(".*[+-]\\d{2}:?\\d{2}$")) {
+                    return java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli();
+                }
+            }
+            // Fallback for API 24-25 ISO timestamps with offset/Z
+            if (s.endsWith("Z")) {
+                SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+                f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+                Date d = f.parse(s.replaceAll("\\.\\d+Z$", "Z"));
+                return d != null ? d.getTime() : 0L;
+            }
+            if (s.matches(".*[+-]\\d{2}:\\d{2}$")) {
+                String compact = s.replaceAll("\\.\\d+", "").replaceAll("([+-]\\d{2}):(\\d{2})$", "$1$2");
+                SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US);
+                Date d = f.parse(compact);
+                return d != null ? d.getTime() : 0L;
+            }
+        } catch (Exception ignored) {}
+        return 0L;
     }
 
     public void postTelemetryStatusNotification(
@@ -890,6 +1156,7 @@ public class AdaptiveAlarmManager {
         createTelemetryChannel(nm);
 
         SimpleDateFormat timeFmt = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+        timeFmt.setTimeZone(IST_TZ);
         String alarmTimeStr = timeFmt.format(new Date(targetTriggerMillis));
         String nextSyncStr = timeFmt.format(new Date(nextSyncMillis));
         String checkedNowStr = timeFmt.format(new Date());
@@ -980,10 +1247,14 @@ public class AdaptiveAlarmManager {
      * without clamping to System.currentTimeMillis().
      */
     public static long parseClockTimeToMillis(String timeStr) {
+        long isoMs = parseIsoInstantMillis(timeStr);
+        if (isoMs > 0L) {
+            return isoMs;
+        }
         int[] hm = parseHourMinute(timeStr);
         if (hm == null) return 0L;
 
-        Calendar cal = Calendar.getInstance();
+        Calendar cal = Calendar.getInstance(IST_TZ);
         cal.set(Calendar.HOUR_OF_DAY, hm[0]);
         cal.set(Calendar.MINUTE, hm[1]);
         cal.set(Calendar.SECOND, 0);
@@ -992,34 +1263,41 @@ public class AdaptiveAlarmManager {
         long millis = cal.getTimeInMillis();
         long now = System.currentTimeMillis();
 
-        if (millis < (now - 12 * 60 * 60 * 1000L)) {
+        // Only roll forward if the clock time is > 2h in the past (next day's arrival).
+        // Never subtract 24h for arrivals > 12h ahead (fixes 10:00 AM -> 11:30 PM firing 12h+ early!).
+        if (millis < (now - 2 * 60 * 60 * 1000L)) {
             cal.add(Calendar.DAY_OF_YEAR, 1);
-            millis = cal.getTimeInMillis();
-        } else if (millis > (now + 12 * 60 * 60 * 1000L)) {
-            cal.add(Calendar.DAY_OF_YEAR, -1);
             millis = cal.getTimeInMillis();
         }
         return millis;
     }
 
     public static long calculateTriggerMillis(String timeStr, int triggerMinutes) {
+        long isoMs = parseIsoInstantMillis(timeStr);
+        long now = System.currentTimeMillis();
+        if (isoMs > 0L) {
+            long target = isoMs - (triggerMinutes * 60 * 1000L);
+            if (target <= now && isoMs > now) {
+                return now + 5000L;
+            }
+            return Math.max(now + 10000L, target);
+        }
         int[] hm = parseHourMinute(timeStr);
         if (hm == null) {
             if (timeStr == null || timeStr.trim().isEmpty() || timeStr.equalsIgnoreCase("null")) {
                 return 0L;
             }
             Log.w(TAG, "Failed parsing arrival time '" + timeStr + "', fallback to default countdown");
-            return System.currentTimeMillis() + (triggerMinutes * 60 * 1000L);
+            return now + (triggerMinutes * 60 * 1000L);
         }
 
-        Calendar cal = Calendar.getInstance();
+        Calendar cal = Calendar.getInstance(IST_TZ);
         cal.set(Calendar.HOUR_OF_DAY, hm[0]);
         cal.set(Calendar.MINUTE, hm[1]);
         cal.set(Calendar.SECOND, 0);
         cal.set(Calendar.MILLISECOND, 0);
 
         long arrivalMillis = cal.getTimeInMillis();
-        long now = System.currentTimeMillis();
 
         // If parsed arrival time was more than 30 mins ago today, it refers to tomorrow
         if (arrivalMillis < (now - 30 * 60 * 1000L)) {

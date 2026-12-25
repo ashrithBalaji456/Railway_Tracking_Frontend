@@ -1,4 +1,4 @@
-import allStationsMap from './allStationsMeta.json';
+import { getStationsMetaSync } from '../utils/staticDataLoader';
 
 export interface StationAmenity {
   id: string;
@@ -380,7 +380,7 @@ export const MASTER_STATION_AMENITIES: StationAmenity[] = [
 
 export const STATION_AMENITIES = MASTER_STATION_AMENITIES;
 
-const STATIONS_DATA: Record<string, [string, string, string, string, string]> = allStationsMap as any;
+// Lazily resolved from staticDataLoader to keep the initial bundle small.
 
 /**
  * Returns the exact list of amenities available at a station based on its official
@@ -392,7 +392,7 @@ export function getStationAmenitiesForStation(stationCode?: string, stationCateg
   
   if (stationCode) {
     const code = stationCode.trim().toUpperCase();
-    const meta = STATIONS_DATA[code];
+    const meta = getStationsMetaSync()?.[code];
     if (meta && meta[3]) {
       cat = meta[3].replace('-', '');
     }
@@ -421,8 +421,9 @@ export function getStationCategoryDetails(stationCodeOrCat?: string): StationCat
   let key = stationCodeOrCat.trim().toUpperCase().replace('-', '');
   
   // If it's a station code like NDLS or BZA, look up its category in the 8,542 station map
-  if (STATIONS_DATA[key]) {
-    const cat = STATIONS_DATA[key][3];
+  const metaMap = getStationsMetaSync();
+  if (metaMap?.[key]) {
+    const cat = metaMap[key][3];
     if (cat) {
       key = cat.replace('-', '');
     }

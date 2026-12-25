@@ -23,6 +23,7 @@ import alarmAudioService, { type AlarmToneType } from '../utils/alarmAudioServic
 import webNotificationService from '../utils/webNotificationService';
 import LockScreenTestAlarmModal from './LockScreenTestAlarmModal';
 import { isNativeApp, triggerTestNotification } from '../utils/nativeAlarmBridge';
+import { getIstDateYmd } from '../utils/liveStatusUtils';
 import api from '../services/api';
 
 interface AlarmCockpitModalProps {
@@ -192,7 +193,7 @@ export default function AlarmCockpitModal({ isOpen, onClose }: AlarmCockpitModal
         pnr: '4521849021',
         trainNumber: '12952',
         trainName: 'Mumbai Rajdhani',
-        travelDate: new Date().toISOString().split('T')[0],
+        travelDate: getIstDateYmd(0),
         email: testEmail.trim(),
         boardingStation: 'New Delhi (NDLS)',
         departureTime: '05:15 AM',

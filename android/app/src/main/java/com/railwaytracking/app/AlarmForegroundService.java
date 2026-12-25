@@ -36,7 +36,6 @@ public class AlarmForegroundService extends Service {
     private static final String TAG = "AlarmForegroundService";
 
     private PowerManager.WakeLock wakeLock;
-    private PowerManager.WakeLock screenWakeLock;
     private android.media.session.MediaSession mediaSession;
 
     @Override
@@ -45,7 +44,7 @@ public class AlarmForegroundService extends Service {
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
             wakeLock = pm.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                PowerManager.PARTIAL_WAKE_LOCK,
                 "railtrack:alarm_foreground_service_wakelock"
             );
             wakeLock.acquire(15 * 60 * 1000L); // 15 mins safety timeout
@@ -120,26 +119,13 @@ public class AlarmForegroundService extends Service {
         Notification notification = buildForegroundNotification(title, body);
 
         // Required in Android 14+ (API 34+) for foreground services
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            int serviceType = 0;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
-                startForeground(NOTIFICATION_ID, notification, serviceType);
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
             } catch (Exception ex) {
-                Log.w(TAG, "startForeground with type failed, trying safe fallback: " + ex.getMessage());
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-                    } else {
-                        startForeground(NOTIFICATION_ID, notification);
-                    }
-                } catch (Exception fallbackEx) {
-                    Log.e(TAG, "Unable to enter foreground safely in AlarmForegroundService", fallbackEx);
-                    stopSelf();
-                    return START_NOT_STICKY;
-                }
+                Log.e(TAG, "Unable to enter foreground safely in AlarmForegroundService", ex);
+                stopSelf();
+                return START_NOT_STICKY;
             }
         } else {
             try {
@@ -151,33 +137,7 @@ public class AlarmForegroundService extends Service {
             }
         }
 
-        // Post ongoing alert notification with "STOP ALARM" action into top status bar
-        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            nm.notify(NOTIFICATION_ID, notification);
-        }
-
-        // Wake screen bright out of Doze on EVERY alarm trigger path (AlarmReceiver, AdaptiveSyncReceiver, or TrackingService)
-        try {
-            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                if (screenWakeLock == null) {
-                    screenWakeLock = pm.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
-                        PowerManager.ACQUIRE_CAUSES_WAKEUP |
-                        PowerManager.ON_AFTER_RELEASE,
-                        "railtrack:alarm_ring_screen_wake"
-                    );
-                }
-                if (!screenWakeLock.isHeld()) {
-                    screenWakeLock.acquire(15000L);
-                }
-            }
-        } catch (Exception ex) {
-            Log.w(TAG, "Screen wake lock warning in AlarmForegroundService: " + ex.getMessage());
-        }
-
-        // Start loud audio + vibration loops
+        // Start loud audio + vibration loops (screen wakes via CATEGORY_ALARM fullScreenIntent + MainActivity flags)
         AlarmSoundPlayer.getInstance().startAlarm(this);
 
         // Dispatch emergency approaching email asynchronously if configured
@@ -189,7 +149,8 @@ public class AlarmForegroundService extends Service {
             final String stnName = intent.getStringExtra("stationName");
             final String pf = intent.getStringExtra("platform");
             final int tm = intent.getIntExtra("triggerMinutes", 30);
-            dispatchBackupEmail(backupEmail, trainNum, trainNam, stnCode, stnName, pf, tm);
+            final String backendUrl = AdaptiveAlarmManager.sanitizeBackendUrl(intent.getStringExtra("backendUrl"));
+            AdaptiveAlarmManager.dispatchBackupEmailAsync(backendUrl, backupEmail, trainNum, trainNam, stnCode, stnName, pf, tm, null);
         }
 
         // Attempt to bring MainActivity over lock screen only if phone is locked or screen off
@@ -265,42 +226,13 @@ public class AlarmForegroundService extends Service {
             .build();
     }
 
-    private void dispatchBackupEmail(String email, String trainNumber, String trainName, String stationCode, String stationName, String platform, int etaMinutes) {
-        new Thread(() -> {
-            try {
-                java.net.URL url = new java.net.URL("https://railway-tracking-backend-gwa2.onrender.com/api/v1/alarm/approaching");
-                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setDoOutput(true);
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
-
-                org.json.JSONObject payload = new org.json.JSONObject();
-                payload.put("email", email.trim());
-                payload.put("trainNumber", trainNumber != null ? trainNumber : "");
-                payload.put("trainName", trainName != null ? trainName : "Express");
-                payload.put("stationCode", stationCode != null ? stationCode : "");
-                payload.put("stationName", stationName != null ? stationName : "");
-                payload.put("etaMinutes", etaMinutes);
-                payload.put("platform", platform != null ? platform : "");
-
-                try (java.io.OutputStream os = conn.getOutputStream()) {
-                    os.write(payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    os.flush();
-                }
-
-                int code = conn.getResponseCode();
-                Log.d(TAG, "Dispatched emergency wake-up email to " + email + ", response code: " + code);
-            } catch (Exception e) {
-                Log.w(TAG, "Failed dispatching backup email from service: " + e.getMessage());
-            }
-        }).start();
-    }
-
     public void stopAlarm() {
         AlarmSoundPlayer.getInstance().stopAlarm(this);
-        stopForeground(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
 
         if (mediaSession != null) {
             try {
@@ -323,11 +255,6 @@ public class AlarmForegroundService extends Service {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.cancel(NOTIFICATION_ID);
-        }
-        if (screenWakeLock != null && screenWakeLock.isHeld()) {
-            try {
-                screenWakeLock.release();
-            } catch (Exception ignored) {}
         }
         if (wakeLock != null && wakeLock.isHeld()) {
             try {

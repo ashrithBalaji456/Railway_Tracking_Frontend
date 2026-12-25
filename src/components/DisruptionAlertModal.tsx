@@ -16,6 +16,7 @@ import {
   Bell
 } from 'lucide-react';
 import api from '../services/api';
+import { getIstDateYmd } from '../utils/liveStatusUtils';
 import webNotificationService from '../utils/webNotificationService';
 
 interface DisruptionAlertModalProps {
@@ -85,7 +86,7 @@ export default function DisruptionAlertModal({
         sourceStation: sourceStation || 'Origin',
         destStation: destStation || 'Destination',
         alternativeRoute: alternativeRoute || undefined,
-        effectiveDate: effectiveDate || new Date().toISOString().split('T')[0],
+        effectiveDate: effectiveDate || getIstDateYmd(0),
         email: email.trim().toLowerCase()
       });
 
@@ -121,7 +122,7 @@ export default function DisruptionAlertModal({
         sourceStation: sourceStation || 'Origin',
         destStation: destStation || 'Destination',
         alternativeRoute: alternativeRoute || undefined,
-        effectiveDate: effectiveDate || new Date().toISOString().split('T')[0],
+        effectiveDate: effectiveDate || getIstDateYmd(0),
         email: email.trim().toLowerCase()
       });
 

@@ -34,8 +34,6 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
 import java.io.FileOutputStream;
 
-@SuppressWarnings("deprecation")
-@com.getcapacitor.NativePlugin(name = "NativeAlarm")
 @CapacitorPlugin(
     name = "NativeAlarm",
     permissions = {
@@ -45,6 +43,12 @@ import java.io.FileOutputStream;
                 Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION
             }
+        ),
+        @Permission(
+            alias = "notifications",
+            strings = {
+                Manifest.permission.POST_NOTIFICATIONS
+            }
         )
     }
 )
@@ -52,9 +56,26 @@ public class NativeAlarmPlugin extends Plugin {
 
     private volatile Location latestNativeLocation;
     private LocationListener nativeLocationListener;
+    private static final long MAX_CUSTOM_AUDIO_BYTES = 10L * 1024L * 1024L;
+    private final java.util.concurrent.ExecutorService ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     public NativeAlarmPlugin() {
         super();
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        try {
+            if (nativeLocationListener != null) {
+                LocationManager lm = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+                if (lm != null) {
+                    lm.removeUpdates(nativeLocationListener);
+                }
+                nativeLocationListener = null;
+            }
+        } catch (Exception ignored) {}
+        ioExecutor.shutdownNow();
+        super.handleOnDestroy();
     }
 
     private static final String TAG = "NativeAlarmPlugin";
@@ -77,13 +98,17 @@ public class NativeAlarmPlugin extends Plugin {
             return;
         }
 
-        // Check exact alarm permission on Android 12+ (API 31+)
+        // Check exact alarm permission on Android 12+ (API 31+) safely
+        boolean exactAlarmGranted = true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (!alarmManager.canScheduleExactAlarms()) {
-                Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
-                intent.setData(Uri.parse("package:" + context.getPackageName()));
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(intent);
+                exactAlarmGranted = false;
+                try {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                    intent.setData(Uri.parse("package:" + context.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(intent);
+                } catch (Exception ignored) {}
             }
         }
 
@@ -189,14 +214,18 @@ public class NativeAlarmPlugin extends Plugin {
                     .apply();
         }
 
-        // Check exact alarm permission on Android 12+
+        // Check exact alarm permission on Android 12+ safely
+        boolean exactAlarmGranted = true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             if (am != null && !am.canScheduleExactAlarms()) {
-                Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
-                intent.setData(Uri.parse("package:" + context.getPackageName()));
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(intent);
+                exactAlarmGranted = false;
+                try {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                    intent.setData(Uri.parse("package:" + context.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(intent);
+                } catch (Exception ignored) {}
             }
         }
 
@@ -209,7 +238,7 @@ public class NativeAlarmPlugin extends Plugin {
                 triggerMinutes,
                 expectedArrival,
                 journeyDate,
-                backendUrl,
+                AdaptiveAlarmManager.sanitizeBackendUrl(backendUrl),
                 platform,
                 backupEmail,
                 distanceKm != null ? distanceKm : -1.0,
@@ -219,6 +248,7 @@ public class NativeAlarmPlugin extends Plugin {
 
         JSObject ret = new JSObject();
         ret.put("armed", true);
+        ret.put("exactAlarmGranted", exactAlarmGranted);
         ret.put("trainNumber", trainNumber);
         ret.put("stationCode", stationCode);
         ret.put("triggerMinutes", triggerMinutes);
@@ -228,11 +258,13 @@ public class NativeAlarmPlugin extends Plugin {
     @PluginMethod
     public void updateCurrentDistance(PluginCall call) {
         Double dist = call.getDouble("distanceKm", -1.0);
+        String trainNumber = call.getString("trainNumber", "");
         if (dist != null && dist > 0) {
-            getContext().getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putFloat("lastKnownDistanceKm", dist.floatValue())
-                    .apply();
+            AdaptiveAlarmManager.putLastKnownDistanceKm(
+                    getContext().getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE),
+                    trainNumber,
+                    dist
+            );
         }
         JSObject ret = new JSObject();
         ret.put("updated", true);
@@ -328,86 +360,100 @@ public class NativeAlarmPlugin extends Plugin {
         String chunkBase64 = call.getString("chunk");
         Boolean isLast = call.getBoolean("isLast", false);
 
-        if (chunkBase64 == null) {
-            chunkBase64 = "";
-        }
+        final String chunkStr = chunkBase64 != null ? chunkBase64 : "";
+        final boolean complete = Boolean.TRUE.equals(isLast);
+        final Context ctx = getContext();
 
-        try {
-            File tempFile = new File(getContext().getFilesDir(), "custom_alarm_sound.mp3.tmp");
-            if (!chunkBase64.isEmpty()) {
-                byte[] chunkBytes = Base64.decode(chunkBase64, Base64.DEFAULT);
-                try (FileOutputStream fos = new FileOutputStream(tempFile, true)) {
-                    fos.write(chunkBytes);
-                    fos.flush();
-                }
-            }
-
-            if (isLast != null && isLast) {
-                File targetFile = new File(getContext().getFilesDir(), "custom_alarm_sound.mp3");
-                if (targetFile.exists()) {
-                    targetFile.delete();
-                }
-                boolean renamed = tempFile.renameTo(targetFile);
-                if (!renamed) {
-                    try (java.io.FileInputStream fis = new java.io.FileInputStream(tempFile);
-                         FileOutputStream fos = new FileOutputStream(targetFile)) {
-                        byte[] buf = new byte[8192];
-                        int r;
-                        while ((r = fis.read(buf)) != -1) {
-                            fos.write(buf, 0, r);
-                        }
+        ioExecutor.execute(() -> {
+            File tempFile = new File(ctx.getFilesDir(), "custom_alarm_sound.mp3.tmp");
+            try {
+                if (!chunkStr.isEmpty()) {
+                    byte[] chunkBytes = Base64.decode(chunkStr, Base64.DEFAULT);
+                    if (tempFile.length() + chunkBytes.length > MAX_CUSTOM_AUDIO_BYTES) {
+                        tempFile.delete();
+                        call.reject("Custom alarm audio exceeds 10 MB limit");
+                        return;
+                    }
+                    try (FileOutputStream fos = new FileOutputStream(tempFile, true)) {
+                        fos.write(chunkBytes);
                         fos.flush();
                     }
-                    tempFile.delete();
                 }
-                long finalSize = targetFile.length();
-                Log.d(TAG, "Custom alarm audio chunk upload completed! Total verified file size: " + finalSize + " bytes (" + (finalSize / 1024) + " KB)");
 
-                JSObject ret = new JSObject();
-                ret.put("saved", true);
-                ret.put("isComplete", true);
-                ret.put("path", targetFile.getAbsolutePath());
-                ret.put("size", finalSize);
-                call.resolve(ret);
-            } else {
-                JSObject ret = new JSObject();
-                ret.put("saved", true);
-                ret.put("isComplete", false);
-                ret.put("currentSize", tempFile.length());
-                call.resolve(ret);
+                if (complete) {
+                    File targetFile = new File(ctx.getFilesDir(), "custom_alarm_sound.mp3");
+                    if (targetFile.exists()) {
+                        targetFile.delete();
+                    }
+                    boolean renamed = tempFile.renameTo(targetFile);
+                    if (!renamed) {
+                        try (java.io.FileInputStream fis = new java.io.FileInputStream(tempFile);
+                             FileOutputStream fos = new FileOutputStream(targetFile)) {
+                            byte[] buf = new byte[8192];
+                            int r;
+                            while ((r = fis.read(buf)) != -1) {
+                                fos.write(buf, 0, r);
+                            }
+                            fos.flush();
+                        }
+                        tempFile.delete();
+                    }
+                    long finalSize = targetFile.length();
+                    JSObject ret = new JSObject();
+                    ret.put("saved", true);
+                    ret.put("isComplete", true);
+                    ret.put("path", targetFile.getAbsolutePath());
+                    ret.put("size", finalSize);
+                    call.resolve(ret);
+                } else {
+                    JSObject ret = new JSObject();
+                    ret.put("saved", true);
+                    ret.put("isComplete", false);
+                    ret.put("currentSize", tempFile.length());
+                    call.resolve(ret);
+                }
+            } catch (Exception e) {
+                if (tempFile.exists()) tempFile.delete();
+                Log.e(TAG, "Failed appending audio chunk: " + e.getMessage());
+                call.reject("Failed appending chunk: " + e.getMessage());
             }
-        } catch (Exception e) {
-            Log.e(TAG, "Failed appending audio chunk: " + e.getMessage());
-            call.reject("Failed appending chunk: " + e.getMessage());
-        }
+        });
     }
 
     @PluginMethod
     public void setCustomAlarmAudio(PluginCall call) {
+        if (AlarmSoundPlayer.getInstance().isPlaying()) {
+            call.reject("Cannot replace custom alarm audio while alarm is ringing");
+            return;
+        }
         String base64Data = call.getString("base64");
         if (base64Data == null || base64Data.isEmpty()) {
             call.reject("base64 audio data required");
             return;
         }
-
-        try {
-            byte[] audioBytes = Base64.decode(base64Data, Base64.DEFAULT);
-            File audioFile = new File(getContext().getFilesDir(), "custom_alarm_sound.mp3");
-            try (FileOutputStream fos = new FileOutputStream(audioFile)) {
-                fos.write(audioBytes);
-                fos.flush();
-            }
-            Log.d(TAG, "Saved custom alarm audio: " + audioFile.getAbsolutePath() + " (" + audioBytes.length + " bytes)");
-
-            JSObject ret = new JSObject();
-            ret.put("saved", true);
-            ret.put("path", audioFile.getAbsolutePath());
-            ret.put("size", audioBytes.length);
-            call.resolve(ret);
-        } catch (Exception e) {
-            Log.e(TAG, "Failed saving custom audio: " + e.getMessage());
-            call.reject("Failed to save audio file: " + e.getMessage());
+        if ((base64Data.length() * 3L) / 4L > MAX_CUSTOM_AUDIO_BYTES) {
+            call.reject("Custom alarm audio exceeds 10 MB limit");
+            return;
         }
+        final Context ctx = getContext();
+        ioExecutor.execute(() -> {
+            try {
+                byte[] audioBytes = Base64.decode(base64Data, Base64.DEFAULT);
+                File audioFile = new File(ctx.getFilesDir(), "custom_alarm_sound.mp3");
+                try (FileOutputStream fos = new FileOutputStream(audioFile)) {
+                    fos.write(audioBytes);
+                    fos.flush();
+                }
+                JSObject ret = new JSObject();
+                ret.put("saved", true);
+                ret.put("path", audioFile.getAbsolutePath());
+                ret.put("size", audioBytes.length);
+                call.resolve(ret);
+            } catch (Exception e) {
+                Log.e(TAG, "Failed saving custom audio: " + e.getMessage());
+                call.reject("Failed to save audio file: " + e.getMessage());
+            }
+        });
     }
 
     @PluginMethod
@@ -460,6 +506,10 @@ public class NativeAlarmPlugin extends Plugin {
                 context.startService(serviceIntent);
             }
         } catch (Exception ex) {
+            AdaptiveAlarmManager.postDirectRingingFallback(
+                    context, AdaptiveAlarmManager.buildAlarmId(trainNumber, stationCode),
+                    trainNumber, stationCode, stationName, platform, triggerMinutes, title, body
+            );
             AlarmSoundPlayer.getInstance().startAlarm(context);
         }
 
@@ -576,7 +626,10 @@ public class NativeAlarmPlugin extends Plugin {
             stationCode = prefs.getString("ringing_station_code", prefs.getString("stationCode", ""));
         }
         String stationName = prefs.getString("ringing_station_name", prefs.getString("stationName", "Station"));
-        String trainName = prefs.getString("trainName", "Train " + trainNumber);
+        String trainName = prefs.getString("ringing_train_name", prefs.getString("trainName", "Train " + trainNumber));
+        String platform = prefs.getString("ringing_platform", prefs.getString("platform", ""));
+        int origTriggerMinutes = prefs.getInt("ringing_trigger_minutes", 30);
+        boolean isMetro = "METRO".equalsIgnoreCase(stationCode);
 
         prefs.edit()
                 .remove("ringing_alarm_id")
@@ -590,24 +643,31 @@ public class NativeAlarmPlugin extends Plugin {
 
         MainActivity.dismissFromLockScreenIfLocked();
 
-        // 2. Schedule re-trigger in snoozeMinutes minutes
+        // 2. Schedule re-trigger in snoozeMinutes preserving platform, original triggerMinutes, and Metro flag!
         long nextTriggerMillis = System.currentTimeMillis() + (snoozeMinutes * 60 * 1000L);
-        AdaptiveAlarmManager.getInstance().scheduleAlarmClock(context, nextTriggerMillis, trainNumber, trainName, stationCode, stationName, snoozeMinutes);
+        AdaptiveAlarmManager.getInstance().scheduleAlarmClock(
+                context, nextTriggerMillis, trainNumber, trainName, stationCode, stationName, platform,
+                isMetro ? Math.max(1, origTriggerMinutes) : origTriggerMinutes, isMetro
+        );
 
-        // Save isFixedSnooze flag so background telemetry does not overwrite this exact clock timer
-        try {
-            org.json.JSONObject alarmsMap = AdaptiveAlarmManager.getAlarmsMap(prefs);
-            String aid = AdaptiveAlarmManager.buildAlarmId(trainNumber, stationCode);
-            org.json.JSONObject obj = alarmsMap.optJSONObject(aid);
-            if (obj != null) {
-                obj.put("targetTriggerMillis", nextTriggerMillis);
-                obj.put("isFixedSnooze", true);
-                obj.put("fixedSnoozeTargetMillis", nextTriggerMillis);
-                alarmsMap.put(aid, obj);
-                prefs.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, alarmsMap.toString()).apply();
+        // Save isFixedSnooze flag atomically so background telemetry does not overwrite this exact clock timer
+        if (!isMetro) {
+            try {
+                synchronized (AdaptiveAlarmManager.SYNC_COORD_LOCK) {
+                    org.json.JSONObject alarmsMap = AdaptiveAlarmManager.getAlarmsMap(prefs);
+                    String aid = AdaptiveAlarmManager.buildAlarmId(trainNumber, stationCode);
+                    org.json.JSONObject obj = alarmsMap.optJSONObject(aid);
+                    if (obj != null) {
+                        obj.put("targetTriggerMillis", nextTriggerMillis);
+                        obj.put("isFixedSnooze", true);
+                        obj.put("fixedSnoozeTargetMillis", nextTriggerMillis);
+                        alarmsMap.put(aid, obj);
+                        prefs.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, alarmsMap.toString()).apply();
+                    }
+                }
+            } catch (Exception ex) {
+                Log.w(TAG, "Failed updating isFixedSnooze flag: " + ex.getMessage());
             }
-        } catch (Exception ex) {
-            Log.w(TAG, "Failed updating isFixedSnooze flag: " + ex.getMessage());
         }
 
         Log.d(TAG, "Alarm snoozed for [" + trainNumber + "_" + stationCode + "] for " + snoozeMinutes + " minutes; will re-ring at " + new java.util.Date(nextTriggerMillis));
@@ -648,11 +708,45 @@ public class NativeAlarmPlugin extends Plugin {
             }
         }
 
+        boolean fullScreenIntentGranted = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            NotificationManager nmCheck = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nmCheck != null) {
+                fullScreenIntentGranted = nmCheck.canUseFullScreenIntent();
+            }
+        }
+
+        boolean locationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+
         JSObject ret = new JSObject();
         ret.put("notifications", notificationsGranted);
         ret.put("overlay", overlayGranted);
         ret.put("exactAlarm", exactAlarmGranted);
+        ret.put("fullScreenIntent", fullScreenIntentGranted);
+        ret.put("location", locationGranted);
         ret.put("batteryOptimization", batteryOptimizationIgnored);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestFullScreenIntentPermission(PluginCall call) {
+        Context context = getContext();
+        boolean opened = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            NotificationManager nmCheck = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nmCheck != null && !nmCheck.canUseFullScreenIntent()) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
+                    intent.setData(Uri.parse("package:" + context.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(intent);
+                    opened = true;
+                } catch (Exception ignored) {}
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("opened", opened);
         call.resolve(ret);
     }
 
@@ -954,22 +1048,33 @@ public class NativeAlarmPlugin extends Plugin {
 
     @PluginMethod
     public void requestNotificationPermission(PluginCall call) {
-        Context context = getContext();
-        android.app.Activity activity = getActivity();
-        boolean alreadyGranted = true;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            alreadyGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-            if (!alreadyGranted && activity != null) {
-                ActivityCompat.requestPermissions(
-                    activity,
-                    new String[]{ Manifest.permission.POST_NOTIFICATIONS },
-                    2001
-                );
-            }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            JSObject ret = new JSObject();
+            ret.put("requested", false);
+            ret.put("alreadyGranted", true);
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
         }
+        if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            JSObject ret = new JSObject();
+            ret.put("requested", false);
+            ret.put("alreadyGranted", true);
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        requestPermissionForAlias("notifications", call, "notificationsPermissionCallback");
+    }
+
+    @PermissionCallback
+    private void notificationsPermissionCallback(PluginCall call) {
+        boolean granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                || ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
         JSObject ret = new JSObject();
         ret.put("requested", true);
-        ret.put("alreadyGranted", alreadyGranted);
+        ret.put("alreadyGranted", false);
+        ret.put("granted", granted);
         call.resolve(ret);
     }
 
@@ -1179,11 +1284,22 @@ public class NativeAlarmPlugin extends Plugin {
             }
         }
         if (firedKey != null && !firedKey.trim().isEmpty()) {
+            String keyToAdd = firedKey.trim();
             String prev = prefs.getString("firedKeys", "");
-            if (prev == null || prev.isEmpty()) {
-                editor.putString("firedKeys", firedKey.trim());
-            } else if (!prev.contains(firedKey.trim())) {
-                editor.putString("firedKeys", prev + "," + firedKey.trim());
+            java.util.LinkedHashSet<String> keySet = new java.util.LinkedHashSet<>();
+            if (prev != null && !prev.isEmpty()) {
+                for (String token : prev.split(",")) {
+                    String t = token.trim();
+                    if (!t.isEmpty()) keySet.add(t);
+                }
+            }
+            if (keySet.add(keyToAdd)) {
+                StringBuilder sb = new StringBuilder();
+                for (String k : keySet) {
+                    if (sb.length() > 0) sb.append(",");
+                    sb.append(k);
+                }
+                editor.putString("firedKeys", sb.toString());
             }
         }
         editor.apply();
@@ -1209,7 +1325,7 @@ public class NativeAlarmPlugin extends Plugin {
             }
             editor.apply();
 
-            if (Boolean.TRUE.equals(active) && !AdaptiveAlarmManager.getInstance().getActiveAlarms(context).isEmpty()) {
+            if (!AdaptiveAlarmManager.getInstance().getActiveAlarms(context).isEmpty()) {
                 try {
                     Intent svc = new Intent(context, AdaptiveTrackingService.class);
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

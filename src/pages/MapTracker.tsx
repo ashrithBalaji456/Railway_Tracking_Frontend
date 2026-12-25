@@ -22,14 +22,15 @@ import {
 import api, { getViewportRadar } from '../services/api';
 import { getStationDisplayName } from '../utils/stationUtils';
 import { searchTrainsFast } from '../utils/stationSearchHelper';
-import stationCoordinates from '../data/stationCoordinates.json';
+import { getStationCoordsSync } from '../utils/staticDataLoader';
 import { isNativeApp, getNativeGpsLocation } from '../utils/nativeAlarmBridge';
 import { formatDelayDisplay, getDelayTextColorClass } from '../utils/liveStatusUtils';
 
 const findNearestStationWithinKm = (lat: number, lng: number, maxKm = 15): string | undefined => {
   let bestCode: string | undefined;
   let bestDist = maxKm;
-  const coordsMap = stationCoordinates as unknown as Record<string, number[]>;
+  const coordsMap = getStationCoordsSync();
+  if (!coordsMap) return undefined;
   const rad = (deg: number) => (deg * Math.PI) / 180;
   const rLat1 = rad(lat);
   for (const [code, pair] of Object.entries(coordsMap)) {
@@ -626,7 +627,7 @@ const MapTracker: React.FC = () => {
       eventSource.onopen = () => {
         if (!isCancelled) setLiveStreamConnected(true);
       };
-      eventSource.onmessage = (evt) => {
+      eventSource.addEventListener('live-update', (evt: MessageEvent) => {
         if (isCancelled) return;
         try {
           const parsed = JSON.parse(evt.data);
@@ -634,7 +635,7 @@ const MapTracker: React.FC = () => {
         } catch {
           // ignore keepalive frames
         }
-      };
+      });
       eventSource.onerror = () => {
         if (!isCancelled) setLiveStreamConnected(false);
       };

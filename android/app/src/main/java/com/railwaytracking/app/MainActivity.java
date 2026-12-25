@@ -21,16 +21,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NativeAlarmPlugin.class);
-        this.initialPlugins.add(NativeAlarmPlugin.class);
         super.onCreate(savedInstanceState);
         activeInstance = new WeakReference<>(this);
-        if (getBridge() != null) {
-            try {
-                getBridge().registerPluginInstance(new NativeAlarmPlugin());
-            } catch (Throwable t) {
-                Log.w(TAG, "registerPluginInstance fallback: " + t.getMessage());
-            }
-        }
 
         syncLockScreenForAlarm(getIntent());
 

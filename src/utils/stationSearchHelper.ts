@@ -2,8 +2,14 @@
 // Built over 10,794 Indian Railway stations and 10,768 Indian Railway trains
 // Provides instant (<5ms) client-side search, alphabetical A-Z browsing, and relevance scoring
 
-import allStationsMeta from '../data/allStationsMeta.json';
-import allTrainsMeta from '../data/allTrainsMeta.json';
+import {
+  ensureStationsMetaLoaded,
+  ensureTrainsMetaLoaded,
+  getStationsMetaSync,
+  getTrainsMetaSync,
+  type StationMetaMap,
+  type TrainMetaRow,
+} from './staticDataLoader';
 
 export interface StationSearchItem {
   stationCode: string;
@@ -22,9 +28,6 @@ export interface TrainSearchItem {
   destinationStation?: string;
 }
 
-const stationMetaMap = (allStationsMeta as unknown) as Record<string, [string, string, string, string, string]>;
-const trainsRawList = (allTrainsMeta as unknown) as Array<[string, string, string, string, string]>;
-
 const CATEGORY_SCORES: Record<string, number> = {
   NSG1: 35,
   NSG2: 30,
@@ -37,47 +40,105 @@ const CATEGORY_SCORES: Record<string, number> = {
   SG3: 10,
 };
 
-// All 10,794 stations indexed and sorted Alphabetically (A to Z)
-export const ALL_STATIONS: StationSearchItem[] = Object.entries(stationMetaMap)
-  .map(([code, meta]) => {
-    const rawName = meta[0] || code;
-    // Format to clean title case for presentation
-    const formattedName = rawName
-      .toLowerCase()
-      .replace(/(?:^|\s|\/|-|\.)\S/g, (char) => char.toUpperCase());
+// All 10,794 stations populated lazily on demand (mutated in-place so existing imports stay live)
+export const ALL_STATIONS: StationSearchItem[] = [];
+let stationsPopulated = false;
 
-    return {
-      stationCode: code.toUpperCase(),
-      stationName: formattedName,
-      state: meta[1] || '',
-      zone: meta[2] || '',
-      category: meta[3] || 'UNKNOWN',
-      district: meta[4] || '',
-    };
-  })
-  .sort((a, b) => a.stationName.localeCompare(b.stationName));
+export const TOTAL_STATIONS_COUNT = 10794;
 
-export const TOTAL_STATIONS_COUNT = ALL_STATIONS.length;
+function populateStationsFromMeta(stationMetaMap: StationMetaMap) {
+  if (stationsPopulated) return;
+  const built = Object.entries(stationMetaMap)
+    .map(([code, meta]) => {
+      const rawName = meta[0] || code;
+      const formattedName = rawName
+        .toLowerCase()
+        .replace(/(?:^|\s|\/|-|\.)\S/g, (char) => char.toUpperCase());
 
-const STATIC_TRAINS_MAP = new Map<string, TrainSearchItem>();
-for (const row of trainsRawList) {
-  const num = (row[0] || '').trim();
-  if (!num) continue;
-  STATIC_TRAINS_MAP.set(num, {
-    trainNumber: num,
-    trainName: row[1] || `Train ${num}`,
-    trainType: row[2] || 'Express',
-    sourceStation: row[3] || '',
-    destinationStation: row[4] || '',
+      return {
+        stationCode: code.toUpperCase(),
+        stationName: formattedName,
+        state: meta[1] || '',
+        zone: meta[2] || '',
+        category: meta[3] || 'UNKNOWN',
+        district: meta[4] || '',
+      };
+    })
+    .sort((a, b) => a.stationName.localeCompare(b.stationName));
+  ALL_STATIONS.splice(0, ALL_STATIONS.length, ...built);
+  stationsPopulated = true;
+}
+
+function ensureStationsDirectoryReady() {
+  if (stationsPopulated) return;
+  const cached = getStationsMetaSync();
+  if (cached) {
+    populateStationsFromMeta(cached);
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    void ensureStationsMetaLoaded().then((data) => {
+      populateStationsFromMeta(data);
+    });
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('railtrack:stations-meta-ready', () => {
+    const cached = getStationsMetaSync();
+    if (cached) populateStationsFromMeta(cached);
+  });
+  window.addEventListener('railtrack:trains-meta-ready', () => {
+    const cached = getTrainsMetaSync();
+    if (cached) populateTrainsFromMeta(cached);
   });
 }
+
+const STATIC_TRAINS_MAP = new Map<string, TrainSearchItem>();
+let staticTrainsPopulated = false;
 
 const DYNAMIC_TRAINS_STORAGE_KEY = 'railtrack_dynamic_trains_v1';
 const DYNAMIC_TRAINS_SYNC_TS_KEY = 'railtrack_dynamic_trains_sync_ts_v1';
 const CATALOG_SYNC_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
-// Mutable directory seeded with static bundle + persisted live additions (e.g. new 0xxxx specials)
-const TRAIN_INDEX = new Map<string, TrainSearchItem>(STATIC_TRAINS_MAP);
+// Mutable directory seeded with cached dynamic trains + lazily loaded static bundle
+const TRAIN_INDEX = new Map<string, TrainSearchItem>();
+
+function populateTrainsFromMeta(trainsRawList: TrainMetaRow[]) {
+  if (staticTrainsPopulated) return;
+  for (const row of trainsRawList) {
+    const num = (row[0] || '').trim();
+    if (!num) continue;
+    const item: TrainSearchItem = {
+      trainNumber: num,
+      trainName: row[1] || `Train ${num}`,
+      trainType: row[2] || 'Express',
+      sourceStation: row[3] || '',
+      destinationStation: row[4] || '',
+    };
+    STATIC_TRAINS_MAP.set(num, item);
+    if (!TRAIN_INDEX.has(num)) {
+      TRAIN_INDEX.set(num, item);
+    }
+  }
+  staticTrainsPopulated = true;
+  ALL_TRAINS.splice(0, ALL_TRAINS.length, ...rebuildTrainDirectory());
+  TOTAL_TRAINS_COUNT = ALL_TRAINS.length;
+}
+
+function ensureTrainsDirectoryReady() {
+  if (staticTrainsPopulated) return;
+  const cached = getTrainsMetaSync();
+  if (cached) {
+    populateTrainsFromMeta(cached);
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    void ensureTrainsMetaLoaded().then((data) => {
+      populateTrainsFromMeta(data);
+    });
+  }
+}
 
 function rebuildTrainDirectory(): TrainSearchItem[] {
   return Array.from(TRAIN_INDEX.values()).sort((a, b) => a.trainName.localeCompare(b.trainName));
@@ -109,13 +170,13 @@ function loadCachedDynamicTrains() {
 
 loadCachedDynamicTrains();
 
-// All trains indexed and sorted Alphabetically (A to Z)
-export let ALL_TRAINS: TrainSearchItem[] = rebuildTrainDirectory();
+// All trains indexed and sorted Alphabetically (A to Z); mutated in-place on lazy load
+export const ALL_TRAINS: TrainSearchItem[] = rebuildTrainDirectory();
 
-export let TOTAL_TRAINS_COUNT = ALL_TRAINS.length;
+export let TOTAL_TRAINS_COUNT = ALL_TRAINS.length || 10768;
 
 export function getTotalTrainsCount(): number {
-  return ALL_TRAINS.length;
+  return ALL_TRAINS.length || 10768;
 }
 
 export function parseCompactTrainCatalog(raw: string): TrainSearchItem[] {
@@ -186,11 +247,11 @@ export function mergeDynamicTrains(items: TrainSearchItem[]): number {
     }
   }
   if (changed) {
-    ALL_TRAINS = rebuildTrainDirectory();
-    TOTAL_TRAINS_COUNT = ALL_TRAINS.length;
+    ALL_TRAINS.splice(0, ALL_TRAINS.length, ...rebuildTrainDirectory());
+    TOTAL_TRAINS_COUNT = ALL_TRAINS.length || 10768;
     persistDynamicAdditions();
   }
-  return ALL_TRAINS.length;
+  return getTotalTrainsCount();
 }
 
 export async function hydrateTrainCatalogFromBackend(
@@ -199,13 +260,13 @@ export async function hydrateTrainCatalogFromBackend(
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const lastTs = Number(window.localStorage.getItem(DYNAMIC_TRAINS_SYNC_TS_KEY) || '0');
-      if (lastTs > 0 && Date.now() - lastTs < CATALOG_SYNC_TTL_MS && ALL_TRAINS.length > STATIC_TRAINS_MAP.size) {
-        return ALL_TRAINS.length;
+      if (lastTs > 0 && Date.now() - lastTs < CATALOG_SYNC_TTL_MS && staticTrainsPopulated && ALL_TRAINS.length > STATIC_TRAINS_MAP.size) {
+        return getTotalTrainsCount();
       }
     }
     const res = await apiGet('/api/v1/trains/catalog');
     const rawCatalog = typeof res?.data === 'string' ? res.data : '';
-    if (!rawCatalog) return ALL_TRAINS.length;
+    if (!rawCatalog) return getTotalTrainsCount();
     const parsed = parseCompactTrainCatalog(rawCatalog);
     const total = mergeDynamicTrains(parsed);
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -213,7 +274,7 @@ export async function hydrateTrainCatalogFromBackend(
     }
     return total;
   } catch {
-    return ALL_TRAINS.length;
+    return getTotalTrainsCount();
   }
 }
 
@@ -253,6 +314,7 @@ function scoreStationMatch(item: StationSearchItem, q: string): number {
  * If query is empty, returns all stations sorted alphabetically (A to Z).
  */
 export function searchStationsFast(query?: string, limit = 100): StationSearchItem[] {
+  ensureStationsDirectoryReady();
   const q = (query || '').trim().toLowerCase();
 
   if (!q) {
@@ -312,6 +374,7 @@ export function mergeAndRankStationResults(apiStations: any[], query: string, li
  * If query is empty, returns all trains sorted alphabetically (A to Z).
  */
 export function searchTrainsFast(query?: string, limit = 100): TrainSearchItem[] {
+  ensureTrainsDirectoryReady();
   const q = (query || '').trim().toLowerCase();
 
   // Empty query -> Return alphabetical A-Z list of all 10,768 trains

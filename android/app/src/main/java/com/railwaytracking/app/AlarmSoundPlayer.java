@@ -33,9 +33,9 @@ public class AlarmSoundPlayer {
     private Ringtone fallbackRingtone;
     private Vibrator vibrator;
     private PowerManager.WakeLock cpuWakeLock;
-    private PowerManager.WakeLock screenWakeLock;
     private AudioFocusRequest audioFocusRequest;
     private boolean isPlaying = false;
+    private int watchdogRetryCount = 0;
     private ScheduledExecutorService watchdogExecutor;
     private Context appContext;
 
@@ -68,22 +68,15 @@ public class AlarmSoundPlayer {
         Log.d(TAG, "Starting robust alarm playback & continuous vibration...");
 
         try {
-            // 1. Acquire CPU WakeLock + Screen WakeLock
+            // 1. Acquire CPU WakeLock (screen wakes via CATEGORY_ALARM fullScreenIntent + MainActivity flags)
             PowerManager pm = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
                 if (cpuWakeLock == null || !cpuWakeLock.isHeld()) {
                     cpuWakeLock = pm.newWakeLock(
-                        PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        PowerManager.PARTIAL_WAKE_LOCK,
                         "railtrack:alarm_sound_cpu_wakelock"
                     );
                     cpuWakeLock.acquire(15 * 60 * 1000L); // 15 mins safety limit
-                }
-                if (screenWakeLock == null || !screenWakeLock.isHeld()) {
-                    screenWakeLock = pm.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE,
-                        "railtrack:alarm_sound_screen_wakelock"
-                    );
-                    screenWakeLock.acquire(15 * 60 * 1000L);
                 }
             }
 
@@ -111,8 +104,11 @@ public class AlarmSoundPlayer {
                         .setAcceptsDelayedFocusGain(false)
                         .setOnAudioFocusChangeListener(focusChange -> {
                             Log.d(TAG, "AudioFocus change: " + focusChange);
-                            if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                                if (isPlaying && am != null && audioFocusRequest != null) {
+                            // Respect active phone calls / permanent audio focus loss instead of fighting the dialer
+                            if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                                int mode = am.getMode();
+                                boolean inCall = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION;
+                                if (!inCall && isPlaying && audioFocusRequest != null) {
                                     try {
                                         am.requestAudioFocus(audioFocusRequest);
                                     } catch (Exception ignored) {}
@@ -226,6 +222,7 @@ public class AlarmSoundPlayer {
             }
 
             isPlaying = true;
+            watchdogRetryCount = 0;
             Log.d(TAG, "MediaPlayer successfully started looping continuously!");
 
             // 5. Active 1-Second Watchdog: Auto-restarts playback if stopped while isPlaying is true
@@ -239,11 +236,25 @@ public class AlarmSoundPlayer {
 
     private void startHardwareVibration(Context context) {
         try {
-            vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                android.os.VibratorManager vm = (android.os.VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                vibrator = vm != null ? vm.getDefaultVibrator() : null;
+            } else {
+                vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            }
             if (vibrator != null && vibrator.hasVibrator()) {
                 long[] pattern = { 0, 800, 400, 800, 400, 1200 };
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    android.os.VibrationAttributes va = new android.os.VibrationAttributes.Builder()
+                        .setUsage(android.os.VibrationAttributes.USAGE_ALARM)
+                        .build();
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0), va);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    AudioAttributes aa = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0), aa);
                 } else {
                     vibrator.vibrate(pattern, 0);
                 }
@@ -287,55 +298,62 @@ public class AlarmSoundPlayer {
     }
 
     private synchronized void startWatchdog() {
-        stopWatchdog();
+        if (watchdogExecutor != null && !watchdogExecutor.isShutdown()) {
+            return;
+        }
         watchdogExecutor = Executors.newSingleThreadScheduledExecutor();
         watchdogExecutor.scheduleWithFixedDelay(() -> {
-            if (!isPlaying) return;
-            try {
-                // Check Audio Playback
-                boolean audioActive = false;
-                if (mediaPlayer != null) {
-                    try {
-                        if (mediaPlayer.isPlaying()) {
-                            audioActive = true;
-                        } else {
-                            mediaPlayer.seekTo(0);
-                            mediaPlayer.start();
-                            audioActive = true;
+            synchronized (AlarmSoundPlayer.this) {
+                if (!isPlaying) return;
+                try {
+                    // Check Audio Playback
+                    boolean audioActive = false;
+                    if (mediaPlayer != null) {
+                        try {
+                            if (mediaPlayer.isPlaying()) {
+                                audioActive = true;
+                                watchdogRetryCount = 0;
+                            } else {
+                                mediaPlayer.seekTo(0);
+                                mediaPlayer.start();
+                                audioActive = true;
+                            }
+                        } catch (Exception mpEx) {
+                            Log.w(TAG, "Watchdog player check error: " + mpEx.getMessage());
+                            stopMediaPlayerOnly();
                         }
-                    } catch (Exception mpEx) {
-                        Log.w(TAG, "Watchdog player check error: " + mpEx.getMessage());
-                        stopMediaPlayerOnly();
                     }
-                }
 
-                if (!audioActive && fallbackRingtone != null) {
-                    try {
-                        if (fallbackRingtone.isPlaying()) {
-                            audioActive = true;
-                        } else {
-                            fallbackRingtone.play();
-                            audioActive = true;
+                    if (!audioActive && fallbackRingtone != null) {
+                        try {
+                            if (fallbackRingtone.isPlaying()) {
+                                audioActive = true;
+                                watchdogRetryCount = 0;
+                            } else {
+                                fallbackRingtone.play();
+                                audioActive = true;
+                            }
+                        } catch (Exception rEx) {
+                            Log.w(TAG, "Watchdog ringtone check error: " + rEx.getMessage());
                         }
-                    } catch (Exception rEx) {
-                        Log.w(TAG, "Watchdog ringtone check error: " + rEx.getMessage());
                     }
-                }
 
-                // If neither is sounding, completely rebuild and restart player!
-                if (!audioActive && appContext != null) {
-                    Log.d(TAG, "Watchdog detected alarm stopped! Rebuilding alarm session...");
-                    startAlarm(appContext);
-                }
+                    // Rebuild via ringtone fallback up to 3 attempts (never recursively shutdown watchdog itself)
+                    if (!audioActive && appContext != null && watchdogRetryCount < 3) {
+                        watchdogRetryCount++;
+                        Log.d(TAG, "Watchdog rebuilding alarm ringtone fallback (attempt " + watchdogRetryCount + "/3)");
+                        startRingtoneFallback(appContext);
+                    }
 
-                // Verify hardware vibration is active
-                if (vibrator == null && appContext != null) {
-                    startHardwareVibration(appContext);
+                    // Verify hardware vibration is active
+                    if (vibrator == null && appContext != null) {
+                        startHardwareVibration(appContext);
+                    }
+                } catch (Exception ex) {
+                    Log.w(TAG, "Watchdog loop exception: " + ex.getMessage());
                 }
-            } catch (Exception ex) {
-                Log.w(TAG, "Watchdog loop exception: " + ex.getMessage());
             }
-        }, 1, 1, TimeUnit.SECONDS);
+        }, 1, 2, TimeUnit.SECONDS);
     }
 
     private synchronized void stopWatchdog() {
@@ -352,8 +370,9 @@ public class AlarmSoundPlayer {
     }
 
     public synchronized void stopAlarm(Context context) {
-        Log.d(TAG, "Explicit stopAlarm called! Stack trace:", new Exception("stopAlarm invocation"));
+        Log.d(TAG, "Explicit stopAlarm called");
         isPlaying = false;
+        watchdogRetryCount = 0;
         stopWatchdog();
         stopMediaPlayerOnly();
 
@@ -374,14 +393,20 @@ public class AlarmSoundPlayer {
         }
 
         Context ctx = context != null ? context : appContext;
-        if (ctx != null && audioFocusRequest != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (ctx != null) {
             AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
             if (am != null) {
-                try {
-                    am.abandonAudioFocusRequest(audioFocusRequest);
-                } catch (Exception ignored) {}
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                    try {
+                        am.abandonAudioFocusRequest(audioFocusRequest);
+                    } catch (Exception ignored) {}
+                    audioFocusRequest = null;
+                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    try {
+                        am.abandonAudioFocus(null);
+                    } catch (Exception ignored) {}
+                }
             }
-            audioFocusRequest = null;
         }
 
         if (cpuWakeLock != null && cpuWakeLock.isHeld()) {
@@ -389,12 +414,6 @@ public class AlarmSoundPlayer {
                 cpuWakeLock.release();
             } catch (Exception ignored) {}
             cpuWakeLock = null;
-        }
-        if (screenWakeLock != null && screenWakeLock.isHeld()) {
-            try {
-                screenWakeLock.release();
-            } catch (Exception ignored) {}
-            screenWakeLock = null;
         }
     }
 

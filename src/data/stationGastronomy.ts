@@ -1,4 +1,4 @@
-import allStationsMap from './allStationsMeta.json';
+import { getStationsMetaSync } from '../utils/staticDataLoader';
 import { formatDurationInHours } from '../utils/liveStatusUtils';
 
 export interface StationDelicacy {
@@ -762,7 +762,7 @@ export const STATE_GASTRONOMY_REGISTRY: Record<string, Omit<StationDelicacy, 'st
 
 export const STATION_GASTRONOMY = STATION_SPECIFIC_DELICACIES;
 
-const STATIONS_DATA: Record<string, [string, string, string, string, string]> = allStationsMap as any;
+// Lazily resolved from staticDataLoader to keep the initial bundle small.
 
 /**
  * Returns the authentic culinary delicacy for ANY of the 8,542 railway stations in India.
@@ -1080,7 +1080,7 @@ export function getStationGastronomy(stationCode?: string, stateName?: string, d
     }
 
     // Lookup metadata from 8,542 stations master map
-    const meta = STATIONS_DATA[code];
+    const meta = getStationsMetaSync()?.[code];
     if (meta) {
       resolvedName = meta[0] || code;
       if (!resolvedState && meta[1]) {

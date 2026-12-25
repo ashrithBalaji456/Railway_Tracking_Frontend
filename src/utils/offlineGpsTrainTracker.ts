@@ -1,7 +1,6 @@
-import stationCoordinates from '../data/stationCoordinates.json';
+import { getStationCoordsSync } from './staticDataLoader';
 import { haversineKm } from './metroRouter';
 
-const coordsMap = stationCoordinates as unknown as Record<string, [number, number]>;
 const OFFLINE_ROUTE_PREFIX = 'rt_offline_train_v1_';
 const OFFLINE_INDEX_KEY = 'rt_offline_train_index_v1';
 const MAX_CACHED_TRAINS = 12;
@@ -117,7 +116,7 @@ export function resolveRouteStationsWithCoords(
       };
     }
 
-    const cat = code ? coordsMap[code] : undefined;
+    const cat = code ? getStationCoordsSync()?.[code] : undefined;
     if (cat && hasValidCoord(cat[0], cat[1])) {
       return {
         ...st,
@@ -245,8 +244,14 @@ function formatOffsetTime(hhmm?: string | null, addMin = 0): string | undefined 
 }
 
 function toHhMm24(d: Date): string {
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const hh = String(parseInt(parts.find((p) => p.type === 'hour')?.value || '0', 10) % 24).padStart(2, '0');
+  const mm = String(parseInt(parts.find((p) => p.type === 'minute')?.value || '0', 10)).padStart(2, '0');
   return `${hh}:${mm}`;
 }
 
@@ -536,7 +541,14 @@ export function snapGpsToTrainRoute(
       schedBMin != null && schedBMin >= schedAMin
         ? schedAMin + bestT * (schedBMin - schedAMin)
         : schedAMin;
-    const nowMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+    const nowParts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(nowDate);
+    const nowMin = (parseInt(nowParts.find((p) => p.type === 'hour')?.value || '0', 10) % 24) * 60 +
+      parseInt(nowParts.find((p) => p.type === 'minute')?.value || '0', 10);
     let delta = Math.round(nowMin - interpSched);
     if (delta < -720) delta += 1440;
     if (delta > 720) delta -= 1440;

@@ -9,6 +9,56 @@ export interface DepartedWindowResult {
 }
 
 /**
+ * Returns YYYY-MM-DD in Asia/Kolkata (IST), shifted by offsetDays.
+ * Never uses toISOString().split('T')[0], which drifts back 1 day between 00:00 and 05:29 IST.
+ */
+export function getIstDateYmd(offsetDays: number = 0): string {
+  const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  if (offsetDays === 0) return todayIst;
+  const [y, m, d] = todayIst.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + offsetDays)).toISOString().slice(0, 10);
+}
+
+/**
+ * Shifts a YYYY-MM-DD calendar date by offsetDays without local-timezone drift.
+ */
+export function shiftIstDateYmd(isoYmd: string, offsetDays: number): string {
+  const clean = String(isoYmd || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return getIstDateYmd(offsetDays);
+  const [y, m, d] = clean.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + offsetDays)).toISOString().slice(0, 10);
+}
+
+/**
+ * Extracts 24-hour clock components in Asia/Kolkata (IST) regardless of device timezone.
+ */
+export function getIstClockParts(date: Date = new Date()): { hours: number; minutes: number; seconds: number } {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const pick = (t: string) => {
+    const v = parseInt(parts.find((p) => p.type === t)?.value || '0', 10);
+    return Number.isNaN(v) ? 0 : v;
+  };
+  return { hours: pick('hour') % 24, minutes: pick('minute'), seconds: pick('second') };
+}
+
+/**
+ * Returns lowercase 3-letter weekday (sun..sat) for a YYYY-MM-DD calendar date in IST.
+ */
+export function getWeekdayCodeForIstYmd(isoYmd: string): string {
+  const codes = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  const clean = String(isoYmd || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return codes[new Date().getDay()];
+  const [y, m, d] = clean.split('-').map(Number);
+  return codes[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+}
+
+/**
  * Checks whether an actual departure occurred within the specified window (default 7 minutes).
  * Handles ISO timestamps with timezone, UTC/local formats, and HH:mm with midnight crossings.
  *
@@ -63,16 +113,15 @@ export function getDepartedWindowInfo(
       if (isPm && hours < 12) hours += 12;
       if (isAm && hours === 12) hours = 0;
 
-      // Construct a Date object for today in user's local timezone (IST)
-      const candidateDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, seconds);
-
-      // Handle midnight crossings:
-      // If candidateDate is in the future compared to now (e.g., now is 00:04, departure was 23:59),
-      // candidateDate must have been yesterday.
-      if (candidateDate.getTime() > now.getTime() + 60000) {
-        candidateDate.setDate(candidateDate.getDate() - 1);
+      // Construct candidate instant in Asia/Kolkata (IST) regardless of device timezone
+      const nowParts = getIstClockParts(now);
+      const nowMins = nowParts.hours * 60 + nowParts.minutes + nowParts.seconds / 60;
+      let candMins = hours * 60 + minutes + seconds / 60;
+      // Handle midnight crossings (e.g., now 00:04, departure 23:59 -> yesterday)
+      if (candMins > nowMins + 1) {
+        candMins -= 1440;
       }
-      depTimeMs = candidateDate.getTime();
+      depTimeMs = now.getTime() - (nowMins - candMins) * 60000;
     }
   }
 

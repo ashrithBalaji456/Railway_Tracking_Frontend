@@ -58,14 +58,13 @@ public class AdaptiveTrackingService extends Service {
     public static final String ACTION_STOP = "com.railwaytracking.app.ACTION_STOP_TRACKING";
 
     private PowerManager.WakeLock wakeLock;
-    private PowerManager.WakeLock alarmScreenWakeLock;
     private LocationManager locationManager;
     private LocationListener onboardGpsListener;
     private long lastGpsTriggerEvalMs = 0L;
-    private boolean isRingingAlarm = false;
+    private volatile boolean isRingingAlarm = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private boolean isTracking = false;
+    private volatile boolean isTracking = false;
 
     // Active polling interval: every 5 minutes while armed
     private static final long POLL_INTERVAL_MS = 5 * 60 * 1000L;
@@ -82,14 +81,14 @@ public class AdaptiveTrackingService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        if (pm != null) {
-            wakeLock = pm.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "railtrack:adaptive_tracking_wakelock"
-            );
-            wakeLock.acquire(12 * 60 * 60 * 1000L); // Max 12 hours safety timeout
-        }
+        // Use short per-check CPU locks inside performLiveTelemetryCheck instead of holding a permanent 12h wake lock!
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        // Android 15+ (API 35+) enforces a 6h/24h dataSync FGS limit; stop cleanly and hand off to AlarmManager!
+        Log.w(TAG, "Foreground service timeout reached (type=" + fgsType + "); stopping gracefully.");
+        stopTracking();
     }
 
     @Override
@@ -248,11 +247,19 @@ public class AdaptiveTrackingService extends Service {
                     String stationName = alarm.optString("stationName", stationCode);
                     int triggerMinutes = alarm.optInt("triggerMinutes", 30);
                     String journeyDate = alarm.optString("journeyDate", "");
-                    String backendUrl = alarm.optString("backendUrl", "https://railway-tracking-backend-gwa2.onrender.com");
+                    String backendUrl = AdaptiveAlarmManager.sanitizeBackendUrl(alarm.optString("backendUrl", ""));
                     long currentTargetMillis = alarm.optLong("targetTriggerMillis", 0L);
                     String platform = alarm.optString("platform", "");
+                    boolean isFixedSnooze = alarm.optBoolean("isFixedSnooze", false);
+                    long fixedSnoozeTargetMillis = alarm.optLong("fixedSnoozeTargetMillis", 0L);
 
                     if (trainNumber.isEmpty() || stationCode.isEmpty()) continue;
+
+                    // Honor active fixed snooze BEFORE distance/GPS/arrival triggers
+                    if (isFixedSnooze && fixedSnoozeTargetMillis > System.currentTimeMillis()) {
+                        minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, Math.max(60_000L, fixedSnoozeTargetMillis - System.currentTimeMillis()));
+                        continue;
+                    }
 
                     // 0-API-call Offline GPS path when user switched ON "I am in train"
                     AdaptiveAlarmManager.OfflineGpsEvalResult gpsRes =
@@ -269,17 +276,21 @@ public class AdaptiveTrackingService extends Service {
                         long nowMs = System.currentTimeMillis();
                         long effTarget = gpsRes.newTargetMillis > nowMs + 10_000L ? gpsRes.newTargetMillis : currentTargetMillis;
                         if (gpsRes.newTargetMillis > nowMs + 10_000L && Math.abs(gpsRes.newTargetMillis - currentTargetMillis) >= 120_000L) {
-                            alarm.put("targetTriggerMillis", gpsRes.newTargetMillis);
-                            alarm.put("lastSyncMillis", nowMs);
-                            alarmsMap.put(alarmId, alarm);
-                            prefs.edit()
-                                    .putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, alarmsMap.toString())
-                                    .putFloat("lastKnownDistanceKm", (float) gpsRes.interpolatedDistKm)
-                                    .apply();
+                            synchronized (AdaptiveAlarmManager.SYNC_COORD_LOCK) {
+                                JSONObject freshMap = AdaptiveAlarmManager.getAlarmsMap(prefs);
+                                JSONObject freshAlarm = freshMap.optJSONObject(alarmId);
+                                if (freshAlarm != null) {
+                                    freshAlarm.put("targetTriggerMillis", gpsRes.newTargetMillis);
+                                    freshAlarm.put("lastSyncMillis", nowMs);
+                                    freshMap.put(alarmId, freshAlarm);
+                                    prefs.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, freshMap.toString()).apply();
+                                }
+                            }
+                            AdaptiveAlarmManager.putLastKnownDistanceKm(prefs, trainNumber, gpsRes.interpolatedDistKm);
                             AdaptiveAlarmManager.getInstance().scheduleAlarmClock(
                                     this, gpsRes.newTargetMillis, trainNumber, trainName, stationCode, stationName, platform, triggerMinutes);
                         } else {
-                            prefs.edit().putFloat("lastKnownDistanceKm", (float) gpsRes.interpolatedDistKm).apply();
+                            AdaptiveAlarmManager.putLastKnownDistanceKm(prefs, trainNumber, gpsRes.interpolatedDistKm);
                         }
                         AdaptiveAlarmManager.getInstance().postTelemetryStatusNotification(
                                 this, trainNumber, stationName, stationCode, 0, gpsRes.etaClockStr, effTarget, nowMs + gpsRes.nextPollMs, gpsRes.remainingKm, triggerMinutes);
@@ -300,35 +311,40 @@ public class AdaptiveTrackingService extends Service {
 
                         StringBuilder urlBuilder = new StringBuilder(backendUrl)
                                 .append("/api/v1/trains/")
-                                .append(trainNumber)
+                                .append(java.net.URLEncoder.encode(trainNumber, "UTF-8"))
                                 .append("/live");
 
                         if (!journeyDate.isEmpty()) {
-                            urlBuilder.append("?journeyDate=").append(journeyDate.trim());
+                            urlBuilder.append("?journeyDate=").append(java.net.URLEncoder.encode(journeyDate.trim(), "UTF-8"));
                         }
 
-                        URL url = new URL(urlBuilder.toString());
-                        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                        conn.setRequestMethod("GET");
-                        conn.setConnectTimeout(45000);
-                        conn.setReadTimeout(45000);
-                        conn.setRequestProperty("Accept", "application/json");
-
-                        int responseCode = conn.getResponseCode();
-                        if (responseCode != 200) {
-                            AdaptiveAlarmManager.clearSyncSlotOnFailure(this, trainNumber, alarmId);
-                            Log.w(TAG, "Live check HTTP " + responseCode + " for train " + trainNumber + ". Retrying in 2 mins.");
-                            currentPollIntervalMs = Math.min(currentPollIntervalMs, 2 * 60 * 1000L);
-                            continue;
-                        }
-
-                        BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                        HttpURLConnection conn = null;
                         StringBuilder sb = new StringBuilder();
-                        String line;
-                        while ((line = reader.readLine()) != null) {
-                            sb.append(line);
+                        try {
+                            URL url = new URL(urlBuilder.toString());
+                            conn = (HttpURLConnection) url.openConnection();
+                            conn.setRequestMethod("GET");
+                            conn.setConnectTimeout(15000);
+                            conn.setReadTimeout(15000);
+                            conn.setRequestProperty("Accept", "application/json");
+
+                            int responseCode = conn.getResponseCode();
+                            if (responseCode != 200) {
+                                AdaptiveAlarmManager.clearSyncSlotOnFailure(this, trainNumber, alarmId);
+                                Log.w(TAG, "Live check HTTP " + responseCode + " for train " + trainNumber + ". Retrying in 2 mins.");
+                                minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, 2 * 60 * 1000L);
+                                continue;
+                            }
+
+                            try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
+                                String line;
+                                while ((line = reader.readLine()) != null) {
+                                    sb.append(line);
+                                }
+                            }
+                        } finally {
+                            if (conn != null) conn.disconnect();
                         }
-                        reader.close();
 
                         root = new JSONObject(sb.toString());
                         if (!root.optBoolean("success", false) || !root.has("data")) {
@@ -387,8 +403,11 @@ public class AdaptiveTrackingService extends Service {
                                 if (status.equals("AT_STATION") || status.equals("ARRIVED")) {
                                     isAtStation = true;
                                 }
-                                if (st.has("platform") && !st.optString("platform").isEmpty()) {
-                                    livePlatform = st.optString("platform");
+                                if (st.has("platform")) {
+                                    String rawPlat = st.optString("platform", "");
+                                    if (!rawPlat.isEmpty() && !rawPlat.equalsIgnoreCase("null") && !rawPlat.equalsIgnoreCase("undefined")) {
+                                        livePlatform = rawPlat;
+                                    }
                                 }
                                 if (st.has("distance") && !st.isNull("distance")) {
                                     targetDistanceKm = st.optDouble("distance", targetDistanceKm);
@@ -420,10 +439,7 @@ public class AdaptiveTrackingService extends Service {
                     }
 
                     if (currentDist > 0) {
-                        getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE)
-                                .edit()
-                                .putFloat("lastKnownDistanceKm", (float) currentDist)
-                                .apply();
+                        AdaptiveAlarmManager.putLastKnownDistanceKm(prefs, trainNumber, currentDist);
                     }
 
                     // Origin Departure Guard & Smart Sleep Back-Off: Check if train has departed origin station
@@ -544,11 +560,17 @@ public class AdaptiveTrackingService extends Service {
                         if (isLandmarkPastClockEta) {
                             long backupTarget = System.currentTimeMillis() + Math.max(5 * 60 * 1000L, AdaptiveAlarmManager.estimateDynamicEtaMillis(remainingKmForCadence));
                             if (Math.abs(backupTarget - currentTargetMillis) >= (3 * 60 * 1000L)) {
-                                alarm.put("targetTriggerMillis", backupTarget);
-                                alarm.put("platform", livePlatform);
-                                alarm.put("lastSyncMillis", System.currentTimeMillis());
-                                alarmsMap.put(alarmId, alarm);
-                                prefs.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, alarmsMap.toString()).apply();
+                                synchronized (AdaptiveAlarmManager.SYNC_COORD_LOCK) {
+                                    JSONObject freshMap = AdaptiveAlarmManager.getAlarmsMap(prefs);
+                                    JSONObject freshAlarm = freshMap.optJSONObject(alarmId);
+                                    if (freshAlarm != null) {
+                                        freshAlarm.put("targetTriggerMillis", backupTarget);
+                                        freshAlarm.put("platform", livePlatform);
+                                        freshAlarm.put("lastSyncMillis", System.currentTimeMillis());
+                                        freshMap.put(alarmId, freshAlarm);
+                                        prefs.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, freshMap.toString()).apply();
+                                    }
+                                }
 
                                 AdaptiveAlarmManager.getInstance().scheduleAlarmClock(
                                         this,
@@ -565,14 +587,20 @@ public class AdaptiveTrackingService extends Service {
                             Log.d(TAG, "Schedule shift detected for [" + alarmId + "] (" + (shiftDelta / 60000) + "m). Updating AlarmClock from "
                                     + currentTargetMillis + " to " + newTargetMillis);
 
-                            alarm.put("targetTriggerMillis", newTargetMillis);
-                            if (liveArrival != null && !liveArrival.isEmpty() && !liveArrival.equalsIgnoreCase("null")) {
-                                alarm.put("expectedArrival", liveArrival);
+                            synchronized (AdaptiveAlarmManager.SYNC_COORD_LOCK) {
+                                JSONObject freshMap = AdaptiveAlarmManager.getAlarmsMap(prefs);
+                                JSONObject freshAlarm = freshMap.optJSONObject(alarmId);
+                                if (freshAlarm != null) {
+                                    freshAlarm.put("targetTriggerMillis", newTargetMillis);
+                                    if (liveArrival != null && !liveArrival.isEmpty() && !liveArrival.equalsIgnoreCase("null")) {
+                                        freshAlarm.put("expectedArrival", liveArrival);
+                                    }
+                                    freshAlarm.put("platform", livePlatform);
+                                    freshAlarm.put("lastSyncMillis", System.currentTimeMillis());
+                                    freshMap.put(alarmId, freshAlarm);
+                                    prefs.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, freshMap.toString()).apply();
+                                }
                             }
-                            alarm.put("platform", livePlatform);
-                            alarm.put("lastSyncMillis", System.currentTimeMillis());
-                            alarmsMap.put(alarmId, alarm);
-                            prefs.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, alarmsMap.toString()).apply();
 
                             AdaptiveAlarmManager.getInstance().scheduleAlarmClock(
                                     this,
@@ -601,13 +629,15 @@ public class AdaptiveTrackingService extends Service {
                                 ? (System.currentTimeMillis() + AdaptiveAlarmManager.estimateDynamicEtaMillis(remainingKmForCadence))
                                 : (shiftDelta >= (3 * 60 * 1000L) ? newTargetMillis : currentTargetMillis);
                         double remainingDistInfo = (targetDistanceKm > 0 && currentDist > 0) ? Math.max(0.0, targetDistanceKm - currentDist) : -1.0;
+                        SimpleDateFormat istFmt = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+                        istFmt.setTimeZone(AdaptiveAlarmManager.IST_TZ);
                         AdaptiveAlarmManager.getInstance().postTelemetryStatusNotification(
                                 this,
                                 trainNumber,
                                 stationName,
                                 stationCode,
                                 currentDelay,
-                                expectedArrivalMillis > 0 ? new SimpleDateFormat("hh:mm a", Locale.getDefault()).format(new Date(expectedArrivalMillis)) : liveArrival,
+                                expectedArrivalMillis > 0 ? istFmt.format(new Date(expectedArrivalMillis)) : liveArrival,
                                 displayTargetMillis > 0 ? displayTargetMillis : newTargetMillis,
                                 System.currentTimeMillis() + minIntervalAcrossAlarms,
                                 remainingDistInfo,
@@ -617,12 +647,12 @@ public class AdaptiveTrackingService extends Service {
                             updateNotification(trainNumber, stationName, triggerMinutes, displayTargetMillis, remainingDistInfo);
                         }
                     }
-                    long nowAfterEval = System.currentTimeMillis();
-                    long alignedPollDelay = minIntervalAcrossAlarms >= (2 * 60 * 1000L)
-                            ? AdaptiveAlarmManager.alignDelayToSharedClockGrid(this, nowAfterEval, minIntervalAcrossAlarms) + 20_000L
-                            : minIntervalAcrossAlarms;
-                    currentPollIntervalMs = alignedPollDelay;
                 }
+                long nowAfterEval = System.currentTimeMillis();
+                long alignedPollDelay = minIntervalAcrossAlarms >= (2 * 60 * 1000L)
+                        ? AdaptiveAlarmManager.alignDelayToSharedClockGrid(this, nowAfterEval, minIntervalAcrossAlarms) + 20_000L
+                        : minIntervalAcrossAlarms;
+                currentPollIntervalMs = alignedPollDelay;
             } catch (Exception e) {
                 Log.w(TAG, "Background telemetry check exception: " + e.getMessage());
                 currentPollIntervalMs = Math.min(currentPollIntervalMs, 2 * 60 * 1000L);
@@ -659,9 +689,9 @@ public class AdaptiveTrackingService extends Service {
             } catch (Exception ignored) {}
         }
 
-        // Persist ringing state so MainActivity / RingingAlarmOverlay opens cleanly on unlock/tap
-        getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
+        // Persist ringing state and dispatch approaching backup email if configured
+        SharedPreferences ringPrefs = getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
+        ringPrefs.edit()
                 .putString("ringing_alarm_id", alarmId)
                 .putString("ringing_train_number", trainNumber)
                 .putString("ringing_station_code", stationCode)
@@ -669,24 +699,23 @@ public class AdaptiveTrackingService extends Service {
                 .putString("ringing_platform", cleanPlatform)
                 .putInt("ringing_trigger_minutes", triggerMinutes)
                 .apply();
-
-        // Wake screen bright out of Doze
-        try {
-            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                if (alarmScreenWakeLock == null) {
-                    alarmScreenWakeLock = pm.newWakeLock(
-                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
-                            PowerManager.ACQUIRE_CAUSES_WAKEUP |
-                            PowerManager.ON_AFTER_RELEASE,
-                            "railtrack:adaptive_alarm_screen_wake"
-                    );
-                }
-                if (!alarmScreenWakeLock.isHeld()) {
-                    alarmScreenWakeLock.acquire(15_000L);
-                }
+        JSONObject ringAlarm = AdaptiveAlarmManager.getAlarmsMap(ringPrefs).optJSONObject(alarmId);
+        if (ringAlarm != null) {
+            String backupEmail = ringAlarm.optString("backupEmail", "");
+            if (backupEmail.contains("@")) {
+                AdaptiveAlarmManager.dispatchBackupEmailAsync(
+                        ringAlarm.optString("backendUrl", ""),
+                        backupEmail,
+                        trainNumber,
+                        ringAlarm.optString("trainName", "Train " + trainNumber),
+                        stationCode,
+                        stationName,
+                        cleanPlatform,
+                        triggerMinutes,
+                        null
+                );
             }
-        } catch (Exception ignored) {}
+        }
 
         // Post full-screen CATEGORY_ALARM notification with STOP ALARM action directly from this active FGS
         if (nm != null) {
@@ -804,6 +833,7 @@ public class AdaptiveTrackingService extends Service {
         if (nm == null) return;
 
         SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+        sdf.setTimeZone(AdaptiveAlarmManager.IST_TZ);
         String formatted = sdf.format(new Date(targetMillis));
 
         String title = "🚆 Train " + trainNumber + " alarm is on";
@@ -834,18 +864,17 @@ public class AdaptiveTrackingService extends Service {
         isRingingAlarm = false;
         handler.removeCallbacks(pollTask);
         stopOnboardGpsListener();
-        stopForeground(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
 
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.cancel(NOTIFICATION_ID);
         }
 
-        if (alarmScreenWakeLock != null && alarmScreenWakeLock.isHeld()) {
-            try {
-                alarmScreenWakeLock.release();
-            } catch (Exception ignored) {}
-        }
         if (wakeLock != null && wakeLock.isHeld()) {
             try {
                 wakeLock.release();
@@ -859,6 +888,7 @@ public class AdaptiveTrackingService extends Service {
     @Override
     public void onDestroy() {
         stopTracking();
+        executor.shutdownNow();
         super.onDestroy();
     }
 

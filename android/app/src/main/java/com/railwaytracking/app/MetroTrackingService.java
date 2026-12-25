@@ -54,7 +54,6 @@ public class MetroTrackingService extends Service {
     public static final String ACTION_STOP = "com.railwaytracking.app.ACTION_STOP_METRO";
 
     private PowerManager.WakeLock wakeLock;
-    private PowerManager.WakeLock alarmScreenWakeLock;
     private LocationManager locationManager;
     private LocationListener locationListener;
     private JSONArray stopsArray = new JSONArray();
@@ -67,6 +66,7 @@ public class MetroTrackingService extends Service {
     private boolean simActive = false;
     private float simSpeed = 1.0f;
     private float simProgress = 0.0f;
+    private int simPersistCounter = 0;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable tunnelWakeFallbackRunnable = null;
     private Runnable simLoopRunnable = null;
@@ -75,12 +75,14 @@ public class MetroTrackingService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        if (pm != null) {
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "metrotrack:bg_wakelock");
-            wakeLock.acquire(6 * 60 * 60 * 1000L);
-        }
         createChannels();
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        // Android 15+ (API 35+) enforces a 6h/24h dataSync FGS limit; stop gracefully.
+        Log.w(TAG, "MetroTrackingService timeout reached (type=" + fgsType + "); stopping cleanly.");
+        stopMetroServiceCleanly();
     }
 
     @Override
@@ -419,6 +421,7 @@ public class MetroTrackingService extends Service {
                                 .apply();
                         updateStatusNotification();
                         cancelSimLoop();
+                        stopMetroServiceCleanly();
                         return;
                     }
                 }
@@ -463,6 +466,7 @@ public class MetroTrackingService extends Service {
                 if (simProgress >= 0.99f) {
                     currentFlatIndex = Math.min(stopsArray.length() - 1, currentFlatIndex + 1);
                     simProgress = 0.0f;
+                    simPersistCounter = 0;
                     prefs.edit()
                             .putInt("currentIndex", currentFlatIndex)
                             .putFloat("simProgress", 0.0f)
@@ -470,7 +474,11 @@ public class MetroTrackingService extends Service {
                     updateStatusNotification();
                     checkAndTriggerStopAlerts(currentFlatIndex);
                 } else {
-                    prefs.edit().putFloat("simProgress", simProgress).apply();
+                    // Throttle simProgress disk writes (~every 1.8s instead of 5.5x/sec)
+                    if (++simPersistCounter >= 10) {
+                        simPersistCounter = 0;
+                        prefs.edit().putFloat("simProgress", simProgress).apply();
+                    }
                 }
 
                 mainHandler.postDelayed(this, 180L);
@@ -511,27 +519,7 @@ public class MetroTrackingService extends Service {
                 .putInt("ringing_trigger_minutes", 1)
                 .apply();
 
-        // Wake screen out of Doze directly from this active foreground service
-        try {
-            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                if (alarmScreenWakeLock == null) {
-                    alarmScreenWakeLock = pm.newWakeLock(
-                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
-                            PowerManager.ACQUIRE_CAUSES_WAKEUP |
-                            PowerManager.ON_AFTER_RELEASE,
-                            "metrotrack:alarm_ring_screen_wake"
-                    );
-                }
-                if (!alarmScreenWakeLock.isHeld()) {
-                    alarmScreenWakeLock.acquire(15_000L);
-                }
-            }
-        } catch (Exception ex) {
-            Log.w(TAG, "Metro screen wake lock warning: " + ex.getMessage());
-        }
-
-        // Post high-priority CATEGORY_ALARM full-screen notification with STOP ALARM action on silent ring channel
+        // Post high-priority CATEGORY_ALARM full-screen notification (screen wakes via fullScreenIntent + MainActivity flags)
         // (so AlarmSoundPlayer owns exclusive continuous STREAM_ALARM looping playback).
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
@@ -846,17 +834,21 @@ public class MetroTrackingService extends Service {
                 locationManager.removeUpdates(locationListener);
             } catch (Exception ignored) {}
         }
-        if (alarmScreenWakeLock != null && alarmScreenWakeLock.isHeld()) {
-            try {
-                alarmScreenWakeLock.release();
-            } catch (Exception ignored) {}
-        }
         if (wakeLock != null && wakeLock.isHeld()) {
             try {
                 wakeLock.release();
             } catch (Exception ignored) {}
         }
-        stopForeground(true);
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.cancel(ALARM_NOTIFICATION_ID);
+            nm.cancel(STATUS_NOTIFICATION_ID);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
         stopSelf();
     }
 
@@ -867,11 +859,6 @@ public class MetroTrackingService extends Service {
         if (locationManager != null && locationListener != null) {
             try {
                 locationManager.removeUpdates(locationListener);
-            } catch (Exception ignored) {}
-        }
-        if (alarmScreenWakeLock != null && alarmScreenWakeLock.isHeld()) {
-            try {
-                alarmScreenWakeLock.release();
             } catch (Exception ignored) {}
         }
         if (wakeLock != null && wakeLock.isHeld()) {

@@ -15,6 +15,7 @@ import {
   Bell
 } from 'lucide-react';
 import api from '../services/api';
+import { getIstDateYmd } from '../utils/liveStatusUtils';
 import {
   pnrPredictorService,
   type QuotaType,
@@ -53,12 +54,7 @@ export default function SmartPnrPredictorCard({
   const [trainNumber, setTrainNumber] = useState(initialTrainNumber || '12951');
   const [trainName, setTrainName] = useState(initialTrainName || 'Mumbai Rajdhani');
   const [departureTime, setDepartureTime] = useState('16:30');
-  const [travelDate, setTravelDate] = useState(() => {
-    if (initialTravelDate) return initialTravelDate;
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return tomorrow.toISOString().split('T')[0];
-  });
+  const [travelDate, setTravelDate] = useState(() => initialTravelDate || getIstDateYmd(1));
   const [chartTimeline, setChartTimeline] = useState<ChartingTimelineResult | null>(null);
 
   // Email Notification Inputs
@@ -483,7 +479,7 @@ export default function SmartPnrPredictorCard({
               </label>
               <input
                 type="date"
-                min={new Date().toISOString().split('T')[0]}
+                min={getIstDateYmd(0)}
                 value={travelDate}
                 onChange={(e) => setTravelDate(e.target.value)}
                 className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs font-semibold text-white focus:outline-none focus:border-indigo-500 [color-scheme:dark]"

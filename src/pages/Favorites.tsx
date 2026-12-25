@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Heart, Train, Building2, Trash2, AlertCircle, Bell, Clock, RefreshCw, Mail, CheckCircle2 } from 'lucide-react';
 import api from '../services/api';
+import { formatDelayInHours, formatDurationInHours } from '../utils/liveStatusUtils';
 
 export default function Favorites() {
   const [activeTab, setActiveTab] = useState<'BOOKMARKS' | 'ALERTS'>('BOOKMARKS');
@@ -280,7 +281,7 @@ export default function Favorites() {
                           
                           <div className="flex items-center space-x-2 text-[11px] text-slate-450 pt-1">
                             <Clock className="h-3.5 w-3.5 text-slate-500" />
-                            <span>Delay Threshold: <span className="font-semibold text-slate-300">{a.thresholdMinutes} mins</span></span>
+                            <span>Delay Threshold: <span className="font-semibold text-slate-300">{formatDurationInHours(a.thresholdMinutes)}</span></span>
                           </div>
                         </div>
 
@@ -294,7 +295,7 @@ export default function Favorites() {
 
                       {/* Warnings notification flags & test email trigger */}
                       <div className="pt-2 border-t border-slate-850/65 flex items-center justify-between text-xs">
-                        <span className="text-slate-450">Current delay: <span className="font-bold text-slate-200">{a.currentDelay} mins</span></span>
+                        <span className="text-slate-450">Current delay: <span className="font-bold text-slate-200">{formatDelayInHours(a.currentDelay, { zeroText: 'On Time' })}</span></span>
                         
                         <div className="flex items-center space-x-2">
                           <button
@@ -312,8 +313,8 @@ export default function Favorites() {
                               ⚠️ DELAY WARNING
                             </span>
                           ) : (
-                            <span className="inline-flex items-center px-2 py-1 rounded-md text-[10px] font-bold bg-emerald-950/60 border border-emerald-800/40 text-emerald-400 uppercase tracking-wider">
-                              ✅ Normal Run
+                            <span className="inline-flex items-center px-2 py-1 rounded-md text-[10px] font-bold bg-slate-800/80 border border-slate-700 text-slate-300 uppercase tracking-wider">
+                              Normal Run
                             </span>
                           )}
                         </div>

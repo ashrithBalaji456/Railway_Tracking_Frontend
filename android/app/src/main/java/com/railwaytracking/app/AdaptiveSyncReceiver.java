@@ -31,7 +31,7 @@ import java.util.concurrent.Executors;
 public class AdaptiveSyncReceiver extends BroadcastReceiver {
 
     private static final String TAG = "AdaptiveSyncReceiver";
-    private static final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private static final ExecutorService executor = Executors.newFixedThreadPool(2);
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -40,13 +40,15 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
         PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
         PowerManager.WakeLock wakeLock = null;
         PowerManager.WakeLock screenLock = null;
+        boolean handedOffAsync = false;
 
+        try {
         if (pm != null) {
             wakeLock = pm.newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK,
                 "railtrack:sync_receiver_wakelock"
             );
-            wakeLock.acquire(65000L); // 65 seconds CPU-only lock for Render cold starts (never lights screen)
+            wakeLock.acquire(35_000L); // CPU-only lock exceeding 15s connect + 15s read HTTP timeout
         }
 
         SharedPreferences prefs = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
@@ -89,7 +91,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
         final String stationName = targetAlarm.optString("stationName", stationCode);
         final int triggerMinutes = targetAlarm.optInt("triggerMinutes", 30);
         final String journeyDate = targetAlarm.optString("journeyDate", "");
-        final String backendUrl = targetAlarm.optString("backendUrl", "https://railway-tracking-backend-gwa2.onrender.com");
+        final String backendUrl = AdaptiveAlarmManager.sanitizeBackendUrl(targetAlarm.optString("backendUrl", ""));
         final String defaultExpectedArrival = targetAlarm.optString("expectedArrival", "");
         final String scheduledTime = targetAlarm.optString("scheduledTime", "");
         final double storedDistanceKm = targetAlarm.optDouble("distanceKm", -1.0);
@@ -100,6 +102,13 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
         final long fixedSnoozeTargetMillis = targetAlarm.optLong("fixedSnoozeTargetMillis", 0L);
         final long lastSyncMillis = targetAlarm.optLong("lastSyncMillis", 0L);
         long now = System.currentTimeMillis();
+
+        // Honor active fixed snooze BEFORE offline GPS / distance triggers!
+        if (isFixedSnooze && fixedSnoozeTargetMillis > now) {
+            long snoozeLeft = fixedSnoozeTargetMillis - now;
+            AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, Math.max(60_000L, snoozeLeft), true);
+            return;
+        }
 
         // Zero-API Offline GPS evaluation when user enabled "I am in train" (works even in Doze mode)
         if (!isFixedSnooze) {
@@ -118,19 +127,26 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 long effectiveTarget = gpsRes.newTargetMillis > now + 10_000L ? gpsRes.newTargetMillis : currentTargetMillis;
                 if (gpsRes.newTargetMillis > now + 10_000L && Math.abs(gpsRes.newTargetMillis - currentTargetMillis) >= 120_000L) {
                     try {
-                        targetAlarm.put("targetTriggerMillis", gpsRes.newTargetMillis);
-                        targetAlarm.put("lastSyncMillis", now);
-                        alarmsMap.put(finalAlarmId, targetAlarm);
-                        prefs.edit()
-                                .putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, alarmsMap.toString())
-                                .putLong("targetTriggerMillis", gpsRes.newTargetMillis)
-                                .putFloat("lastKnownDistanceKm", (float) gpsRes.interpolatedDistKm)
-                                .apply();
+                        synchronized (AdaptiveAlarmManager.SYNC_COORD_LOCK) {
+                            JSONObject freshMap = AdaptiveAlarmManager.getAlarmsMap(prefs);
+                            JSONObject freshObj = freshMap.optJSONObject(finalAlarmId);
+                            if (freshObj != null) {
+                                freshObj.put("targetTriggerMillis", gpsRes.newTargetMillis);
+                                freshObj.put("lastSyncMillis", now);
+                                freshMap.put(finalAlarmId, freshObj);
+                                prefs.edit()
+                                        .putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, freshMap.toString())
+                                        .putLong("targetTriggerMillis", gpsRes.newTargetMillis)
+                                        .putFloat("lastKnownDistanceKm_" + trainNumber.trim(), (float) gpsRes.interpolatedDistKm)
+                                        .putFloat("lastKnownDistanceKm", (float) gpsRes.interpolatedDistKm)
+                                        .apply();
+                            }
+                        }
                         AdaptiveAlarmManager.getInstance().scheduleAlarmClock(
                                 context, gpsRes.newTargetMillis, trainNumber, trainName, stationCode, stationName, platform, triggerMinutes);
                     } catch (Exception ignored) {}
                 } else {
-                    prefs.edit().putFloat("lastKnownDistanceKm", (float) gpsRes.interpolatedDistKm).apply();
+                    AdaptiveAlarmManager.putLastKnownDistanceKm(prefs, trainNumber, gpsRes.interpolatedDistKm);
                 }
 
                 long nextAt = now + gpsRes.nextPollMs;
@@ -155,24 +171,26 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
         final PendingResult pendingResult = goAsync();
         final PowerManager.WakeLock asyncWakeLock = wakeLock;
         final PowerManager.WakeLock asyncScreenLock = screenLock;
+        handedOffAsync = true;
 
         executor.execute(() -> {
             String effectiveScheduledTime = scheduledTime;
+            HttpURLConnection conn = null;
             try {
                 StringBuilder urlBuilder = new StringBuilder(backendUrl)
                         .append("/api/v1/trains/")
-                        .append(trainNumber)
+                        .append(java.net.URLEncoder.encode(trainNumber, "UTF-8"))
                         .append("/live");
 
                 if (journeyDate != null && !journeyDate.trim().isEmpty()) {
-                    urlBuilder.append("?journeyDate=").append(journeyDate.trim());
+                    urlBuilder.append("?journeyDate=").append(java.net.URLEncoder.encode(journeyDate.trim(), "UTF-8"));
                 }
 
                 URL url = new URL(urlBuilder.toString());
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("GET");
-                conn.setConnectTimeout(45000);
-                conn.setReadTimeout(45000);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(15000);
                 conn.setRequestProperty("Accept", "application/json");
 
                 int responseCode = conn.getResponseCode();
@@ -183,15 +201,14 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                     return;
                 }
 
-                InputStream is = conn.getInputStream();
-                BufferedReader reader = new BufferedReader(new InputStreamReader(is));
                 StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
+                try (InputStream is = conn.getInputStream();
+                     BufferedReader reader = new BufferedReader(new InputStreamReader(is))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        sb.append(line);
+                    }
                 }
-                reader.close();
-                is.close();
 
                 JSONObject root = new JSONObject(sb.toString());
                 if (!root.optBoolean("success", false) || !root.has("data")) {
@@ -291,10 +308,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 }
 
                 if (currentDist > 0) {
-                    context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit()
-                            .putFloat("lastKnownDistanceKm", (float) currentDist)
-                            .apply();
+                    AdaptiveAlarmManager.putLastKnownDistanceKm(prefs, trainNumber, currentDist);
                 }
 
                 // If train has physically arrived, departed, or reached/passed station sequence or within 1.0 km of landmark milestone, wake user immediately!
@@ -385,13 +399,15 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
 
                 // Always stamp lastSyncMillis so AlarmReceiver/TrackingService never double-poll within seconds
                 try {
-                    SharedPreferences freshPrefsSync = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
-                    JSONObject freshMapSync = AdaptiveAlarmManager.getAlarmsMap(freshPrefsSync);
-                    JSONObject syncObj = freshMapSync.optJSONObject(finalAlarmId);
-                    if (syncObj != null) {
-                        syncObj.put("lastSyncMillis", System.currentTimeMillis());
-                        freshMapSync.put(finalAlarmId, syncObj);
-                        freshPrefsSync.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, freshMapSync.toString()).apply();
+                    synchronized (AdaptiveAlarmManager.SYNC_COORD_LOCK) {
+                        SharedPreferences freshPrefsSync = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
+                        JSONObject freshMapSync = AdaptiveAlarmManager.getAlarmsMap(freshPrefsSync);
+                        JSONObject syncObj = freshMapSync.optJSONObject(finalAlarmId);
+                        if (syncObj != null) {
+                            syncObj.put("lastSyncMillis", System.currentTimeMillis());
+                            freshMapSync.put(finalAlarmId, syncObj);
+                            freshPrefsSync.edit().putString(AdaptiveAlarmManager.PREF_ALARMS_MAP, freshMapSync.toString()).apply();
+                        }
                     }
                 } catch (Exception ignored) {}
 
@@ -524,9 +540,10 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 long alignedDelay = AdaptiveAlarmManager.alignDelayToSharedClockGrid(context, nowMs, nextDelay);
                 long nextSyncMillis = nowMs + alignedDelay;
 
+                SimpleDateFormat arrivalFmt = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+                arrivalFmt.setTimeZone(AdaptiveAlarmManager.IST_TZ);
                 String arrivalDisplay = "";
                 if (expectedArrivalMillis > 0) {
-                    SimpleDateFormat arrivalFmt = new SimpleDateFormat("hh:mm a", Locale.getDefault());
                     arrivalDisplay = arrivalFmt.format(new Date(expectedArrivalMillis));
                 } else if (liveArrival != null && !liveArrival.isEmpty() && !liveArrival.equalsIgnoreCase("null")) {
                     arrivalDisplay = liveArrival;
@@ -551,16 +568,23 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 );
 
                 Log.d(TAG, "Live check completed for [" + finalAlarmId + "]. Next check scheduled in " + (alignedDelay / 60000) + "m (" + (alignedDelay / 1000) + "s)");
-                AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, alignedDelay);
+                AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, alignedDelay, true);
 
             } catch (Exception e) {
+                AdaptiveAlarmManager.clearSyncSlotOnFailure(context, trainNumber, finalAlarmId);
                 Log.w(TAG, "Adaptive sync network check failed for train " + trainNumber + ": " + e.getMessage() + ". Retrying in 3 mins.");
                 AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 3 * 60 * 1000L);
             } finally {
+                if (conn != null) conn.disconnect();
                 releaseLocks(asyncWakeLock, asyncScreenLock);
                 pendingResult.finish();
             }
         });
+        } finally {
+            if (!handedOffAsync) {
+                releaseLocks(wakeLock, screenLock);
+            }
+        }
     }
 
     private static void releaseLocks(PowerManager.WakeLock wakeLock, PowerManager.WakeLock screenLock) {
@@ -605,6 +629,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
         if (target != null) {
             serviceIntent.putExtra("trainName", target.optString("trainName", "Train " + trainNumber));
             serviceIntent.putExtra("backupEmail", target.optString("backupEmail", ""));
+            serviceIntent.putExtra("backendUrl", target.optString("backendUrl", ""));
         }
 
         try {
@@ -615,73 +640,12 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
             }
         } catch (Exception ex) {
             Log.e(TAG, "Failed launching AlarmForegroundService from AdaptiveSyncReceiver: " + ex.getMessage());
-            // Fallback: persist ringing state, wake screen, post full-screen STOP ALARM notification, and play STREAM_ALARM directly
             String alarmId = AdaptiveAlarmManager.buildAlarmId(trainNumber, stationCode);
             String title = triggerMinutes == 0
-                    ? ("🔔 Reached " + stationName)
-                    : ("🔔 " + stationName + " in " + triggerMinutes + " mins");
+                    ? ("Reached " + stationName)
+                    : (stationName + " in " + triggerMinutes + " mins");
             String body = "Train " + trainNumber + " is near " + stationName + ". Tap to open or stop alarm.";
-            prefs.edit()
-                    .putString("ringing_alarm_id", alarmId)
-                    .putString("ringing_train_number", trainNumber)
-                    .putString("ringing_station_code", stationCode)
-                    .putString("ringing_station_name", stationName)
-                    .putString("ringing_platform", cleanPlatform)
-                    .putInt("ringing_trigger_minutes", triggerMinutes)
-                    .apply();
-            try {
-                PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-                if (pm != null) {
-                    PowerManager.WakeLock sl = pm.newWakeLock(
-                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
-                            PowerManager.ACQUIRE_CAUSES_WAKEUP |
-                            PowerManager.ON_AFTER_RELEASE,
-                            "railtrack:sync_fallback_screen_wake"
-                    );
-                    sl.acquire(15_000L);
-                }
-            } catch (Exception ignored) {}
-            try {
-                android.app.NotificationManager nm = (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        android.app.NotificationChannel ch = new android.app.NotificationChannel(
-                                AlarmForegroundService.CHANNEL_ID,
-                                AlarmForegroundService.CHANNEL_NAME,
-                                android.app.NotificationManager.IMPORTANCE_HIGH
-                        );
-                        ch.setSound(null, null);
-                        ch.enableVibration(true);
-                        ch.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
-                        ch.setBypassDnd(true);
-                        nm.createNotificationChannel(ch);
-                    }
-                    Intent mainIntent = new Intent(context, MainActivity.class);
-                    mainIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    mainIntent.putExtra("from_alarm", true);
-                    android.app.PendingIntent fullPi = android.app.PendingIntent.getActivity(
-                            context, 1001, mainIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
-                    Intent stopIntent = new Intent(context, StopAlarmReceiver.class);
-                    stopIntent.setAction(StopAlarmReceiver.ACTION_STOP_ALARM);
-                    android.app.PendingIntent stopPi = android.app.PendingIntent.getBroadcast(
-                            context, 1002, stopIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
-                    android.app.Notification notif = new androidx.core.app.NotificationCompat.Builder(context, AlarmForegroundService.CHANNEL_ID)
-                            .setSmallIcon(context.getApplicationInfo().icon != 0 ? context.getApplicationInfo().icon : android.R.drawable.ic_lock_idle_alarm)
-                            .setContentTitle(title)
-                            .setContentText(body)
-                            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
-                            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_ALARM)
-                            .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
-                            .setOngoing(true)
-                            .setAutoCancel(false)
-                            .setSound(null)
-                            .setContentIntent(fullPi)
-                            .setFullScreenIntent(fullPi, true)
-                            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "🛑 STOP ALARM", stopPi)
-                            .build();
-                    nm.notify(AlarmForegroundService.NOTIFICATION_ID, notif);
-                }
-            } catch (Exception ignored) {}
+            AdaptiveAlarmManager.postDirectRingingFallback(context, alarmId, trainNumber, stationCode, stationName, cleanPlatform, triggerMinutes, title, body);
             AlarmSoundPlayer.getInstance().startAlarm(context);
         }
     }

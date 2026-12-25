@@ -11,7 +11,14 @@ import { openGoogleMapsDirections, primeUserGpsLocation } from '../utils/googleM
 import NearbyStationsPanel from '../components/NearbyStationsPanel';
 import RakeTypeBadge from '../components/RakeTypeBadge';
 import DisruptionBadge from '../components/DisruptionBadge';
-import { formatDurationInHours, formatCleanDisruptionMessage } from '../utils/liveStatusUtils';
+import { formatClock12hWithDelay, formatDurationInHours, formatCleanDisruptionMessage, getIstDateYmd, getWeekdayCodeForIstYmd } from '../utils/liveStatusUtils';
+
+const formatShortRakeDate = (ymd?: string | null): string | null => {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd.trim())) return null;
+  const [y, m, d] = ymd.trim().split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(dt);
+};
 
 const BETWEEN_CACHE_TTL_MS = 10 * 60 * 1000;
 const betweenPlanCache = new Map<string, { trains: any[]; srcStation: any; dstStation: any; timestamp: number }>();
@@ -77,16 +84,8 @@ export default function TrainsBetweenStations() {
   // Format 12-hour AM/PM time
   const formatTimeToAMPM = (timeStr?: string) => {
     if (!timeStr) return '--:--';
-    if (timeStr.includes('AM') || timeStr.includes('PM')) return timeStr;
-    const parts = timeStr.split(':');
-    let hours = parseInt(parts[0], 10);
-    const rawMin = (parts[1] || '00').substring(0, 2);
-    const minutes = rawMin.length === 1 ? `0${rawMin}` : rawMin;
-    if (isNaN(hours)) return timeStr;
-    const ampm = hours >= 12 ? 'PM' : 'AM';
-    hours = hours % 12;
-    hours = hours ? hours : 12;
-    return `${hours}:${minutes} ${ampm}`;
+    const out = formatClock12hWithDelay(timeStr, 0);
+    return out || timeStr;
   };
 
   // Format duration strictly in hours + mins e.g. "0h 45m", "2h 8m"
@@ -243,9 +242,20 @@ export default function TrainsBetweenStations() {
     return Array.from(map.values()).map(v => v.item);
   };
 
+  const betweenReqSeqRef = useRef(0);
+
   // Fetch trains function with optional nearby cluster expansion (cached to prevent extra API calls on Back)
-  const fetchTrainsBetween = async (srcCode: string, dstCode: string, dateParamStr: string, useNearby?: boolean, forceRefresh = false) => {
+  const fetchTrainsBetween = async (
+    srcCode: string,
+    dstCode: string,
+    dateParamStr: string,
+    useNearby?: boolean,
+    forceRefresh = false,
+    srcStationObj?: any,
+    dstStationObj?: any
+  ) => {
     if (!srcCode || !dstCode) return;
+    const reqId = ++betweenReqSeqRef.current;
     const nearbyActive = useNearby !== undefined ? useNearby : searchNearby;
     const cacheKey = `${srcCode.toUpperCase()}|${dstCode.toUpperCase()}|${dateParamStr || ''}|${nearbyActive}`;
     const cached = !forceRefresh ? betweenPlanCache.get(cacheKey) : undefined;
@@ -267,21 +277,23 @@ export default function TrainsBetweenStations() {
       const response: any = await api.get(
         `/api/v1/journey/plan?source=${srcCode}&destination=${dstCode}${dateQuery}&nearby=${nearbyActive}`
       );
+      if (reqId !== betweenReqSeqRef.current) return;
       const data = response?.data || (Array.isArray(response) ? response : []);
       const deduped = deduplicateJourneys(data, srcCode, dstCode);
       setTrains(deduped);
       betweenPlanCache.set(cacheKey, {
         trains: deduped,
-        srcStation: selectedSource,
-        dstStation: selectedDest,
+        srcStation: srcStationObj ?? selectedSource,
+        dstStation: dstStationObj ?? selectedDest,
         timestamp: Date.now()
       });
       return deduped;
     } catch (err: any) {
+      if (reqId !== betweenReqSeqRef.current) return;
       setError(err.message || 'Failed to fetch trains between stations.');
       setTrains([]);
     } finally {
-      setLoading(false);
+      if (reqId === betweenReqSeqRef.current) setLoading(false);
     }
   };
 
@@ -423,15 +435,10 @@ export default function TrainsBetweenStations() {
     }
   };
 
-  // Calculate day of week if date is selected (e.g. "thu")
+  // Calculate day of week in IST (never UTC-midnight parsed into local timezone)
   const getSelectedDayOfWeek = (dStr: string) => {
     if (!dStr) return null;
-    try {
-      const d = new Date(dStr);
-      return ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][d.getDay()];
-    } catch {
-      return null;
-    }
+    return getWeekdayCodeForIstYmd(dStr);
   };
   const activeDayOfWeek = getSelectedDayOfWeek(travelDate);
 
@@ -545,11 +552,9 @@ export default function TrainsBetweenStations() {
     return (a.totalDurationMinutes || 0) - (b.totalDurationMinutes || 0);
   });
 
-  // Today and Tomorrow strings
-  const todayStr = new Date().toISOString().split('T')[0];
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const tomorrowStr = tomorrow.toISOString().split('T')[0];
+  // Today and Tomorrow strings in IST (never UTC toISOString!)
+  const todayStr = getIstDateYmd(0);
+  const tomorrowStr = getIstDateYmd(1);
 
   const getDateLabel = () => {
     if (!travelDate) return 'All Dates';
@@ -1161,6 +1166,11 @@ export default function TrainsBetweenStations() {
                               <span>{t.firstTrainNumber} - {translateName(t.firstTrainName, language)}</span>
                               <RakeTypeBadge rakeType={t.firstTrainRakeType} size="xs" />
                               <DisruptionBadge status={t.firstTrainDisruptionStatus} />
+                              {t.firstTrainDisruptionStatus && formatShortRakeDate(t.firstTrainJourneyDate) && (
+                                <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300">
+                                  Rake: {formatShortRakeDate(t.firstTrainJourneyDate)}
+                                </span>
+                              )}
                             </span>
                             <span className="text-[11px] text-slate-300 font-semibold shrink-0">{formatTimeToAMPM(t.originDepartureTime)} → {formatTimeToAMPM(t.transferArrivalTime)}</span>
                           </div>
@@ -1190,6 +1200,7 @@ export default function TrainsBetweenStations() {
                           </div>
                           {t.firstTrainDisruptionStatus && t.firstTrainDisruptionMessage && (
                             <p className="text-[10px] font-medium text-rose-300/90 pt-0.5 leading-snug">
+                              {formatShortRakeDate(t.firstTrainJourneyDate) ? `[${formatShortRakeDate(t.firstTrainJourneyDate)} rake] ` : ''}
                               {formatCleanDisruptionMessage(t.firstTrainDisruptionMessage)}
                             </p>
                           )}
@@ -1208,6 +1219,11 @@ export default function TrainsBetweenStations() {
                               <span>{t.secondTrainNumber} - {translateName(t.secondTrainName, language)}</span>
                               <RakeTypeBadge rakeType={t.secondTrainRakeType} size="xs" />
                               <DisruptionBadge status={t.secondTrainDisruptionStatus} />
+                              {t.secondTrainDisruptionStatus && formatShortRakeDate(t.secondTrainJourneyDate || t.firstTrainJourneyDate) && (
+                                <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300">
+                                  Rake: {formatShortRakeDate(t.secondTrainJourneyDate || t.firstTrainJourneyDate)}
+                                </span>
+                              )}
                             </span>
                             <span className="text-[11px] text-slate-300 font-semibold shrink-0">{formatTimeToAMPM(t.transferDepartureTime)} → {formatTimeToAMPM(t.destinationArrivalTime)}</span>
                           </div>
@@ -1237,6 +1253,9 @@ export default function TrainsBetweenStations() {
                           </div>
                           {t.secondTrainDisruptionStatus && t.secondTrainDisruptionMessage && (
                             <p className="text-[10px] font-medium text-rose-300/90 pt-0.5 leading-snug">
+                              {formatShortRakeDate(t.secondTrainJourneyDate || t.firstTrainJourneyDate)
+                                ? `[${formatShortRakeDate(t.secondTrainJourneyDate || t.firstTrainJourneyDate)} rake] `
+                                : ''}
                               {formatCleanDisruptionMessage(t.secondTrainDisruptionMessage)}
                             </p>
                           )}
@@ -1299,12 +1318,18 @@ export default function TrainsBetweenStations() {
                             <span>{t.firstTrainNumber}</span>
                             <RakeTypeBadge rakeType={t.firstTrainRakeType} size="xs" />
                             <DisruptionBadge status={t.firstTrainDisruptionStatus} />
+                            {t.firstTrainDisruptionStatus && formatShortRakeDate(t.firstTrainJourneyDate) && (
+                              <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300">
+                                Rake: {formatShortRakeDate(t.firstTrainJourneyDate)}
+                              </span>
+                            )}
                           </div>
                           <h3 className="text-xs text-slate-200 font-medium truncate mt-0.5">
                             {translateName(t.firstTrainName, language)}
                           </h3>
                           {t.firstTrainDisruptionStatus && t.firstTrainDisruptionMessage && (
                             <p className="text-[11px] font-medium text-rose-300/90 mt-1 line-clamp-2 leading-snug">
+                              {formatShortRakeDate(t.firstTrainJourneyDate) ? `[${formatShortRakeDate(t.firstTrainJourneyDate)} rake] ` : ''}
                               {formatCleanDisruptionMessage(t.firstTrainDisruptionMessage)}
                             </p>
                           )}

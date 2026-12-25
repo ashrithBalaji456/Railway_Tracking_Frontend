@@ -22,7 +22,7 @@ import { getStationDisplayName } from '../utils/stationUtils';
 import { getStationCategory } from '../utils/stationClusters';
 import { searchHistoryService } from '../services/searchHistoryService';
 import { getStationGastronomyBadge, type StationDelicacy } from '../data/stationGastronomy';
-import { getDepartedWindowInfo, formatDelayDisplay, formatDelayInHours, formatDurationInHours, getDelayTextColorClass, getDelayBadgeClasses, parsePartialRouteOverride, formatCleanDisruptionMessage } from '../utils/liveStatusUtils';
+import { getDepartedWindowInfo, getIstClockParts, formatDelayDisplay, formatDelayInHours, formatDurationInHours, getDelayTextColorClass, getDelayBadgeClasses, parsePartialRouteOverride, formatCleanDisruptionMessage } from '../utils/liveStatusUtils';
 import { useModalBackGesture } from '../utils/modalBackGesture';
 import StationWakeUpAlarmModal, { type WakeUpAlarmConfig } from '../components/StationWakeUpAlarmModal';
 import multiAlarmManager from '../utils/multiAlarmManager';
@@ -374,17 +374,17 @@ export default function TrainDetails() {
             let clean = expArr.trim();
             if (clean.includes('T')) {
               const idx = clean.indexOf('T');
-              clean = clean.substring(idx + 1, Math.min(clean.length(), idx + 6));
+              clean = clean.substring(idx + 1, Math.min(clean.length, idx + 6));
             }
             const [h, m] = clean.split(':').map(Number);
             if (!isNaN(h) && !isNaN(m)) {
-              const now = new Date();
-              const target = new Date(now);
-              target.setHours(h, m, 0, 0);
-              if (target.getTime() < now.getTime() - 30 * 60 * 1000) {
-                target.setDate(target.getDate() + 1);
+              const nowParts = getIstClockParts(new Date());
+              const nowMins = nowParts.hours * 60 + nowParts.minutes;
+              let targetMins = h * 60 + m;
+              if (targetMins < nowMins - 30) {
+                targetMins += 1440;
               }
-              const diffMins = Math.round((target.getTime() - now.getTime()) / (60 * 1000));
+              const diffMins = Math.round(targetMins - nowMins);
               if (diffMins > 0) {
                 actualEta = diffMins;
               }
@@ -3105,7 +3105,8 @@ export default function TrainDetails() {
   };
 
   const formatDelayVerbose = (mins?: number | null) => {
-    if (mins == null || mins <= 0) return 'On Time';
+    if (mins == null || mins === 0) return 'On Time';
+    if (mins < 0) return `${formatDelayInHours(Math.abs(mins))} early`;
     return `Delayed by ${formatDelayInHours(mins)}`;
   };
 
@@ -3581,8 +3582,8 @@ export default function TrainDetails() {
       if (clean.includes('T')) {
         const ms = Date.parse(clean);
         if (!isNaN(ms)) {
-          const d = new Date(ms);
-          return d.getHours() * 60 + d.getMinutes();
+          const p = getIstClockParts(new Date(ms));
+          return p.hours * 60 + p.minutes;
         }
         clean = clean.slice(clean.indexOf('T') + 1, clean.indexOf('T') + 6);
       }
@@ -3607,8 +3608,8 @@ export default function TrainDetails() {
 
     const depMinsRaw = parseClockMins(depStr);
     if (depMinsRaw != null) {
-      const now = new Date();
-      const nowMins = now.getHours() * 60 + now.getMinutes();
+      const nowParts = getIstClockParts(new Date());
+      const nowMins = nowParts.hours * 60 + nowParts.minutes;
       const curDay = curStop?.sequenceNumber != null ? (stationDayMap.get(curStop.sequenceNumber) || 1) : 1;
       const nextDay = nextStop?.sequenceNumber != null ? (stationDayMap.get(nextStop.sequenceNumber) || curDay) : curDay;
       const dayDelta = Math.max(0, nextDay - curDay);
