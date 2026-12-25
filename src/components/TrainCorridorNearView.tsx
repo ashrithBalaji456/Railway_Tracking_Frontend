@@ -4,6 +4,13 @@ import { RefreshCw, Radio, AlertCircle, TrainFront } from 'lucide-react';
 import { getTrainCorridor } from '../services/api';
 import { formatDelayInHours, getDelayTextColorClass } from '../utils/liveStatusUtils';
 
+export interface CorridorSegment {
+  fromCode: string;
+  toCode: string;
+  trackCount: number; // 1, 2, 3, or 4
+  trackSource: 'OSM' | 'LIVE_EXPANDED' | 'AUTO' | string;
+}
+
 export interface CorridorStation {
   stationCode: string;
   stationName: string;
@@ -50,6 +57,7 @@ export interface TrainCorridorPayload {
   fetchedAtMs: number;
   stations: CorridorStation[];
   trains: CorridorTrain[];
+  segments?: CorridorSegment[];
 }
 
 interface TrainCorridorNearViewProps {
@@ -58,12 +66,61 @@ interface TrainCorridorNearViewProps {
   journeyDate?: string;
 }
 
-const TOP_PAD = 60;
-const BOTTOM_PAD = 60;
-const SVG_WIDTH = 128;
-const CENTER_X = SVG_WIDTH / 2;
+const TOP_PAD = 66;
+const BOTTOM_PAD = 66;
+const SVG_WIDTH = 152;
+const CENTER_X = 62;
 const CARD_MIN_GAP = 86;
 const CARD_TOP_MIN_Y = 48;
+const LOOP_HALF = 20;     // Straight platform rail inside every station: y - 20 .. y + 20
+const THROAT_LEN = 26;    // Smooth turnout S-curve zone: y ± 20 .. y ± 46
+
+/** Surjective smooth turnout matching: guarantees EVERY rail on both sides connects with ZERO dead ends. */
+function buildTurnoutPairs(fromXs: number[], toXs: number[]): Array<[number, number]> {
+  const seen = new Set<string>();
+  const pairs: Array<[number, number]> = [];
+  const push = (a: number, b: number) => {
+    const k = `${a.toFixed(1)}->${b.toFixed(1)}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      pairs.push([a, b]);
+    }
+  };
+  for (const fx of fromXs) push(fx, nearestX(fx, toXs));
+  for (const tx of toXs) push(nearestX(tx, fromXs), tx);
+  return pairs;
+}
+
+/** Exact X coordinates for 1, 2, 3, or 4 physical block-section rails. */
+function segmentTrackXs(trackCount: number): number[] {
+  const n = Math.max(1, Math.min(4, Math.round(trackCount || 2)));
+  if (n === 1) return [CENTER_X];
+  if (n === 2) return [CENTER_X - 12, CENTER_X + 12];
+  if (n === 3) return [CENTER_X - 20, CENTER_X, CENTER_X + 20];
+  return [CENTER_X - 24, CENTER_X - 8, CENTER_X + 8, CENTER_X + 24];
+}
+
+/** Exact X coordinates for station loops (always >= 2 so crossings happen inside single-line stations). */
+function stationLoopXs(platformCount: number): number[] {
+  const visual = Math.max(2, Math.min(6, Math.round(platformCount || 2)));
+  if (visual === 2) return [CENTER_X - 12, CENTER_X + 12];
+  const spacing = visual <= 4 ? 14 : 11;
+  const half = ((visual - 1) * spacing) / 2;
+  return Array.from({ length: visual }, (_, i) => CENTER_X - half + i * spacing);
+}
+
+function nearestX(target: number, candidates: number[]): number {
+  let best = candidates[0];
+  let bestD = Math.abs(candidates[0] - target);
+  for (let i = 1; i < candidates.length; i++) {
+    const d = Math.abs(candidates[i] - target);
+    if (d < bestD) {
+      bestD = d;
+      best = candidates[i];
+    }
+  }
+  return best;
+}
 
 function format12h(raw?: string | null): string | null {
   if (!raw) return null;
@@ -122,21 +179,11 @@ function delaySummary(delayMinutes?: number | null): { text: string; cls: string
   if (delayMinutes == null) return null;
   if (delayMinutes === 0) return { text: 'On Time', cls: 'text-slate-400' };
   if (delayMinutes < 0) {
-    return {
-      text: `${formatDelayInHours(Math.abs(delayMinutes))} early`,
-      cls: 'text-sky-300',
-    };
+    return { text: `${formatDelayInHours(Math.abs(delayMinutes))} early`, cls: 'text-sky-300' };
   }
-  return {
-    text: `${formatDelayInHours(delayMinutes)} late`,
-    cls: getDelayTextColorClass(delayMinutes),
-  };
+  return { text: `${formatDelayInHours(delayMinutes)} late`, cls: getDelayTextColorClass(delayMinutes) };
 }
 
-/**
- * Generates vertical sleeper-track coordinates so both stations and trains align accurately.
- * Lower corridorPos sits near the bottom; higher corridorPos moves UP toward destination.
- */
 function buildSleeperYs(y1: number, y2: number, step = 9): number[] {
   const top = Math.min(y1, y2);
   const bot = Math.max(y1, y2);
@@ -159,7 +206,6 @@ export default function TrainCorridorNearView({
   const [error, setError] = useState('');
   const currentCardRef = useRef<HTMLDivElement | null>(null);
   const hasAutoScrolledRef = useRef(false);
-
   const prevTrainNumberRef = useRef<string | null>(null);
 
   const loadCorridor = useCallback(
@@ -205,33 +251,38 @@ export default function TrainCorridorNearView({
 
   const stations = data?.stations || [];
   const trains = data?.trains || [];
+  const segments = useMemo<CorridorSegment[]>(() => {
+    if (data?.segments && data.segments.length === Math.max(0, stations.length - 1)) {
+      return data.segments;
+    }
+    const fallback: CorridorSegment[] = [];
+    for (let i = 0; i < stations.length - 1; i++) {
+      fallback.push({
+        fromCode: stations[i].stationCode,
+        toCode: stations[i + 1].stationCode,
+        trackCount: 2,
+        trackSource: 'AUTO',
+      });
+    }
+    return fallback;
+  }, [data?.segments, stations]);
 
-  // Distance-proportional Y coordinates (bottom -> top) with gentle sqrt scaling (88..200px per segment)
+  // Distance-proportional Y coordinates (bottom -> top) with gentle sqrt scaling (92..200px per segment)
   const { stationYs, totalHeight, segKms } = useMemo(() => {
-    if (stations.length === 0) {
-      return { stationYs: [] as number[], totalHeight: 360, segKms: [] as number[] };
-    }
-    if (stations.length === 1) {
-      return { stationYs: [180], totalHeight: 360, segKms: [] as number[] };
-    }
+    if (stations.length === 0) return { stationYs: [] as number[], totalHeight: 360, segKms: [] as number[] };
+    if (stations.length === 1) return { stationYs: [180], totalHeight: 360, segKms: [] as number[] };
     const gaps: number[] = [];
     const kms: number[] = [];
     for (let i = 0; i < stations.length - 1; i++) {
       const d = Math.max(0, (stations[i + 1].distanceKm || 0) - (stations[i].distanceKm || 0));
       kms.push(d);
-      const px = d > 0 ? Math.round(Math.max(92, Math.min(200, 82 + Math.sqrt(d) * 14))) : 114;
-      gaps.push(px);
+      gaps.push(d > 0 ? Math.round(Math.max(114, Math.min(204, 96 + Math.sqrt(d) * 14))) : 124);
     }
-    // Index n-1 sits at TOP_PAD; index 0 sits at the bottom
     const ys = new Array<number>(stations.length).fill(TOP_PAD);
     for (let i = stations.length - 2; i >= 0; i--) {
       ys[i] = ys[i + 1] + gaps[i];
     }
-    return {
-      stationYs: ys,
-      totalHeight: Math.max(360, ys[0] + BOTTOM_PAD),
-      segKms: kms,
-    };
+    return { stationYs: ys, totalHeight: Math.max(360, ys[0] + BOTTOM_PAD), segKms: kms };
   }, [stations]);
 
   const yForPos = useCallback(
@@ -241,41 +292,91 @@ export default function TrainCorridorNearView({
       const clamped = Math.max(0, Math.min(stationYs.length - 1, pos));
       const lo = Math.floor(clamped);
       const hi = Math.min(stationYs.length - 1, lo + 1);
-      const frac = clamped - lo;
-      return stationYs[lo] + (stationYs[hi] - stationYs[lo]) * frac;
+      return stationYs[lo] + (stationYs[hi] - stationYs[lo]) * (clamped - lo);
     },
     [stationYs, totalHeight]
   );
 
-  // De-overlap left-side cards cleanly with BOTH top floor (never negative!) and dynamic bottom growth.
-  // Also offset same-track overlapping pins sideways so two trains at the same station stay legible.
+  // Rail-snapped arrow pins (EVERY pin lands directly on a real drawn mainline/loop rail!)
+  // + collision-free pill placement + 3-pass card de-overlapping with strict top floor.
   const positionedTrains = useMemo(() => {
-    const mainUpX = CENTER_X - 12;
-    const mainDownX = CENTER_X + 12;
     const raw = trains
       .map((t) => {
         const trackY = yForPos(t.corridorPos);
         const isOpp = t.directionSign < 0;
-        const basePinX = isOpp ? mainDownX : mainUpX;
-        return { train: t, trackY, cardY: trackY, pinX: basePinX, pillShiftY: 0 };
+        const nearestIdx = Math.max(0, Math.min(stations.length - 1, Math.round(t.corridorPos)));
+        const atStation = Math.abs(t.corridorPos - nearestIdx) <= 0.16;
+
+        let railCandidates: number[];
+        if (atStation) {
+          railCandidates = stationLoopXs(stations[nearestIdx]?.platformCount ?? 2);
+        } else {
+          const segIdx = Math.max(0, Math.min(segments.length - 1, Math.floor(t.corridorPos)));
+          railCandidates = segmentTrackXs(segments[segIdx]?.trackCount ?? 2);
+        }
+
+        const dirPool =
+          railCandidates.length === 1
+            ? railCandidates
+            : isOpp
+            ? railCandidates.filter((x) => x >= CENTER_X)
+            : railCandidates.filter((x) => x <= CENTER_X);
+        const activePool = dirPool.length > 0 ? dirPool : railCandidates;
+
+        // If at a station with a real assigned platform inside drawn loop count, prefer that lane first
+        let preferredX = isOpp ? activePool[activePool.length - 1] : activePool[0];
+        if (atStation && t.platform) {
+          const pfNum = parseInt(String(t.platform).replace(/\D/g, ''), 10);
+          if (!Number.isNaN(pfNum) && pfNum >= 1 && pfNum <= railCandidates.length) {
+            preferredX = railCandidates[pfNum - 1];
+          }
+        }
+
+        return {
+          train: t,
+          trackY,
+          cardY: trackY,
+          pinX: preferredX,
+          railPool: railCandidates,
+          dirPool: activePool,
+          pillTopY: isOpp ? trackY + 9 : trackY - 21,
+        };
       })
       .sort((a, b) => a.trackY - b.trackY);
 
-    // Offset colliding arrow pins on the same side of the track (handles 2, 3+ trains cleanly)
-    for (let i = 1; i < raw.length; i++) {
-      const isOpp = raw[i].train.directionSign < 0;
-      let lane = 0;
-      for (let j = i - 1; j >= 0; j--) {
-        const sameSide = (raw[j].train.directionSign < 0) === isOpp;
-        if (sameSide && Math.abs(raw[i].trackY - raw[j].trackY) < 28) {
-          lane++;
+    // Snap overlapping pins onto free REAL drawn rails (never floating off-rail!)
+    const usedPins: Array<{ x: number; y: number }> = [];
+    for (const item of raw) {
+      const collides = (cx: number, cy: number) =>
+        usedPins.some((u) => Math.abs(u.x - cx) < 9 && Math.abs(u.y - cy) < 20);
+
+      if (collides(item.pinX, item.trackY)) {
+        const freeDir = item.dirPool.find((rx) => !collides(rx, item.trackY));
+        const freeAny = item.railPool.find((rx) => !collides(rx, item.trackY));
+        if (freeDir !== undefined) {
+          item.pinX = freeDir;
+        } else if (freeAny !== undefined) {
+          item.pinX = freeAny;
         }
       }
-      if (lane > 0) {
-        const cappedLane = Math.min(lane, 2);
-        raw[i].pinX = isOpp ? mainDownX + cappedLane * 16 : mainUpX - cappedLane * 16;
-        raw[i].pillShiftY = isOpp ? cappedLane * 12 : -cappedLane * 12;
+      usedPins.push({ x: item.pinX, y: item.trackY });
+    }
+
+    // De-overlap mini train-number pills so no two badges EVER cover each other (fixes 07752 vs 12862!)
+    const placedPills: Array<{ x: number; y: number }> = [];
+    for (const item of raw) {
+      const isOpp = item.train.directionSign < 0;
+      const step = isOpp ? 14 : -14;
+      let py = isOpp ? item.trackY + 9 : item.trackY - 21;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const hit = placedPills.some((p) => Math.abs(p.x - item.pinX) < 38 && Math.abs(p.y - py) < 13);
+        if (!hit) break;
+        py += step;
       }
+      // Keep inside SVG bounds
+      if (py < 6) py = item.trackY + 9;
+      item.pillTopY = py;
+      placedPills.push({ x: item.pinX, y: py });
     }
 
     // Pass 1: push overlapping cards downward
@@ -294,7 +395,7 @@ export default function TrainCorridorNearView({
         }
       }
     }
-    // Pass 3 (bug fix): enforce strict top floor so 10-12+ clustered cards NEVER clip above y=0
+    // Pass 3: strict top floor so 10-12+ clustered cards NEVER clip above y=0
     if (raw.length > 0 && raw[0].cardY < CARD_TOP_MIN_Y) {
       raw[0].cardY = CARD_TOP_MIN_Y;
       for (let i = 1; i < raw.length; i++) {
@@ -304,9 +405,8 @@ export default function TrainCorridorNearView({
       }
     }
     return raw;
-  }, [trains, yForPos, totalHeight]);
+  }, [trains, yForPos, stations, segments, totalHeight]);
 
-  // Expand SVG height if de-overlapped cards need extra breathing room
   const effectiveHeight = useMemo(() => {
     if (positionedTrains.length === 0) return totalHeight;
     const lowestCard = Math.max(...positionedTrains.map((p) => p.cardY));
@@ -330,21 +430,14 @@ export default function TrainCorridorNearView({
     return { ahead, behind, crossing };
   }, [trains]);
 
-  // Track layout helpers: mainline has 2 tracks (-12, +12). Stations with >2 platforms branch smoothly outward (up to 6 drawn loops).
-  const trackXsForCount = (platformCount: number): number[] => {
-    const visual = Math.max(2, Math.min(6, platformCount));
-    if (visual === 2) return [CENTER_X - 12, CENTER_X + 12];
-    const spacing = visual <= 4 ? 14 : 11;
-    const half = ((visual - 1) * spacing) / 2;
-    return Array.from({ length: visual }, (_, i) => CENTER_X - half + i * spacing);
-  };
+  const hasOsmTracks = useMemo(() => segments.some((s) => s.trackSource === 'OSM'), [segments]);
 
   if (loading && !data) {
     return (
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 flex flex-col items-center justify-center gap-3 text-slate-300">
         <RefreshCw className="w-6 h-6 animate-spin text-indigo-400" />
         <p className="text-sm font-medium">Loading live corridor & crossing trains…</p>
-        <p className="text-xs text-slate-500">Uses cached hub live board + local corridor timetable (quota-safe)</p>
+        <p className="text-xs text-slate-500">Uses cached hub live board + local corridor timetable + OSM track counts</p>
       </div>
     );
   }
@@ -364,14 +457,10 @@ export default function TrainCorridorNearView({
     );
   }
 
-  const mainUpX = CENTER_X - 12;
-  const mainDownX = CENTER_X + 12;
   const lastUpdatedStr = data?.fetchedAtMs
-    ? new Date(data.fetchedAtMs).toLocaleTimeString('en-IN', {
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: true,
-      }).toUpperCase()
+    ? new Date(data.fetchedAtMs)
+        .toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })
+        .toUpperCase()
     : null;
 
   return (
@@ -389,9 +478,12 @@ export default function TrainCorridorNearView({
               {data.hubCacheHit ? ' • cached' : ' • live'}
             </span>
           )}
-          {lastUpdatedStr && (
-            <span className="text-[11px] text-slate-500">Updated {lastUpdatedStr}</span>
+          {hasOsmTracks && (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-semibold">
+              OSM Track Lines
+            </span>
           )}
+          {lastUpdatedStr && <span className="text-[11px] text-slate-500">Updated {lastUpdatedStr}</span>}
         </div>
         <div className="flex items-center gap-2">
           <span className="text-[11px] px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">
@@ -417,15 +509,15 @@ export default function TrainCorridorNearView({
         </div>
       </div>
 
-      {/* Compact Legend + Data Honesty Notice */}
+      {/* Compact Legend */}
       <div className="px-3 sm:px-5 py-2 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 bg-slate-900/70">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="inline-flex items-center gap-1"><span className="text-sky-400">▲</span> Same dir (ahead/behind)</span>
-          <span className="inline-flex items-center gap-1"><span className="text-rose-400">▼</span> Crossing (opposite)</span>
+          <span className="inline-flex items-center gap-1"><span className="text-sky-400">▲</span> Same dir</span>
+          <span className="inline-flex items-center gap-1"><span className="text-rose-400">▼</span> Crossing</span>
           <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-indigo-400 inline-block" /> Your train</span>
         </div>
         <span className="text-[10px] text-slate-500">
-          <strong className="text-slate-300">LIVE</strong> = hub/cache telemetry · <strong className="text-slate-300">EST</strong> = timetable estimate
+          <strong className="text-slate-300">LIVE</strong> = hub/cache · <strong className="text-slate-300">EST</strong> = timetable
         </span>
       </div>
 
@@ -437,7 +529,7 @@ export default function TrainCorridorNearView({
       ) : (
         <div className="overflow-x-auto">
           <div
-            className="relative mx-auto min-w-[430px] sm:min-w-0 max-w-[780px] px-2 sm:px-4"
+            className="relative mx-auto min-w-[468px] sm:min-w-0 max-w-[820px] px-2 sm:px-4"
             style={{ height: effectiveHeight }}
           >
             {/* Left column: clickable train cards */}
@@ -483,14 +575,8 @@ export default function TrainCorridorNearView({
                       <span className={`text-[8px] sm:text-[9px] font-bold px-1 py-0.5 rounded border leading-none ${rel.cls}`}>
                         {rel.label}
                       </span>
-                      {dInfo && (
-                        <span className={`text-[9px] sm:text-[10px] font-semibold ${dInfo.cls}`}>
-                          {dInfo.text}
-                        </span>
-                      )}
-                      {!dInfo && time12 && (
-                        <span className="text-[9px] text-slate-400">{time12}</span>
-                      )}
+                      {dInfo && <span className={`text-[9px] sm:text-[10px] font-semibold ${dInfo.cls}`}>{dInfo.text}</span>}
+                      {!dInfo && time12 && <span className="text-[9px] text-slate-400">{time12}</span>}
                       <span
                         className={`ml-auto text-[8px] font-bold px-1 py-0.5 rounded leading-none ${
                           isEst
@@ -501,172 +587,223 @@ export default function TrainCorridorNearView({
                         {isEst ? 'EST' : 'LIVE'}
                       </span>
                     </div>
-                    <div className="text-[9px] text-slate-400 truncate mt-0.5">
-                      {t.locationLabel}
-                    </div>
+                    <div className="text-[9px] text-slate-400 truncate mt-0.5">{t.locationLabel}</div>
                   </div>
                 );
               })}
             </div>
 
-            {/* Center SVG schematic: vertical double-track mainline + dynamically expanded station loops */}
+            {/* Center SVG schematic: true 1/2/3/4 per-segment rails + station loops + rail-snapped pins */}
             <div
-              className="absolute top-0 bottom-0 left-[172px] sm:left-[262px] z-10 pointer-events-none"
+              className="absolute top-0 bottom-0 left-[170px] sm:left-[262px] z-10 pointer-events-none"
               style={{ width: SVG_WIDTH }}
             >
               <svg width={SVG_WIDTH} height={effectiveHeight} className="block overflow-visible">
-                {/* Continuous mainline UP & DOWN rails with cross-ties */}
-                {stations.length > 1 && (
-                  <g>
-                    {buildSleeperYs(yForPos(stations.length - 1), yForPos(0), 9).map((sy) => (
-                      <g key={`sl-${sy}`} stroke="#334155" strokeWidth="1.2" opacity="0.65">
-                        <line x1={mainUpX - 3.5} y1={sy} x2={mainUpX + 3.5} y2={sy} />
-                        <line x1={mainDownX - 3.5} y1={sy} x2={mainDownX + 3.5} y2={sy} />
-                      </g>
-                    ))}
-                    <line
-                      x1={mainUpX}
-                      y1={yForPos(stations.length - 1) - 18}
-                      x2={mainUpX}
-                      y2={yForPos(0) + 18}
-                      stroke="#64748b"
-                      strokeWidth="2.2"
-                    />
-                    <line
-                      x1={mainDownX}
-                      y1={yForPos(stations.length - 1) - 18}
-                      x2={mainDownX}
-                      y2={yForPos(0) + 18}
-                      stroke="#64748b"
-                      strokeWidth="2.2"
-                    />
-                  </g>
-                )}
+                {/* 1. Continuous open-section rails (strictly between turnout throats yTop+46 .. yBot-46) */}
+                {segments.map((seg, i) => {
+                  const yBot = stationYs[i];       // lower station on screen
+                  const yTop = stationYs[i + 1];   // upper station on screen
+                  const segXs = segmentTrackXs(seg.trackCount);
+                  const straightTop = yTop + LOOP_HALF + THROAT_LEN;
+                  const straightBot = yBot - LOOP_HALF - THROAT_LEN;
+                  const railColor =
+                    seg.trackSource === 'OSM' && seg.trackCount >= 3 ? '#7dd3fc' : '#7b91ab';
+                  const midY = (yBot + yTop) / 2;
+                  const km = segKms[i] || 0;
 
-                {/* Per-station expanded loops (based on verified count or real observed PF assignments) */}
+                  return (
+                    <g key={`seg-${seg.fromCode}-${seg.toCode}`}>
+                      {straightBot > straightTop &&
+                        buildSleeperYs(straightTop, straightBot, 9).map((sy) => (
+                          <g key={`sl-${i}-${sy}`} stroke="#334155" strokeWidth="1.15" opacity="0.62">
+                            {segXs.map((rx, ri) => (
+                              <line key={`t-${ri}`} x1={rx - 3.4} y1={sy} x2={rx + 3.4} y2={sy} />
+                            ))}
+                          </g>
+                        ))}
+                      {segXs.map((rx, ri) => (
+                        <line
+                          key={`rail-${i}-${ri}`}
+                          x1={rx}
+                          y1={straightTop}
+                          x2={rx}
+                          y2={straightBot}
+                          stroke={railColor}
+                          strokeWidth={seg.trackCount === 1 ? 2.4 : 2.0}
+                          strokeLinecap="round"
+                        />
+                      ))}
+
+                      {/* Clear right-shoulder km distance label (track count shown visually by actual rails) */}
+                      {km > 0 && (
+                        <text
+                          x={100}
+                          y={midY + 3}
+                          fill="#94a3b8"
+                          fontSize="8"
+                          fontWeight="600"
+                          fontFamily="ui-monospace, monospace"
+                        >
+                          {km >= 10 ? `${Math.round(km)}km` : `${km.toFixed(1)}km`}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* 2. Continuous station turnout throats (top & bottom) + straight platform loop rails */}
                 {stations.map((s, idx) => {
-                  const y = yForPos(idx);
-                  const loopXs = trackXsForCount(s.platformCount);
-                  const hasLoops = loopXs.length > 2;
+                  const y = stationYs[idx];
+                  const loopXs = stationLoopXs(s.platformCount);
+                  const loopTopY = y - LOOP_HALF;
+                  const loopBotY = y + LOOP_HALF;
+
+                  // Upper segment sits between idx and idx+1 (screen above)
+                  const hasUpper = idx < segments.length;
+                  const upperSeg = hasUpper ? segments[idx] : null;
+                  const upperSegXs = upperSeg ? segmentTrackXs(upperSeg.trackCount) : [CENTER_X - 12, CENTER_X + 12];
+                  const upperThroatY = loopTopY - THROAT_LEN;
+                  const upperPairs = buildTurnoutPairs(upperSegXs, loopXs);
+                  const upperCol = upperSeg && upperSeg.trackSource === 'OSM' && upperSeg.trackCount >= 3 ? '#7dd3fc' : '#7b91ab';
+
+                  // Lower segment sits between idx-1 and idx (screen below)
+                  const hasLower = idx > 0;
+                  const lowerSeg = hasLower ? segments[idx - 1] : null;
+                  const lowerSegXs = lowerSeg ? segmentTrackXs(lowerSeg.trackCount) : [CENTER_X - 12, CENTER_X + 12];
+                  const lowerThroatY = loopBotY + THROAT_LEN;
+                  const lowerPairs = buildTurnoutPairs(loopXs, lowerSegXs);
+                  const lowerCol = lowerSeg && lowerSeg.trackSource === 'OSM' && lowerSeg.trackCount >= 3 ? '#7dd3fc' : '#7b91ab';
+
                   return (
                     <g key={s.stationCode}>
-                      {hasLoops &&
-                        loopXs.map((lx, li) => {
-                          if (Math.abs(lx - mainUpX) < 3 || Math.abs(lx - mainDownX) < 3) return null;
-                          const anchorX = lx < CENTER_X ? mainUpX : mainDownX;
-                          return (
-                            <g key={`${s.stationCode}-lp-${li}`}>
-                              {buildSleeperYs(y - 24, y + 24, 8).map((sy) => (
-                                <line
-                                  key={`lsl-${li}-${sy}`}
-                                  x1={lx - 3}
-                                  y1={sy}
-                                  x2={lx + 3}
-                                  y2={sy}
-                                  stroke="#334155"
-                                  strokeWidth="1"
-                                  opacity="0.55"
-                                />
-                              ))}
-                              <path
-                                d={`M ${anchorX} ${y - 42} C ${anchorX} ${y - 32}, ${lx} ${y - 30}, ${lx} ${y - 22} L ${lx} ${y + 22} C ${lx} ${y + 30}, ${anchorX} ${y + 32}, ${anchorX} ${y + 42}`}
-                                fill="none"
-                                stroke={s.isCurrentLocation ? '#818cf8' : '#475569'}
-                                strokeWidth="1.7"
-                              />
-                            </g>
-                          );
-                        })}
+                      {/* Top turnout throat: every upper rail smoothly splits/merges into loopTopY (ZERO stubs!) */}
+                      {upperPairs.map(([ux, lx], pi) => {
+                        const midY = (upperThroatY + loopTopY) / 2;
+                        const isStraight = Math.abs(ux - lx) < 0.5;
+                        const strokeCol =
+                          upperSeg && upperSeg.trackSource === 'OSM' && upperSeg.trackCount >= 3 && Math.abs(ux - lx) < 16
+                            ? '#7dd3fc'
+                            : upperCol;
+                        return (
+                          <path
+                            key={`ut-${s.stationCode}-${pi}`}
+                            d={
+                              isStraight
+                                ? `M ${ux} ${upperThroatY} L ${lx} ${loopTopY}`
+                                : `M ${ux} ${upperThroatY} C ${ux} ${midY}, ${lx} ${midY}, ${lx} ${loopTopY}`
+                            }
+                            fill="none"
+                            stroke={strokeCol}
+                            strokeWidth="2.0"
+                            strokeLinecap="round"
+                          />
+                        );
+                      })}
+
+                      {/* Bottom turnout throat: every station loop smoothly merges/splits into lowerThroatY (ZERO stubs!) */}
+                      {lowerPairs.map(([lx, dx], pi) => {
+                        const midY = (loopBotY + lowerThroatY) / 2;
+                        const isStraight = Math.abs(lx - dx) < 0.5;
+                        const strokeCol =
+                          lowerSeg && lowerSeg.trackSource === 'OSM' && lowerSeg.trackCount >= 3 && Math.abs(lx - dx) < 16
+                            ? '#7dd3fc'
+                            : lowerCol;
+                        return (
+                          <path
+                            key={`lt-${s.stationCode}-${pi}`}
+                            d={
+                              isStraight
+                                ? `M ${lx} ${loopBotY} L ${dx} ${lowerThroatY}`
+                                : `M ${lx} ${loopBotY} C ${lx} ${midY}, ${dx} ${midY}, ${dx} ${lowerThroatY}`
+                            }
+                            fill="none"
+                            stroke={strokeCol}
+                            strokeWidth="2.0"
+                            strokeLinecap="round"
+                          />
+                        );
+                      })}
+
+                      {/* Platform sleepers + straight continuous platform rails (loopTopY .. loopBotY) */}
+                      {loopXs.map((lx, li) => (
+                        <g key={`${s.stationCode}-lp-${li}`}>
+                          {buildSleeperYs(loopTopY, loopBotY, 8).map((sy) => (
+                            <line
+                              key={`lsl-${li}-${sy}`}
+                              x1={lx - 2.9}
+                              y1={sy}
+                              x2={lx + 2.9}
+                              y2={sy}
+                              stroke="#334155"
+                              strokeWidth="1.05"
+                              opacity="0.58"
+                            />
+                          ))}
+                          <line
+                            x1={lx}
+                            y1={loopTopY}
+                            x2={lx}
+                            y2={loopBotY}
+                            stroke={s.isCurrentLocation ? '#a5b4fc' : '#7b91ab'}
+                            strokeWidth="2.0"
+                            strokeLinecap="round"
+                          />
+                        </g>
+                      ))}
 
                       {/* Station center marker */}
-                      {s.isCurrentLocation && (
-                        <circle cx={CENTER_X} cy={y} r="11" fill="#6366f1" opacity="0.25" />
-                      )}
+                      {s.isCurrentLocation && <circle cx={CENTER_X} cy={y} r="11" fill="#6366f1" opacity="0.28" />}
                       <circle
                         cx={CENTER_X}
                         cy={y}
-                        r={s.isCurrentTrainHalt ? 6.5 : 4.5}
+                        r={s.isCurrentTrainHalt ? 6.2 : 4.4}
                         fill="#0f172a"
-                        stroke={s.isCurrentLocation ? '#a5b4fc' : s.isCurrentTrainHalt ? '#cbd5e1' : '#64748b'}
-                        strokeWidth={s.isCurrentLocation ? 2.5 : 2}
+                        stroke={s.isCurrentLocation ? '#a5b4fc' : s.isCurrentTrainHalt ? '#cbd5e1' : '#94a3b8'}
+                        strokeWidth={s.isCurrentLocation ? 2.4 : 2}
                       />
                       <circle
                         cx={CENTER_X}
                         cy={y}
-                        r={s.isCurrentTrainHalt ? 2.2 : 1.5}
+                        r={s.isCurrentTrainHalt ? 2.1 : 1.5}
                         fill={s.isCurrentLocation ? '#c7d2fe' : '#e2e8f0'}
                       />
                     </g>
                   );
                 })}
 
-                {/* Distance labels between consecutive stations */}
-                {segKms.map((km, i) => {
-                  if (km <= 0) return null;
-                  const midY = (stationYs[i] + stationYs[i + 1]) / 2;
-                  return (
-                    <g key={`km-${i}`}>
-                      <rect
-                        x={CENTER_X - 18}
-                        y={midY - 7}
-                        width="36"
-                        height="13"
-                        rx="3"
-                        fill="#020617"
-                        opacity="0.82"
-                      />
-                      <text
-                        x={CENTER_X}
-                        y={midY + 2}
-                        textAnchor="middle"
-                        fill="#94a3b8"
-                        fontSize="7.5"
-                        fontWeight="600"
-                        fontFamily="ui-monospace, monospace"
-                      >
-                        {km >= 10 ? `${Math.round(km)}km` : `${km.toFixed(1)}km`}
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {/* Train connector lines + directional arrows */}
-                {positionedTrains.map(({ train: t, trackY, cardY, pinX, pillShiftY }) => {
+                {/* Connector lines, rail-snapped directional arrows & collision-free pills */}
+                {positionedTrains.map(({ train: t, trackY, cardY, pinX, pillTopY }) => {
                   const isCurrent = t.relation === 'CURRENT';
                   const isOpp = t.directionSign < 0;
                   const fill = isCurrent ? '#818cf8' : isOpp ? '#f43f5e' : '#38bdf8';
-                  const pillTopY = isOpp ? trackY + 9 + pillShiftY : trackY - 21 + pillShiftY;
 
                   return (
                     <g key={`pin-${t.trainNumber}`}>
-                      {/* Dashed connector from left card to track pin */}
                       <line
                         x1={-4}
                         y1={cardY}
-                        x2={pinX - (isCurrent ? 9 : 7)}
+                        x2={pinX - (isCurrent ? 8 : 6.5)}
                         y2={trackY}
                         stroke={fill}
                         strokeWidth="1"
                         strokeDasharray="3 2"
                         opacity="0.55"
                       />
-                      {/* Directional triangle pin */}
                       {isOpp ? (
                         <polygon
-                          points={`${pinX},${trackY + 8} ${pinX - 6.5},${trackY - 5} ${pinX + 6.5},${trackY - 5}`}
+                          points={`${pinX},${trackY + 8} ${pinX - 6.2},${trackY - 4.5} ${pinX + 6.2},${trackY - 4.5}`}
                           fill={fill}
                           stroke="#020617"
                           strokeWidth="1.2"
                         />
                       ) : (
                         <polygon
-                          points={`${pinX},${trackY - 8} ${pinX - 6.5},${trackY + 5} ${pinX + 6.5},${trackY + 5}`}
+                          points={`${pinX},${trackY - 8} ${pinX - 6.2},${trackY + 4.5} ${pinX + 6.2},${trackY + 4.5}`}
                           fill={fill}
                           stroke="#020617"
                           strokeWidth="1.2"
                         />
                       )}
-                      {/* Mini train number pill */}
                       <rect
                         x={pinX - 18}
                         y={pillTopY}
@@ -676,7 +813,7 @@ export default function TrainCorridorNearView({
                         fill={isCurrent ? '#312e81' : '#020617'}
                         stroke={fill}
                         strokeWidth="0.9"
-                        opacity="0.95"
+                        opacity="0.97"
                       />
                       <text
                         x={pinX}
@@ -695,10 +832,10 @@ export default function TrainCorridorNearView({
               </svg>
             </div>
 
-            {/* Right column: station names, codes & verified/auto-expanded PF count badges */}
-            <div className="absolute right-2 sm:right-4 top-0 bottom-0 left-[306px] sm:left-[396px] z-10">
+            {/* Right column: station labels */}
+            <div className="absolute right-2 sm:right-4 top-0 bottom-0 left-[320px] sm:left-[414px] z-10">
               {stations.map((s, idx) => {
-                const y = yForPos(idx);
+                const y = stationYs[idx];
                 const t12 = format12h(s.actualOrExpectedTime || s.scheduledArrival || s.scheduledDeparture);
                 return (
                   <div
@@ -706,18 +843,16 @@ export default function TrainCorridorNearView({
                     className="absolute left-0 right-0 -translate-y-1/2 pr-1"
                     style={{ top: y }}
                   >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`text-[11px] sm:text-sm font-bold leading-tight truncate ${
-                          s.isCurrentLocation
-                            ? 'text-indigo-200'
-                            : s.isCurrentTrainHalt
-                            ? 'text-slate-100'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        {s.stationName}
-                      </span>
+                    <div
+                      className={`text-[11px] sm:text-sm font-bold leading-tight truncate ${
+                        s.isCurrentLocation
+                          ? 'text-indigo-200'
+                          : s.isCurrentTrainHalt
+                          ? 'text-slate-100'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      {s.stationName}
                     </div>
                     <div className="flex flex-wrap items-center gap-1 mt-0.5">
                       <span className="text-[10px] font-mono text-slate-500">{s.stationCode}</span>
@@ -739,9 +874,7 @@ export default function TrainCorridorNearView({
                           PF {s.assignedPlatformForCurrent}
                         </span>
                       )}
-                      {t12 && (
-                        <span className="text-[9px] text-slate-500">{t12}</span>
-                      )}
+                      {t12 && <span className="text-[9px] text-slate-500">{t12}</span>}
                     </div>
                     {s.isCurrentLocation && (
                       <div className="text-[9px] font-extrabold tracking-wider text-indigo-400 uppercase mt-0.5">
