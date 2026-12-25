@@ -317,9 +317,11 @@ export default function RailAiWidget() {
       : textToSend;
 
     try {
+      const journeyDateParam = new URLSearchParams(location.search).get('journeyDate') || undefined;
       const response: any = await api.post('/api/v1/railai/chat', {
         prompt: enrichedPrompt,
-        trainNumber: effectiveTrain
+        trainNumber: effectiveTrain,
+        journeyDate: journeyDateParam
       });
 
       if (response && response.success && response.data) {
