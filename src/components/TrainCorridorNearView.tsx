@@ -565,11 +565,11 @@ export default function TrainCorridorNearView({
       ) : (
         <div className="overflow-x-auto">
           <div
-            className="relative mx-auto min-w-[468px] sm:min-w-0 max-w-[820px] px-2 sm:px-4"
+            className="relative mx-auto min-w-[358px] sm:min-w-0 max-w-[820px] px-1.5 sm:px-4"
             style={{ height: effectiveHeight }}
           >
             {/* Left column: clickable train cards */}
-            <div className="absolute left-2 sm:left-4 top-0 bottom-0 w-[162px] sm:w-[248px] z-20">
+            <div className="absolute left-1.5 sm:left-4 top-0 bottom-0 w-[148px] sm:w-[248px] z-20">
               {positionedTrains.map(({ train: t, cardY }) => {
                 const isCurrent = t.relation === 'CURRENT';
                 const rel = relationBadge(t.relation);
@@ -631,10 +631,13 @@ export default function TrainCorridorNearView({
 
             {/* Center SVG schematic: true 1/2/3/4 per-segment rails + station loops + rail-snapped pins */}
             <div
-              className="absolute top-0 bottom-0 left-[170px] sm:left-[262px] z-10 pointer-events-none"
-              style={{ width: SVG_WIDTH }}
+              className="absolute top-0 bottom-0 left-[156px] sm:left-[262px] w-[114px] sm:w-[152px] z-10 pointer-events-none"
             >
-              <svg width={SVG_WIDTH} height={effectiveHeight} className="block overflow-visible">
+              <svg
+                viewBox={`0 0 ${SVG_WIDTH} ${effectiveHeight}`}
+                preserveAspectRatio="xMidYMin meet"
+                className="w-full h-full block overflow-visible"
+              >
                 {/* 1. Continuous open-section rails (strictly between turnout throats yTop+46 .. yBot-46) */}
                 {segments.map((seg, i) => {
                   const yBot = stationYs[i];       // lower station on screen
@@ -880,7 +883,7 @@ export default function TrainCorridorNearView({
             </div>
 
             {/* Right column: station labels */}
-            <div className="absolute right-2 sm:right-4 top-0 bottom-0 left-[320px] sm:left-[414px] z-10">
+            <div className="absolute right-1.5 sm:right-4 top-0 bottom-0 left-[274px] sm:left-[414px] z-10">
               {stations.map((s, idx) => {
                 const y = stationYs[idx];
                 const t12 = format12h(s.actualOrExpectedTime || s.scheduledArrival || s.scheduledDeparture);

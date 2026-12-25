@@ -400,7 +400,7 @@ export default function RailAiWidget() {
 
   return (
     <div
-      className={`fixed right-3 sm:right-6 ${isOpen ? 'z-50' : 'z-40'} flex flex-col items-end transition-all duration-200 ${
+      className={`fixed right-2 sm:right-6 ${isOpen ? 'z-50' : 'z-40'} flex flex-col items-end transition-all duration-200 ${
         isTrainPage
           ? trainBottomPositionClass
           : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
@@ -410,9 +410,9 @@ export default function RailAiWidget() {
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
-          className="bg-indigo-600 hover:bg-indigo-500 text-white p-3.5 rounded-full shadow-2xl hover:shadow-indigo-500/20 hover:scale-105 transition-all cursor-pointer flex items-center justify-center border border-indigo-500/40 relative group"
+          className="bg-indigo-600 hover:bg-indigo-500 text-white p-2.5 sm:p-3.5 rounded-full shadow-2xl hover:shadow-indigo-500/20 hover:scale-105 transition-all cursor-pointer flex items-center justify-center border border-indigo-500/40 relative group"
         >
-          <Brain className="h-6 w-6" />
+          <Brain className="h-5 w-5 sm:h-6 sm:w-6" />
           <span className="absolute -top-1 -right-1 flex h-3 w-3">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
             <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>

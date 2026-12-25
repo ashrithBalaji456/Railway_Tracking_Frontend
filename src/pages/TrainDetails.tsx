@@ -3855,8 +3855,10 @@ export default function TrainDetails() {
               <span className="bg-slate-950 px-2 py-0.5 rounded border border-slate-800">{train.trainType}</span>
               <span>•</span>
               <span>Category: {train.category}</span>
-              <span>•</span>
-              {renderRunningDaysList(train.runningDays)}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="hidden sm:inline">•</span>
+                {renderRunningDaysList(train.runningDays)}
+              </span>
             </div>
           </div>
 
@@ -4069,45 +4071,45 @@ export default function TrainDetails() {
             </div>
 
             {/* DURATION */}
-            <div className="bg-[#131929]/90 border border-slate-800/80 rounded-xl p-3 flex flex-col justify-between">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="truncate">DURATION</span>
+            <div className="bg-[#131929]/90 border border-slate-800/80 rounded-xl p-2.5 sm:p-3 flex flex-col justify-between">
+              <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-normal sm:tracking-wider">
+                <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 shrink-0" />
+                <span className="whitespace-nowrap">DURATION</span>
               </div>
-              <div className="text-sm sm:text-base font-extrabold text-slate-100 mt-1 truncate">
+              <div className="text-sm sm:text-base font-extrabold text-slate-100 mt-1 whitespace-nowrap">
                 {totalDurationFormatted}
               </div>
             </div>
 
             {/* HALTS */}
-            <div className="bg-[#131929]/90 border border-slate-800/80 rounded-xl p-3 flex flex-col justify-between">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="truncate">HALTS</span>
+            <div className="bg-[#131929]/90 border border-slate-800/80 rounded-xl p-2.5 sm:p-3 flex flex-col justify-between">
+              <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-normal sm:tracking-wider">
+                <MapPin className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 shrink-0" />
+                <span className="whitespace-nowrap">HALTS</span>
               </div>
-              <div className="text-sm sm:text-base font-extrabold text-slate-100 mt-1 truncate">
+              <div className="text-sm sm:text-base font-extrabold text-slate-100 mt-1 whitespace-nowrap">
                 {totalHalts}
               </div>
             </div>
 
             {/* AVG SPEED */}
-            <div className="bg-[#131929]/90 border border-slate-800/80 rounded-xl p-3 flex flex-col justify-between">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                <Gauge className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="truncate">AVG SPEED</span>
+            <div className="bg-[#131929]/90 border border-slate-800/80 rounded-xl p-2.5 sm:p-3 flex flex-col justify-between">
+              <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-normal sm:tracking-wider">
+                <Gauge className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 shrink-0" />
+                <span className="whitespace-nowrap">AVG</span>
               </div>
-              <div className="text-sm sm:text-base font-extrabold text-slate-100 mt-1 truncate">
+              <div className="text-sm sm:text-base font-extrabold text-slate-100 mt-1 whitespace-nowrap">
                 {avgSpeedFormatted}
               </div>
             </div>
 
             {/* MAX SPEED */}
-            <div className="bg-[#131929]/90 border border-slate-800/80 rounded-xl p-3 flex flex-col justify-between">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                <Zap className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="truncate">MAX SPEED</span>
+            <div className="bg-[#131929]/90 border border-slate-800/80 rounded-xl p-2.5 sm:p-3 flex flex-col justify-between">
+              <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-normal sm:tracking-wider">
+                <Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 shrink-0" />
+                <span className="whitespace-nowrap">MAX</span>
               </div>
-              <div className="text-sm sm:text-base font-extrabold text-slate-100 mt-1 truncate">
+              <div className="text-sm sm:text-base font-extrabold text-slate-100 mt-1 whitespace-nowrap">
                 {maxSpeedFormatted}
               </div>
             </div>

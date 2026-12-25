@@ -1632,9 +1632,9 @@ export default function StationExplorer() {
 
                               {/* Row 2: Route, Running Days & Multi-Day Origin Date */}
                               <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-slate-400 mt-1">
-                                <span className="font-medium text-slate-300 truncate max-w-[140px] sm:max-w-none">{formatEndpointLabel(t.source)}</span>
+                                <span className="font-medium text-slate-300 break-words leading-snug">{formatEndpointLabel(t.source)}</span>
                                 <ArrowRight className="h-3 w-3 text-slate-600 shrink-0" />
-                                <span className="font-medium text-slate-300 truncate max-w-[140px] sm:max-w-none">{formatEndpointLabel(t.destination)}</span>
+                                <span className="font-medium text-slate-300 break-words leading-snug">{formatEndpointLabel(t.destination)}</span>
                                 {runDaysText && (
                                   <>
                                     <span className="text-slate-600">•</span>
