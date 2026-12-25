@@ -7,7 +7,7 @@ import FoodOnTrackModal from '../components/FoodOnTrackModal';
 import TrainRouteMiniMap from '../components/TrainRouteMiniMap';
 import CoachLayout3D, { type CoachCompositionData } from '../components/CoachLayout3D';
 import RakeTypeBadge from '../components/RakeTypeBadge';
-import TrainCorridorNearView from '../components/TrainCorridorNearView';
+import TrainCorridorNearView, { type CorridorInactiveReason } from '../components/TrainCorridorNearView';
 import api, {
   getTrainCoaches,
   getTrainCoachesAtStation,
@@ -4821,13 +4821,29 @@ export default function TrainDetails() {
       {detailTab === 'NEAR' && (trainNumber || train?.trainNumber) && (() => {
         const rs = String(liveStatus?.runStatus || liveStatus?.status || '').trim().toLowerCase();
         const routeStops = route?.stations || [];
-        const lastStop = routeStops.length >= 2 ? routeStops[routeStops.length - 1] : null;
-        const lastCode = String(lastStop?.stationCode || '').trim().toUpperCase();
-        const lastLiveStop = lastCode && Array.isArray(liveStatus?.stations)
-          ? liveStatus.stations.find((ls: any) => String(ls?.stationCode || '').trim().toUpperCase() === lastCode)
+        const skippedSet = new Set<string>(
+          Array.isArray(liveStatus?.skippedStations)
+            ? liveStatus.skippedStations.map((c: any) => String(c || '').trim().toUpperCase())
+            : []
+        );
+        const origLastStop = routeStops.length >= 2 ? routeStops[routeStops.length - 1] : null;
+        const effectiveDestCode = String(
+          originPreDepartureState.destCode || origLastStop?.stationCode || ''
+        ).trim().toUpperCase();
+        const effectiveDestName =
+          originPreDepartureState.destName || origLastStop?.stationName || train?.destinationStation || '';
+        const destStopObj = routeStops.find(
+          (st: any) => String(st?.stationCode || '').trim().toUpperCase() === effectiveDestCode
+        ) || origLastStop;
+        const destLiveStop = effectiveDestCode && Array.isArray(liveStatus?.stations)
+          ? liveStatus.stations.find((ls: any) => String(ls?.stationCode || '').trim().toUpperCase() === effectiveDestCode)
           : null;
-        const isCancelledRun = Boolean(liveStatus?.isCancelled) || (rs.includes('cancel') && !rs.includes('partial'));
-        const lastStopStatus = String(lastLiveStop?.status || '').trim().toLowerCase();
+        const destStopStatus = String(destLiveStop?.status || '').trim().toLowerCase();
+
+        const isCancelledRun =
+          Boolean(liveStatus?.isCancelled) &&
+          (!skippedSet.size || (routeStops.length > 0 && skippedSet.size >= routeStops.length)) ||
+          (rs.includes('cancel') && !rs.includes('partial'));
         const isCompletedRun =
           rs === 'completed' ||
           rs === 'reached' ||
@@ -4836,22 +4852,73 @@ export default function TrainDetails() {
           rs === 'terminated' ||
           rs === 'finished' ||
           Boolean(
-            lastLiveStop &&
-            !lastLiveStop.isPredicted &&
-            lastStopStatus !== 'upcoming' &&
-            lastStopStatus !== 'scheduled' &&
-            lastLiveStop.actualArrival &&
-            String(lastLiveStop.actualArrival).trim() !== '' &&
-            lastLiveStop.actualArrival !== '-'
+            destLiveStop &&
+            !destLiveStop.isPredicted &&
+            destStopStatus !== 'upcoming' &&
+            destStopStatus !== 'scheduled' &&
+            destLiveStop.actualArrival &&
+            String(destLiveStop.actualArrival).trim() !== '' &&
+            destLiveStop.actualArrival !== '-'
           );
-        const inactiveReason: 'COMPLETED' | 'CANCELLED' | null = isCancelledRun
-          ? 'CANCELLED'
-          : isCompletedRun
-          ? 'COMPLETED'
-          : null;
-        const destLabel = lastStop?.stationName
-          ? `${lastStop.stationName}${lastCode ? ` (${lastCode})` : ''}`
-          : (train?.destinationStation || undefined);
+
+        const currCodeUpper = String(liveStatus?.currentStationCode || '').trim().toUpperCase();
+        const onRegularUnsubset = !currCodeUpper || currCodeUpper === '-' || routeStops.some((st: any) => {
+          const c = String(st?.stationCode || '').trim().toUpperCase();
+          return c === currCodeUpper && !skippedSet.has(c) && !divertedRouteInfo?.skippedCodeSet?.has(c);
+        });
+        const isCurrentlyDivertedOffRoute =
+          Boolean(divertedRouteInfo?.isDiverted) &&
+          Boolean(
+            diversionLiveState.hasActiveDivertedCorridorStop ||
+            diversionLiveState.isPinnedAtDiversionStart ||
+            !onRegularUnsubset
+          );
+
+        const istTodayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+        const effectiveStartDate = String(liveStatus?.startDate || selectedJourneyDate || '').slice(0, 10);
+        const isFutureStartDate = /^\d{4}-\d{2}-\d{2}$/.test(effectiveStartDate) && effectiveStartDate > istTodayIso;
+        const depTime12 = originPreDepartureState.originDepTimeStr ? format12Hour(originPreDepartureState.originDepTimeStr) : '';
+        const originText = originPreDepartureState.originName
+          ? `${originPreDepartureState.originName}${originPreDepartureState.originCode ? ` (${originPreDepartureState.originCode})` : ''}`
+          : (train?.sourceStation || 'origin');
+        const destLabel = effectiveDestName
+          ? `${effectiveDestName}${effectiveDestCode ? ` (${effectiveDestCode})` : ''}`
+          : (destStopObj?.stationName || undefined);
+
+        let inactiveReason: CorridorInactiveReason | null = null;
+        let inactiveDetail: string | null = null;
+
+        if (isCancelledRun) {
+          inactiveReason = 'CANCELLED';
+        } else if (isCompletedRun) {
+          inactiveReason = 'COMPLETED';
+          if (originPreDepartureState.isDestShortTerminated && destLabel) {
+            inactiveDetail = `Partially cancelled — journey terminated at ${destLabel}`;
+          }
+        } else if (isCurrentlyDivertedOffRoute && divertedRouteInfo) {
+          inactiveReason = 'DIVERTED';
+          inactiveDetail = `Train is diverted between ${divertedRouteInfo.fromLabel} and ${divertedRouteInfo.toLabel}`;
+        } else if (isFutureStartDate) {
+          const prettyDate = new Date(`${effectiveStartDate}T00:00:00+05:30`).toLocaleDateString('en-IN', {
+            day: 'numeric',
+            month: 'short',
+            timeZone: 'Asia/Kolkata',
+          });
+          inactiveReason = 'FUTURE_DATE';
+          inactiveDetail = `Starts on ${prettyDate}${depTime12 ? ` at ${depTime12}` : ''} from ${originText}`;
+        } else if (originPreDepartureState.isYetToStart) {
+          if (originPreDepartureState.isOriginShortOriginated) {
+            inactiveReason = 'SHORT_ORIGIN_WAITING';
+            inactiveDetail = `Partially cancelled before ${originText} — starts${depTime12 ? ` at ${depTime12}` : ''}`;
+          } else if (liveStatus?.isRescheduled) {
+            inactiveReason = 'RESCHEDULED_WAITING';
+            inactiveDetail = `Rescheduled — now expected to depart ${originText}${depTime12 ? ` at ${depTime12}` : ''}`;
+          } else {
+            inactiveReason = 'NOT_STARTED';
+            inactiveDetail = `Has not departed ${originText} yet${depTime12 ? ` (scheduled ${depTime12})` : ''}`;
+          }
+        }
+
         return (
           <TrainCorridorNearView
             trainNumber={trainNumber || train?.trainNumber || ''}
@@ -4859,6 +4926,7 @@ export default function TrainDetails() {
             journeyDate={selectedJourneyDate || undefined}
             inactiveReason={inactiveReason}
             destinationLabel={destLabel}
+            inactiveDetail={inactiveDetail}
           />
         );
       })()}

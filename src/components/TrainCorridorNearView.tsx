@@ -60,12 +60,22 @@ export interface TrainCorridorPayload {
   segments?: CorridorSegment[];
 }
 
+export type CorridorInactiveReason =
+  | 'COMPLETED'
+  | 'CANCELLED'
+  | 'NOT_STARTED'
+  | 'FUTURE_DATE'
+  | 'RESCHEDULED_WAITING'
+  | 'SHORT_ORIGIN_WAITING'
+  | 'DIVERTED';
+
 interface TrainCorridorNearViewProps {
   trainNumber: string;
   centerStationCode?: string | null;
   journeyDate?: string;
-  inactiveReason?: 'COMPLETED' | 'CANCELLED' | null;
+  inactiveReason?: CorridorInactiveReason | null;
   destinationLabel?: string | null;
+  inactiveDetail?: string | null;
 }
 
 const TOP_PAD = 66;
@@ -208,6 +218,7 @@ export default function TrainCorridorNearView({
   journeyDate,
   inactiveReason = null,
   destinationLabel,
+  inactiveDetail = null,
 }: TrainCorridorNearViewProps) {
   const navigate = useNavigate();
   const [data, setData] = useState<TrainCorridorPayload | null>(null);
@@ -481,17 +492,51 @@ export default function TrainCorridorNearView({
 
   if (inactiveReason) {
     const destText = destinationLabel || 'its destination';
+    let title = `This rake has already reached ${destText}`;
+    let subtitle =
+      "Near / Crossings is only available for active or running trains, so past or completed rakes aren't shown next to current live traffic.";
+    let accentCls = 'text-slate-100';
+    let iconCls = 'text-slate-400';
+
+    if (inactiveReason === 'CANCELLED') {
+      title = 'This train run is cancelled';
+      subtitle = 'Near / Crossings is only shown for active or scheduled running trains.';
+      accentCls = 'text-rose-200';
+      iconCls = 'text-rose-400';
+    } else if (inactiveReason === 'FUTURE_DATE') {
+      title = inactiveDetail || 'This rake starts on a future date';
+      subtitle = 'Near / Crossings activates automatically 15 min before departure on its journey day.';
+      accentCls = 'text-sky-200';
+      iconCls = 'text-sky-400';
+    } else if (inactiveReason === 'RESCHEDULED_WAITING') {
+      title = inactiveDetail || 'Rescheduled — waiting to depart from origin';
+      subtitle = 'Near / Crossings activates automatically 15 min before its revised departure time.';
+      accentCls = 'text-amber-200';
+      iconCls = 'text-amber-400';
+    } else if (inactiveReason === 'SHORT_ORIGIN_WAITING') {
+      title = inactiveDetail || 'Partially cancelled before new starting station';
+      subtitle = 'Near / Crossings activates automatically 15 min before departure from its updated origin.';
+      accentCls = 'text-amber-200';
+      iconCls = 'text-amber-400';
+    } else if (inactiveReason === 'NOT_STARTED') {
+      title = inactiveDetail || 'This train has not started yet';
+      subtitle = 'Near / Crossings activates automatically 15 min before departure from origin.';
+      accentCls = 'text-sky-200';
+      iconCls = 'text-sky-400';
+    } else if (inactiveReason === 'DIVERTED') {
+      title = inactiveDetail || 'Train is currently on a diverted route';
+      subtitle = 'Near / Crossings resumes automatically once the train rejoins its regular route.';
+      accentCls = 'text-amber-200';
+      iconCls = 'text-amber-400';
+    } else if (inactiveReason === 'COMPLETED' && inactiveDetail) {
+      title = inactiveDetail;
+    }
+
     return (
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center space-y-2.5">
-        <TrainFront className="w-8 h-8 text-slate-500 mx-auto" />
-        <p className="text-sm font-bold text-slate-100">
-          {inactiveReason === 'CANCELLED'
-            ? 'This train run is cancelled'
-            : `This rake has already reached ${destText}`}
-        </p>
-        <p className="text-xs text-slate-400 max-w-md mx-auto">
-          Near / Crossings is only available for active or running trains, so past or completed rakes aren&apos;t shown next to current live traffic.
-        </p>
+        <TrainFront className={`w-8 h-8 mx-auto ${iconCls}`} />
+        <p className={`text-sm font-bold ${accentCls}`}>{title}</p>
+        <p className="text-xs text-slate-400 max-w-md mx-auto">{subtitle}</p>
       </div>
     );
   }
