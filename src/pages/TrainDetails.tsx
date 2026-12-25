@@ -3263,14 +3263,24 @@ export default function TrainDetails() {
       ? liveList.find((x: any) => x.stationCode?.toUpperCase() === bubbleStationCode)
       : null;
     const curBubbleStatusStr = String(curBubbleLive?.status || '').toLowerCase();
+    const rawLocInfo = String(liveStatus.lastLocationInfo || '');
+    const normalizedLocInfo = rawLocInfo
+      .replace(/^departed\s+at\s+/i, 'Departed from ')
+      .replace(/^at[-_\s]?station\s+at\s+/i, 'At ')
+      .trim();
+    const locInfoLower = normalizedLocInfo.toLowerCase();
+    const locSaysDeparted = locInfoLower.includes('depart') || locInfoLower.includes('between') || locInfoLower.includes('passed') || locInfoLower.includes('crossed');
     const isAtCurrentBubbleStation = Boolean(
       !onboardGpsActive &&
       bubbleStationCode &&
+      !curBubbleStatusStr.includes('depart') &&
+      curBubbleStatusStr !== 'passed' &&
+      !locSaysDeparted &&
       (
         curBubbleStatusStr.includes('at-station') ||
         curBubbleStatusStr.includes('at_station') ||
         curBubbleStatusStr === 'arrived' ||
-        (String(liveStatus.lastLocationInfo || '').toLowerCase().includes('at ') &&
+        (/^(at|located at)\b/i.test(normalizedLocInfo) &&
           originPreDepartureState.effectiveLiveSpeed <= 2)
       )
     );
@@ -3286,11 +3296,11 @@ export default function TrainDetails() {
           ? `At ${curBubbleName}`
           : (kmToNextStop != null && nextStopName)
             ? `${kmToNextStop} km to ${nextStopName}`
-            : translateName(liveStatus.lastLocationInfo, language) || 'Live Tracking Active';
+            : translateName(normalizedLocInfo, language) || 'Live Tracking Active';
 
     const expandedHeadline = showYetToStart
       ? `Yet to start from ${originName} • Dep ${originTimeStr}`
-      : (translateName(liveStatus.lastLocationInfo, language) || collapsedHeadline);
+      : (translateName(normalizedLocInfo, language) || collapsedHeadline);
 
     const effectiveCoveredKm = showYetToStart ? 0 : safeCoveredKm;
     const effectiveLeftKm = showYetToStart && totalKm > 0 ? Math.round(totalKm) : leftKm;
@@ -3594,13 +3604,39 @@ export default function TrainDetails() {
       return isNaN(hh) || isNaN(mm) ? null : hh * 60 + mm;
     };
 
-    const depStr = liveCur?.actualDeparture || liveCur?.expectedDeparture || curStop?.departureTime;
+    // Derive effective departure time: actualDeparture -> expectedDeparture -> actualArrival + halt -> scheduled departure
+    let depStr: string | null | undefined = liveCur?.actualDeparture || liveCur?.expectedDeparture;
+    if (!depStr && liveCur?.actualArrival && String(liveCur.actualArrival).includes('T')) {
+      const arrMs = Date.parse(liveCur.actualArrival);
+      if (!isNaN(arrMs)) {
+        const haltMins = Math.max(0, Number(curStop?.haltMinutes ?? 2) || 2);
+        depStr = new Date(arrMs + haltMins * 60000).toISOString();
+      }
+    }
+    if (!depStr) {
+      depStr = curStop?.departureTime;
+    }
     const arrStr = liveNext?.expectedArrival || liveNext?.actualArrival || nextStop?.arrivalTime || liveNext?.expectedDeparture || nextStop?.departureTime;
 
-    // Exact ISO timestamp elapsed check when full dates are available
-    if (depStr && arrStr && String(depStr).includes('T') && String(arrStr).includes('T')) {
+    // Exact ISO timestamp elapsed check when full dates are available (adjusting scheduled arr by overall delay if needed)
+    if (depStr && arrStr && String(depStr).includes('T')) {
       const depMs = Date.parse(depStr);
-      const arrMs = Date.parse(arrStr);
+      let arrMs = NaN;
+      if (String(arrStr).includes('T')) {
+        arrMs = Date.parse(arrStr);
+      } else {
+        const aMins = parseClockMins(arrStr);
+        if (aMins != null && !isNaN(depMs)) {
+          const delayMins = Math.max(0, Number(liveStatus?.delayMinutes ?? 0) || 0);
+          const depParts = getIstClockParts(new Date(depMs));
+          const depClockMins = depParts.hours * 60 + depParts.minutes;
+          let delta = (aMins + delayMins - depClockMins) % 1440;
+          if (delta < 0) delta += 1440;
+          if (delta >= 2 && delta <= 1440) {
+            arrMs = depMs + delta * 60000;
+          }
+        }
+      }
       if (!isNaN(depMs) && !isNaN(arrMs) && arrMs > depMs) {
         return Math.min(0.94, Math.max(0.06, (Date.now() - depMs) / (arrMs - depMs)));
       }
@@ -4600,11 +4636,15 @@ export default function TrainDetails() {
                     return `Yet to start from ${activeName}${activeCode ? ` (${activeCode})` : ''}`;
                   }
 
-                  // 1. If live location info exists and describes current position (e.g. "at-station at Chennai Beach"), prioritize it!
+                  // 1. If live location info exists and describes current position, normalize grammar (e.g. "departed at" -> "Departed from")
                   if (liveStatus.lastLocationInfo && 
                       !liveStatus.lastLocationInfo.toLowerCase().includes('yet to start') &&
                       !liveStatus.lastLocationInfo.toLowerCase().includes('not started')) {
-                    return translateName(liveStatus.lastLocationInfo, language);
+                    const cleanLoc = String(liveStatus.lastLocationInfo)
+                      .replace(/^departed\s+at\s+/i, 'Departed from ')
+                      .replace(/^at[-_\s]?station\s+at\s+/i, 'At ')
+                      .trim();
+                    return translateName(cleanLoc, language);
                   }
 
                   // 2. Map from currentStationCode if available and NOT cancelled
@@ -5272,14 +5312,22 @@ export default function TrainDetails() {
                       (expandedBlocks[nextTimelineItem.id] !== undefined
                         ? expandedBlocks[nextTimelineItem.id]
                         : nextPassBlockIsInTrain);
-                    const isApiZeroSpeedFreshDep = Boolean(
-                      !onboardGpsActive &&
-                      isTrainHere &&
-                      originPreDepartureState.effectiveLiveSpeed === 0 &&
-                      (!liveStop?.actualDeparture || getDepartedWindowInfo(liveStop.actualDeparture, 5).isWithinWindow) &&
-                      !String(liveStatus?.lastLocationInfo || '').toLowerCase().includes('between') &&
-                      !String(liveStatus?.lastLocationInfo || '').toLowerCase().includes('departed from')
-                    );
+                    const isFreshZeroSpeedHold = (() => {
+                      if (onboardGpsActive || !isTrainHere || originPreDepartureState.effectiveLiveSpeed !== 0) return false;
+                      const locLower = String(liveStatus?.lastLocationInfo || '').toLowerCase();
+                      if (locLower.includes('between') || locLower.includes('departed from') || locLower.includes('departed at')) return false;
+                      if (liveStop?.actualDeparture) return getDepartedWindowInfo(liveStop.actualDeparture, 5).isWithinWindow;
+                      if (isStopDeparted && liveStop?.actualArrival && String(liveStop.actualArrival).includes('T')) {
+                        const arrMs = Date.parse(liveStop.actualArrival);
+                        const haltMins = Math.max(0, Number(s?.haltMinutes ?? 2) || 2);
+                        if (!isNaN(arrMs)) return (Date.now() - (arrMs + haltMins * 60000)) <= 5 * 60000;
+                      }
+                      if (isStopDeparted && liveStop?.expectedDeparture) {
+                        return getDepartedWindowInfo(liveStop.expectedDeparture, 5).isWithinWindow;
+                      }
+                      return !isStopDeparted;
+                    })();
+                    const isApiZeroSpeedFreshDep = isFreshZeroSpeedHold;
                     const handoffToCollapsedPassBlock = Boolean(
                       isTrainHere &&
                       isDeparted &&
@@ -5385,7 +5433,7 @@ export default function TrainDetails() {
                             <div className={`h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full ${
                               isStationCancelled ? 'bg-rose-400' : 'bg-sky-400'
                             }`} />
-                            {isTrainHere && (
+                            {isTrainHere && !isDeparted && !handoffToCollapsedPassBlock && (
                               <div className="absolute -inset-2 bg-sky-500/30 rounded-full animate-ping" />
                             )}
                           </div>
@@ -5749,13 +5797,22 @@ export default function TrainDetails() {
                       nextHaltLiveStatus === 'arrived' ||
                       nextHaltLiveStatus.includes('depart')
                     );
-                    const isPrevApiZeroSpeedHold = Boolean(
-                      !onboardGpsActive &&
-                      !nextHaltHasProgress &&
-                      originPreDepartureState.effectiveLiveSpeed === 0 &&
-                      (!prevHaltLive?.actualDeparture || getDepartedWindowInfo(prevHaltLive.actualDeparture, 5).isWithinWindow) &&
-                      !String(liveStatus?.lastLocationInfo || '').toLowerCase().includes('between')
-                    );
+                    const isPrevApiZeroSpeedHold = (() => {
+                      if (onboardGpsActive || nextHaltHasProgress || originPreDepartureState.effectiveLiveSpeed !== 0) return false;
+                      const locLower = String(liveStatus?.lastLocationInfo || '').toLowerCase();
+                      if (locLower.includes('between') || locLower.includes('departed from') || locLower.includes('departed at')) return false;
+                      if (prevHaltLive?.actualDeparture) return getDepartedWindowInfo(prevHaltLive.actualDeparture, 5).isWithinWindow;
+                      const prevDepFlag = prevHaltLiveStatus.includes('depart') || prevHaltLiveStatus === 'passed';
+                      if (prevDepFlag && prevHaltLive?.actualArrival && String(prevHaltLive.actualArrival).includes('T')) {
+                        const arrMs = Date.parse(prevHaltLive.actualArrival);
+                        const haltMins = Math.max(0, Number(prevHaltItem?.haltMinutes ?? 2) || 2);
+                        if (!isNaN(arrMs)) return (Date.now() - (arrMs + haltMins * 60000)) <= 5 * 60000;
+                      }
+                      if (prevDepFlag && prevHaltLive?.expectedDeparture) {
+                        return getDepartedWindowInfo(prevHaltLive.expectedDeparture, 5).isWithinWindow;
+                      }
+                      return !prevDepFlag;
+                    })();
                     const prevHaltIsDeparted = Boolean(
                       showLive &&
                       prevHaltCodeUpper &&
@@ -6031,7 +6088,9 @@ export default function TrainDetails() {
                                       <div className="relative flex items-center justify-center w-full h-full">
                                         <div className="h-4 w-4 rounded-full bg-slate-900 border-2 border-sky-400 z-10 flex items-center justify-center relative shadow-sm shadow-sky-500/40">
                                           <div className="h-2 w-2 bg-sky-400 rounded-full" />
-                                          <div className="absolute -inset-1.5 bg-sky-500/40 rounded-full animate-ping" />
+                                          {(!isPassStopDeparted || isPassAtStation) && (
+                                            <div className="absolute -inset-1.5 bg-sky-500/40 rounded-full animate-ping" />
+                                          )}
                                         </div>
                                         <div
                                           style={{
