@@ -369,7 +369,11 @@ export default function TrainCorridorNearView({
       usedPins.push({ x: item.pinX, y: item.trackY });
     }
 
-    // De-overlap mini train-number pills in 2D (vertical + horizontal lanes) so all 13 stay legible
+    // De-overlap mini train-number pills in 2D (preferring left/center lanes clear of right-side km labels & station names)
+    const kmLabelYs: number[] = [];
+    for (let i = 0; i < stations.length - 1; i++) {
+      kmLabelYs.push((stationYs[i] + stationYs[i + 1]) / 2);
+    }
     const placedPills: Array<{ x: number; y: number }> = [];
     for (const item of raw) {
       const isOpp = item.train.directionSign < 0;
@@ -377,16 +381,21 @@ export default function TrainCorridorNearView({
       const ySteps = isOpp
         ? [0, 14, 28, 42, -30, 56, -44, 70, -58, 84, -72, 98, -86, 112]
         : [0, -14, -28, 30, -42, 44, -56, 58, -70, 72, -84, 86, -98, 100];
-      const xOffsets = [0, 40, -40, 78];
+      const xOffsets = [0, -34, 30, -68, 56];
 
-      let chosenX = Math.max(20, Math.min(SVG_WIDTH - 20, item.pinX));
+      let chosenX = Math.max(20, Math.min(96, item.pinX));
       let chosenY = Math.max(6, basePy);
       let placed = false;
       for (const dy of ySteps) {
         const candY = basePy + dy;
         if (candY < 6 || candY > Math.max(totalHeight - 16, item.trackY + 120)) continue;
+        const nearRightLabel =
+          kmLabelYs.some((ky) => Math.abs(candY + 6 - ky) < 11) ||
+          stationYs.some((sy) => Math.abs(candY + 6 - sy) < 13);
         for (const dx of xOffsets) {
           const candX = Math.max(20, Math.min(SVG_WIDTH - 20, item.pinX + dx));
+          // Keep pills away from the right-shoulder km/station text column (x >= 100)
+          if (nearRightLabel && candX + 18 > 96) continue;
           const hit = placedPills.some((p) => Math.abs(p.x - candX) < 38 && Math.abs(p.y - candY) < 13);
           if (!hit) {
             chosenX = candX;
@@ -398,6 +407,7 @@ export default function TrainCorridorNearView({
         if (placed) break;
       }
       if (!placed) {
+        chosenX = Math.max(20, Math.min(96, item.pinX));
         chosenY = Math.max(6, basePy + (isOpp ? 14 : -14) * placedPills.length);
       }
       item.pillX = chosenX;

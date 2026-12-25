@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useModalBackGesture } from '../utils/modalBackGesture';
-import { formatDurationInHours } from '../utils/liveStatusUtils';
+import { formatDurationInHours, formatClock12hWithDelay } from '../utils/liveStatusUtils';
 import {
   X,
   Utensils,
@@ -61,6 +61,15 @@ export default function FoodOnTrackModal({
   const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useModalBackGesture(isOpen, onClose);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (isOpen) {
@@ -243,7 +252,7 @@ export default function FoodOnTrackModal({
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Safe 10+ Min Halts</span>
+              <span>Safe {formatDurationInHours(10)}+ Halts</span>
             </button>
             <button
               type="button"
@@ -325,7 +334,7 @@ export default function FoodOnTrackModal({
 
                     <span className="text-xs text-slate-400 flex items-center gap-1">
                       <Clock className="w-3 h-3 text-slate-500" />
-                      <span>Arr {stop.arrivalTime}</span>
+                      <span>Arr {formatClock12hWithDelay(stop.arrivalTime, 0)}</span>
                     </span>
 
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-950/80 border border-indigo-700/60 text-indigo-300">

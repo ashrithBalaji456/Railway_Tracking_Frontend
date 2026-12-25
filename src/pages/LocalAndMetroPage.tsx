@@ -33,6 +33,7 @@ import api, {
 } from '../services/api';
 import { searchStationsFast, TOTAL_STATIONS_COUNT } from '../utils/stationSearchHelper';
 import { formatClock12hWithDelay } from '../utils/liveStatusUtils';
+import { getStationDisplayName } from '../utils/stationUtils';
 import { METRO_SYSTEMS, type MetroCitySystem } from '../data/metroSystemsData';
 import {
   findMetroRoutes,
@@ -1363,7 +1364,7 @@ const LocalAndMetroPage: React.FC = () => {
                       </div>
                       {(tr.sourceStation || tr.destinationStation) && (
                         <div className="text-[11px] text-slate-400 mt-0.5">
-                          {tr.sourceStation || '—'} → {tr.destinationStation || '—'}
+                          {getStationDisplayName(tr.sourceStation) || '—'} → {getStationDisplayName(tr.destinationStation) || '—'}
                         </div>
                       )}
                       {tr.disruptionStatus && tr.disruptionMessage && (
@@ -1958,8 +1959,9 @@ const LocalAndMetroPage: React.FC = () => {
 
                           <div className="text-xs text-slate-200">
                             Board at <strong className="text-emerald-300">{leg.boardAt}</strong>
-                            {leg.boardPlatform?.startsWith('Towards ') ? ' — ' : ' on '}
-                            <strong className="text-amber-300">{leg.boardPlatform}</strong>
+                            {leg.boardPlatform?.startsWith('Towards ')
+                              ? <> · <strong className="text-amber-300">{leg.boardPlatform.replace(/\s*—\s*check station board$/i, ' (check station board)')}</strong></>
+                              : <> on <strong className="text-amber-300">{leg.boardPlatform}</strong></>}
                           </div>
                           <div className="text-[11px] text-slate-400">
                             {leg.stopNames.join(' → ')}
