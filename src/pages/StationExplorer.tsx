@@ -287,10 +287,85 @@ export default function StationExplorer() {
     return `Delayed by ${formatDelayInHours(minutes)}`;
   };
 
+  const istDateIso = (offsetDays = 0): string => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    if (offsetDays === 0) return today;
+    const [y, m, d] = today.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + offsetDays)).toISOString().slice(0, 10);
+  };
+
+  const shiftIsoDate = (iso: string, offsetDays: number): string => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + offsetDays)).toISOString().slice(0, 10);
+  };
+
+  const formatShortDayMonth = (iso: string): string => {
+    try {
+      return new Date(`${iso}T00:00:00+05:30`).toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        timeZone: 'Asia/Kolkata',
+      });
+    } catch {
+      return iso;
+    }
+  };
+
+  const weekdayOfIso = (iso: string): string => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return weekdayCodes[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  };
+
+  const getTimetableDisruptionMeta = (t: any) => {
+    if (!t?.disruptionStatus) {
+      return { show: false, badgeDate: null as string | null, note: null as string | null };
+    }
+    const rawStart = String(t.disruptionStartDate || '').trim().slice(0, 10);
+    const originDateIso = /^\d{4}-\d{2}-\d{2}$/.test(rawStart) ? rawStart : null;
+    if (!originDateIso) {
+      const legacyShow = dayFilter === 'ALL_DAYS' || dayFilter === 'TODAY' || selectedDayCode() === getRelativeDayCode(0);
+      return { show: legacyShow, badgeDate: null, note: null };
+    }
+    const refDay = t.scheduledArrival
+      ? (t.arrivalDay || t.departureDay || 1)
+      : (t.departureDay || t.arrivalDay || 1);
+    const dayOffset = refDay > 1 ? refDay - 1 : 0;
+    const stationDateIso = shiftIsoDate(originDateIso, dayOffset);
+    const todayIso = istDateIso(0);
+
+    let show = false;
+    if (dayFilter === 'ALL_DAYS') {
+      show = true;
+    } else if (dayFilter === 'YESTERDAY') {
+      show = stationDateIso === shiftIsoDate(todayIso, -1);
+    } else if (dayFilter === 'TODAY') {
+      show = stationDateIso === todayIso;
+    } else if (dayFilter === 'TOMORROW') {
+      show = stationDateIso === shiftIsoDate(todayIso, 1);
+    } else {
+      const minIso = shiftIsoDate(todayIso, -1);
+      const maxIso = shiftIsoDate(todayIso, 6);
+      show = stationDateIso >= minIso && stationDateIso <= maxIso && weekdayOfIso(stationDateIso) === dayFilter.toLowerCase();
+    }
+
+    const originShort = formatShortDayMonth(originDateIso);
+    const stationShort = formatShortDayMonth(stationDateIso);
+    const rawClock = t.scheduledArrival || t.scheduledDeparture;
+    const time12 = rawClock ? formatClock12hWithDelay(rawClock, 0) : '';
+    const stCode = selectedStation?.stationCode || stationCodeParam?.trim().toUpperCase() || 'station';
+    const note = dayOffset > 0
+      ? `Starts ${originShort} • ${t.isHalt ? 'arrives' : 'passes'} ${stCode} ${stationShort}${time12 ? ` (${time12})` : ''}`
+      : `Effective ${originShort}`;
+    return { show, badgeDate: stationShort, note };
+  };
+
   const dayCode = selectedDayCode();
   const filteredTrains = dayCode
     ? trains.filter((train) => {
-      const offset = train.arrivalDay || 0;
+      const refDay = train.scheduledArrival
+        ? (train.arrivalDay || train.departureDay || 1)
+        : (train.departureDay || train.arrivalDay || 1);
+      const offset = refDay > 1 ? refDay - 1 : 0;
       const originDays = parseRunningDays(train.runningDays);
       const arrivalDays = originDays.map((d) => getShiftedDay(d, offset));
       return arrivalDays.includes(dayCode);
@@ -1233,7 +1308,11 @@ export default function StationExplorer() {
                   </div>
                 ) : filteredTrains.length > 0 ? (
                   <div className="p-2.5 sm:p-4 space-y-3 bg-slate-950/60">
-                    {filteredTrains.map((t, index) => (
+                    {filteredTrains.map((t, index) => {
+                      const disMeta = getTimetableDisruptionMeta(t);
+                      const disUpper = String(t.disruptionStatus || '').toUpperCase();
+                      const isResched = disUpper.includes('RESCHED');
+                      return (
                       <div
                         key={`${t.trainNumber || 'train'}-${index}`}
                         className={`rounded-xl p-3.5 sm:p-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 transition-all shadow-md ring-1 ring-white/[0.04] border ${
@@ -1248,8 +1327,19 @@ export default function StationExplorer() {
                             <span className="font-bold text-indigo-400">{t.trainNumber}</span>
                             <h4 className="font-bold text-slate-100">{t.trainName}</h4>
                             <RakeTypeBadge rakeType={t.rakeType} size="xs" />
-                            {(dayFilter === 'ALL_DAYS' || dayFilter === 'TODAY' || selectedDayCode() === getRelativeDayCode(0)) && (
-                              <DisruptionBadge status={t.disruptionStatus} />
+                            {disMeta.show && (
+                              <>
+                                <DisruptionBadge status={t.disruptionStatus} />
+                                {disMeta.badgeDate && (
+                                  <span className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${
+                                    isResched
+                                      ? 'bg-amber-950/50 text-amber-300 border-amber-500/35'
+                                      : 'bg-rose-950/50 text-rose-300 border-rose-500/35'
+                                  }`}>
+                                    {disMeta.badgeDate}
+                                  </span>
+                                )}
+                              </>
                             )}
                             <span className="text-xs text-slate-550">({t.trainType})</span>
                           </div>
@@ -1276,9 +1366,11 @@ export default function StationExplorer() {
                               ))
                             )}
                           </div>
-                          {(dayFilter === 'ALL_DAYS' || dayFilter === 'TODAY' || selectedDayCode() === getRelativeDayCode(0)) && t.disruptionStatus && t.disruptionMessage && (
-                            <p className="text-[11px] font-medium text-rose-300/90 mt-1 leading-snug">
-                              {formatCleanDisruptionMessage(t.disruptionMessage)}
+                          {disMeta.show && t.disruptionStatus && (t.disruptionMessage || disMeta.note) && (
+                            <p className={`text-[11px] font-medium mt-1 leading-snug ${isResched ? 'text-amber-300/90' : 'text-rose-300/90'}`}>
+                              {disMeta.note ? <span className="font-semibold">{disMeta.note}</span> : null}
+                              {disMeta.note && t.disruptionMessage ? ' — ' : ''}
+                              {t.disruptionMessage ? formatCleanDisruptionMessage(t.disruptionMessage) : ''}
                             </p>
                           )}
                         </div>
@@ -1339,7 +1431,8 @@ export default function StationExplorer() {
                           </div>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="text-center py-16 text-slate-550">
@@ -1494,12 +1587,16 @@ export default function StationExplorer() {
                     {liveData.trains
                       .filter((t: any) => showDepartedOnLive || t.liveStatus !== 'DEPARTED')
                       .map((t: any, idx: number) => {
+                      const disUpper = String(t.disruptionStatus || '').toUpperCase();
+                      const isFullCancelled = disUpper.includes('CANCEL') && !disUpper.includes('PARTIAL');
+                      const showNonCancelDisruption = Boolean(t.disruptionStatus && !isFullCancelled);
                       const isStopping = t.passType === 'STOPPING';
-                      const delayValRaw = t.delayMinutes;
-                      const derivedDiffFromClock =
-                        (t.actualArrival && t.scheduledArrival ? computeClockDiffMins(t.scheduledArrival, t.actualArrival) : null) ??
-                        (t.actualDeparture && t.scheduledDeparture ? computeClockDiffMins(t.scheduledDeparture, t.actualDeparture) : null) ??
-                        (t.expectedArrival && t.scheduledArrival ? computeClockDiffMins(t.scheduledArrival, t.expectedArrival) : null);
+                      const delayValRaw = isFullCancelled ? null : t.delayMinutes;
+                      const derivedDiffFromClock = isFullCancelled
+                        ? null
+                        : (t.actualArrival && t.scheduledArrival ? computeClockDiffMins(t.scheduledArrival, t.actualArrival) : null) ??
+                          (t.actualDeparture && t.scheduledDeparture ? computeClockDiffMins(t.scheduledDeparture, t.actualDeparture) : null) ??
+                          (t.expectedArrival && t.scheduledArrival ? computeClockDiffMins(t.scheduledArrival, t.expectedArrival) : null);
 
                       const nowIstHHmm = new Intl.DateTimeFormat('en-GB', {
                         timeZone: 'Asia/Kolkata',
@@ -1507,15 +1604,16 @@ export default function StationExplorer() {
                         minute: '2-digit',
                         hour12: false,
                       }).format(new Date());
-                      const isAtStationNow = t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED';
+                      const isAtStationNow = !isFullCancelled && (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED');
                       const liveEarlyAtStationDiff =
                         isAtStationNow && !t.actualArrival && t.scheduledArrival && (delayValRaw == null || delayValRaw <= 0)
                           ? computeClockDiffMins(t.scheduledArrival, nowIstHHmm)
                           : null;
                       const arrivedBeforeTimeNoAct = liveEarlyAtStationDiff != null && liveEarlyAtStationDiff < 0 && liveEarlyAtStationDiff >= -120;
 
-                      const delayVal =
-                        delayValRaw != null && delayValRaw !== 0
+                      const delayVal = isFullCancelled
+                        ? null
+                        : delayValRaw != null && delayValRaw !== 0
                           ? delayValRaw
                           : derivedDiffFromClock != null && derivedDiffFromClock !== 0
                             ? derivedDiffFromClock
@@ -1568,30 +1666,31 @@ export default function StationExplorer() {
                         ? null
                         : runDaysParsed.join(', ');
 
-                      const disUpper = String(t.disruptionStatus || '').toUpperCase();
-                      const isFullCancelled = disUpper.includes('CANCEL') && !disUpper.includes('PARTIAL');
-                      const showNonCancelDisruption = Boolean(t.disruptionStatus && !isFullCancelled);
                       const schArr12 = t.scheduledArrival ? formatClock12hWithDelay(t.scheduledArrival, 0) : null;
                       const schDep12 = t.scheduledDeparture ? formatClock12hWithDelay(t.scheduledDeparture, 0) : null;
-                      const effArr12 = t.actualArrival
-                        ? formatClock12hWithDelay(t.actualArrival, 0)
-                        : arrivedBeforeTimeNoAct
-                          ? formatClock12hWithDelay(nowIstHHmm, 0)
-                          : (t.scheduledArrival && delayVal != null && delayVal !== 0
-                              ? formatClock12hWithDelay(t.scheduledArrival, delayVal)
-                              : (t.expectedArrival ? formatClock12hWithDelay(t.expectedArrival, 0) : schArr12));
-                      const effDep12 = t.actualDeparture
-                        ? formatClock12hWithDelay(t.actualDeparture, 0)
-                        : (t.scheduledDeparture && delayVal != null && delayVal !== 0
-                            ? formatClock12hWithDelay(t.scheduledDeparture, delayVal)
-                            : (t.expectedDeparture ? formatClock12hWithDelay(t.expectedDeparture, 0) : schDep12));
+                      const effArr12 = isFullCancelled
+                        ? schArr12
+                        : t.actualArrival
+                          ? formatClock12hWithDelay(t.actualArrival, 0)
+                          : arrivedBeforeTimeNoAct
+                            ? formatClock12hWithDelay(nowIstHHmm, 0)
+                            : (t.scheduledArrival && delayVal != null && delayVal !== 0
+                                ? formatClock12hWithDelay(t.scheduledArrival, delayVal)
+                                : (t.expectedArrival ? formatClock12hWithDelay(t.expectedArrival, 0) : schArr12));
+                      const effDep12 = isFullCancelled
+                        ? schDep12
+                        : t.actualDeparture
+                          ? formatClock12hWithDelay(t.actualDeparture, 0)
+                          : (t.scheduledDeparture && delayVal != null && delayVal !== 0
+                              ? formatClock12hWithDelay(t.scheduledDeparture, delayVal)
+                              : (t.expectedDeparture ? formatClock12hWithDelay(t.expectedDeparture, 0) : schDep12));
 
                       const schPass12 = scheduledPassageTime ? formatClock12hWithDelay(scheduledPassageTime, 0) : '--';
-                      const actPassRaw = t.actualDeparture || t.actualArrival;
-                      const effPass12 = actPassRaw ? formatClock12hWithDelay(actPassRaw, 0) : expPass24;
-                      const isPassHaltedUnexpected = !isStopping && (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED');
-                      const isDeparted = t.liveStatus === 'DEPARTED';
-                      const hasDelayBadge = (delayVal !== null && delayVal !== undefined && t.liveStatus !== 'SCHEDULED') || arrivedBeforeTimeNoAct;
+                      const actPassRaw = isFullCancelled ? null : (t.actualDeparture || t.actualArrival);
+                      const effPass12 = isFullCancelled ? schPass12 : (actPassRaw ? formatClock12hWithDelay(actPassRaw, 0) : expPass24);
+                      const isPassHaltedUnexpected = !isFullCancelled && !isStopping && (t.liveStatus === 'AT_STATION' || t.liveStatus === 'ARRIVED');
+                      const isDeparted = !isFullCancelled && t.liveStatus === 'DEPARTED';
+                      const hasDelayBadge = !isFullCancelled && ((delayVal !== null && delayVal !== undefined && t.liveStatus !== 'SCHEDULED') || arrivedBeforeTimeNoAct);
                       const delayColorCls = getDelayTextColorClass(delayVal);
                       const delayBadgeCls = getDelayBadgeClasses(delayVal);
 
@@ -1696,7 +1795,7 @@ export default function StationExplorer() {
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <span className="text-[11px] font-semibold text-slate-500 w-7">Arr</span>
                                       <span className="text-slate-400 font-medium">{schArr12}</span>
-                                      {(t.actualArrival || arrivedBeforeTimeNoAct || (effArr12 && effArr12 !== schArr12)) && (
+                                      {!isFullCancelled && (t.actualArrival || arrivedBeforeTimeNoAct || (effArr12 && effArr12 !== schArr12)) && (
                                         <>
                                           <span className="text-slate-600">→</span>
                                           <span className={`font-bold ${
@@ -1721,7 +1820,7 @@ export default function StationExplorer() {
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <span className="text-[11px] font-semibold text-slate-500 w-7">Dep</span>
                                       <span className="text-slate-400 font-medium">{schDep12}</span>
-                                      {(t.actualDeparture || (effDep12 && effDep12 !== schDep12)) && (
+                                      {!isFullCancelled && (t.actualDeparture || (effDep12 && effDep12 !== schDep12)) && (
                                         <>
                                           <span className="text-slate-600">→</span>
                                           <span className={`font-bold ${
@@ -1792,7 +1891,7 @@ export default function StationExplorer() {
                                 </button>
                               )}
 
-                              {t.platform && t.platform !== '—' && t.platform.trim() !== '' && (
+                              {!isFullCancelled && t.platform && t.platform !== '—' && t.platform.trim() !== '' && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-700/80 bg-slate-950/90 text-[11px]">
                                   <span className="text-slate-400 font-semibold">PF</span>
                                   <span className="text-slate-100 font-extrabold">{t.platform}</span>

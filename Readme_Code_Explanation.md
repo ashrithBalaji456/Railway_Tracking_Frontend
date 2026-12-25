@@ -4479,6 +4479,11 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Resolved `SIPT`/`WADI` station names via `allStationsMeta.json` fallback in `stationUtils.ts`, standardized uppercase `AM`/`PM` & removed nested `role="button"` in `StationExplorer.tsx`, removed synthetic `55 km/h` / `108 km` distance fallbacks in `TrainsBetweenStations.tsx` and `JourneyPlanner.tsx`, auto-closed opposite `Home.tsx` dropdowns, and hid `BottomNavDock.tsx` on `lg+` desktop (`Disruptions` label, no `LIVE` fallback badge).
   - Preserves `12-hour AM/PM` clocks, `Xh Ym` delays, non-green delay colors, honest `LIVE` vs `EST` tags, and click-to-track navigation.
 
+### 26.30. Overnight Rake-Date Disruption Display & Full-Cancel Row Guard (`StationExplorer.tsx`)
+- Fixed Timetable day-filter offset (`arrivalDay > 1 ? arrivalDay - 1 : 0`, matching `handleOpenLiveTrainFromBoard`).
+- Added `istDateIso`, `shiftIsoDate`, `formatShortDayMonth`, `weekdayOfIso`, and `getTimetableDisruptionMeta(t)` using `disruptionStartDate + dayOffset` in `Asia/Kolkata` so `All Days` displays an explicit date badge + note (`Starts 26 Dec • arrives MCI 27 Dec (12:39 AM)`) while `Today` / `Tomorrow` / weekday pills match strictly against the station arrival date.
+- Guarded Live Board Row 4 (`delayValRaw`, `derivedDiffFromClock`, `isAtStationNow`, `effArr12`/`effDep12`/`effPass12`, `hasDelayBadge`, `platform`) when `isFullCancelled` so stale delays/EXP/PF never appear underneath `CANCELLED`.
+
 
 
 
