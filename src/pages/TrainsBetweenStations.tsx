@@ -94,16 +94,12 @@ export default function TrainsBetweenStations() {
     return formatDurationInHours(mins);
   };
 
-  // Format distance in km
-  const formatDistanceKm = (km?: number | null, durationMinutes?: number) => {
+  // Format real rail distance in km (never synthesize fake 55 km/h or hardcoded 108.1 km)
+  const formatDistanceKm = (km?: number | null, _durationMinutes?: number) => {
     if (km && km > 0) {
       return `${km.toLocaleString('en-IN', { maximumFractionDigits: 1 })} km`;
     }
-    if (durationMinutes && durationMinutes > 0) {
-      const estimated = Math.round((durationMinutes / 60) * 55 * 10) / 10;
-      return `${estimated.toLocaleString('en-IN', { maximumFractionDigits: 1 })} km`;
-    }
-    return '108.1 km';
+    return '';
   };
 
   // Determine train category
@@ -1151,9 +1147,11 @@ export default function TrainsBetweenStations() {
                             <GitFork className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                             <span className="truncate">Via {t.transferStationCode} ({translateName(t.transferStationName || t.transferStationCode, language)})</span>
                           </div>
-                          <span className="text-[10px] font-semibold bg-purple-950/70 text-purple-300 border border-purple-800/40 px-2 py-0.5 rounded shrink-0">
-                            {formatDistanceKm(t.totalDistanceKm, t.totalDurationMinutes)}
-                          </span>
+                          {formatDistanceKm(t.totalDistanceKm, t.totalDurationMinutes) && (
+                            <span className="text-[10px] font-semibold bg-purple-950/70 text-purple-300 border border-purple-800/40 px-2 py-0.5 rounded shrink-0">
+                              {formatDistanceKm(t.totalDistanceKm, t.totalDurationMinutes)}
+                            </span>
+                          )}
                         </div>
 
                         {/* Leg 1 */}
@@ -1361,9 +1359,11 @@ export default function TrainsBetweenStations() {
                             <div className="flex-1 border-t border-slate-600 border-dashed"></div>
                             <div className="w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0"></div>
                           </div>
-                          <span className="text-[10px] sm:text-[11px] text-slate-400 font-medium">
-                            {formatDistanceKm(displayDistance, t.totalDurationMinutes)}
-                          </span>
+                          {formatDistanceKm(displayDistance, t.totalDurationMinutes) && (
+                            <span className="text-[10px] sm:text-[11px] text-slate-400 font-medium">
+                              {formatDistanceKm(displayDistance, t.totalDurationMinutes)}
+                            </span>
+                          )}
                         </div>
 
                         {/* Destination */}

@@ -416,9 +416,11 @@ export default function Home() {
                     onChange={(e) => {
                       setBetweenSourceQuery(e.target.value);
                       setShowBetweenSourceDrop(true);
+                      setShowBetweenDestDrop(false);
                     }}
                     onFocus={() => {
                       setShowBetweenSourceDrop(true);
+                      setShowBetweenDestDrop(false);
                       if (!betweenSourceQuery) setBetweenSourceList(searchStationsFast('', 100));
                     }}
                     placeholder="From Station (e.g. KZJ, Kazipet Jn)"
@@ -491,9 +493,11 @@ export default function Home() {
                     onChange={(e) => {
                       setBetweenDestQuery(e.target.value);
                       setShowBetweenDestDrop(true);
+                      setShowBetweenSourceDrop(false);
                     }}
                     onFocus={() => {
                       setShowBetweenDestDrop(true);
+                      setShowBetweenSourceDrop(false);
                       if (!betweenDestQuery) setBetweenDestList(searchStationsFast('', 100));
                     }}
                     placeholder="To Station (e.g. MCI, Mancherial)"

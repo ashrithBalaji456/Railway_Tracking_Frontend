@@ -32,6 +32,7 @@ import api, {
   getLocalTrainsByStation,
 } from '../services/api';
 import { searchStationsFast, TOTAL_STATIONS_COUNT } from '../utils/stationSearchHelper';
+import { formatClock12hWithDelay } from '../utils/liveStatusUtils';
 import { METRO_SYSTEMS, type MetroCitySystem } from '../data/metroSystemsData';
 import {
   findMetroRoutes,
@@ -1351,7 +1352,7 @@ const LocalAndMetroPage: React.FC = () => {
                                 : 'bg-amber-500/20 text-amber-300'
                             }`}
                           >
-                            <Clock className="w-3 h-3" /> {tr.scheduledTime}
+                            <Clock className="w-3 h-3" /> {formatClock12hWithDelay(tr.scheduledTime, 0)}
                             {isNextNow && ' • NEXT'}
                             {isPast && ' • Departed'}
                           </span>
@@ -1500,7 +1501,7 @@ const LocalAndMetroPage: React.FC = () => {
                           </div>
                           <div className="text-[10px] text-slate-400 mt-1 flex items-center justify-between">
                             <span>{hit.lineName}</span>
-                            <span>~{hit.walkMinutes} min walk</span>
+                            <span>~{formatDurationInHours(hit.walkMinutes)} walk</span>
                           </div>
                         </div>
 
@@ -1836,7 +1837,7 @@ const LocalAndMetroPage: React.FC = () => {
                             {opt.badge}
                           </span>
                           <span className="text-xs font-extrabold text-white">
-                            ~{opt.totalMinutes} min
+                            ~{formatDurationInHours(opt.totalMinutes)}
                           </span>
                         </div>
                         <div className="mt-2 text-xs text-slate-300 font-semibold flex items-center justify-between">
@@ -1859,7 +1860,7 @@ const LocalAndMetroPage: React.FC = () => {
                   <div className="space-y-3 bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
                     <div className="text-xs font-bold text-slate-200 flex flex-wrap items-center justify-between gap-2">
                       <span>
-                        Turn-by-Turn Journey ({activeMetroRoute.badge} • ~{activeMetroRoute.totalMinutes} min)
+                        Turn-by-Turn Journey ({activeMetroRoute.badge} • ~{formatDurationInHours(activeMetroRoute.totalMinutes)})
                       </span>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-emerald-400">Est. Fare ₹{activeMetroRoute.estimatedFareInr}</span>
@@ -1951,12 +1952,13 @@ const LocalAndMetroPage: React.FC = () => {
                               {leg.lineName}
                             </span>
                             <span className="text-[11px] text-slate-300 font-semibold">
-                              {leg.stopsCount} stops • ~{leg.legMinutes} min
+                              {leg.stopsCount} stops • ~{formatDurationInHours(leg.legMinutes)}
                             </span>
                           </div>
 
                           <div className="text-xs text-slate-200">
-                            Board at <strong className="text-emerald-300">{leg.boardAt}</strong> on{' '}
+                            Board at <strong className="text-emerald-300">{leg.boardAt}</strong>
+                            {leg.boardPlatform?.startsWith('Towards ') ? ' — ' : ' on '}
                             <strong className="text-amber-300">{leg.boardPlatform}</strong>
                           </div>
                           <div className="text-[11px] text-slate-400">
@@ -1971,7 +1973,7 @@ const LocalAndMetroPage: React.FC = () => {
                           <div className="p-3 rounded-xl bg-amber-950/35 border border-amber-500/40 text-xs space-y-1">
                             <div className="font-extrabold text-amber-300 flex items-center gap-1.5">
                               <GitMerge className="w-3.5 h-3.5" />
-                              Interchange at {leg.interchangeNext.stationName} (~{leg.interchangeNext.walkMinutes} min walk)
+                              Interchange at {leg.interchangeNext.stationName} (~{formatDurationInHours(leg.interchangeNext.walkMinutes)} walk)
                             </div>
                             <p className="text-amber-100/90 leading-relaxed">
                               {leg.interchangeNext.instruction}

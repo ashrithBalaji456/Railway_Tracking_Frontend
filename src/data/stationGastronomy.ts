@@ -1,4 +1,5 @@
 import allStationsMap from './allStationsMeta.json';
+import { formatDurationInHours } from '../utils/liveStatusUtils';
 
 export interface StationDelicacy {
   stationCodes: string[];
@@ -1158,17 +1159,18 @@ export function getStationGastronomyBadge(stationCode?: string, haltMinutes?: nu
   const delicacy = getStationGastronomy(stationCode);
 
   const halt = haltMinutes || 0;
-  let haltText = halt > 0 ? `${halt} min halt` : 'Halt';
+  const haltFmt = formatDurationInHours(halt);
+  let haltText = halt > 0 ? `${haltFmt} halt` : 'Halt';
   let isSafeHalt = halt >= delicacy.recommendedHaltMin;
 
   let badgeText = `${delicacy.badgeEmoji} ${delicacy.badgeShortText} (${haltText})`;
 
-  // If halt is brief (e.g. 2 min), mark as quick grab
+  // If halt is brief (e.g. 0h 2m), mark as quick grab
   if (halt > 0 && halt < 5) {
-    badgeText = `⚡ ${delicacy.badgeShortText} (${halt} min quick halt)`;
+    badgeText = `⚡ ${delicacy.badgeShortText} (${haltFmt} quick halt)`;
     isSafeHalt = false;
   } else if (halt >= 10) {
-    badgeText = `${delicacy.badgeEmoji} ${delicacy.badgeShortText} (${halt} min - Safe step-out)`;
+    badgeText = `${delicacy.badgeEmoji} ${delicacy.badgeShortText} (${haltFmt} - Safe step-out)`;
     isSafeHalt = true;
   }
 

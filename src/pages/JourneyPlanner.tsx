@@ -360,15 +360,11 @@ export default function JourneyPlanner() {
     return `${hours}h ${m}m`;
   };
 
-  const formatKm = (km?: number | null, fallbackMinutes?: number) => {
+  const formatKm = (km?: number | null, _fallbackMinutes?: number) => {
     if (km && km > 0) {
       return `${km.toLocaleString('en-IN', { maximumFractionDigits: 1 })} km`;
     }
-    if (fallbackMinutes && fallbackMinutes > 0) {
-      const estimated = Math.round((fallbackMinutes / 60) * 55 * 10) / 10;
-      return `${estimated.toLocaleString('en-IN', { maximumFractionDigits: 1 })} km`;
-    }
-    return '108 km';
+    return '';
   };
 
   const parseTimeToMins = (t?: string) => {

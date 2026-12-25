@@ -52,7 +52,7 @@ export default function BottomNavDock() {
   return (
     <nav
       aria-label="Quick Bottom Navigation"
-      className="fixed bottom-0 inset-x-0 md:bottom-3 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 md:w-full md:max-w-lg z-40 bg-slate-900/95 backdrop-blur-xl border-t md:border border-slate-700/80 md:rounded-2xl shadow-2xl shadow-black/80 pb-[env(safe-area-inset-bottom,0px)]"
+      className="lg:hidden fixed bottom-0 inset-x-0 md:bottom-3 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 md:w-full md:max-w-lg z-40 bg-slate-900/95 backdrop-blur-xl border-t md:border border-slate-700/80 md:rounded-2xl shadow-2xl shadow-black/80 pb-[env(safe-area-inset-bottom,0px)]"
     >
       <div className="grid grid-cols-5 items-center h-16 px-2">
         {/* 1. Home */}
@@ -105,11 +105,13 @@ export default function BottomNavDock() {
         >
           <div className="relative">
             <AnimatedAlertsNavIcon active={isDisruptionsActive} />
-            <span className="absolute -top-1 -right-2.5 min-w-[18px] h-4 px-1 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center shadow">
-              {disruptionBadge || 'LIVE'}
-            </span>
+            {disruptionBadge && (
+              <span className="absolute -top-1 -right-2.5 min-w-[18px] h-4 px-1 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center shadow">
+                {disruptionBadge}
+              </span>
+            )}
           </div>
-          <span className="text-[10px] font-semibold tracking-tight">Alerts</span>
+          <span className="text-[10px] font-semibold tracking-tight">Disruptions</span>
         </button>
 
         {/* 5. Account / Favorites */}

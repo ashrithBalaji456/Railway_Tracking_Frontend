@@ -125,15 +125,18 @@ function nearestX(target: number, candidates: number[]): number {
 function format12h(raw?: string | null): string | null {
   if (!raw) return null;
   const s = String(raw).trim();
-  if (/am|pm/i.test(s)) return s.toUpperCase();
-  const m = s.match(/(\d{1,2}):(\d{2})/);
+  const prefixMatch = s.match(/^(Exp\s+|Sch\s+|Act\s+)/i);
+  const prefix = prefixMatch ? `${prefixMatch[1].trim()} ` : '';
+  const body = prefixMatch ? s.slice(prefixMatch[0].length).trim() : s;
+  if (/am|pm/i.test(body)) return `${prefix}${body.toUpperCase()}`;
+  const m = body.match(/(\d{1,2}):(\d{2})/);
   if (!m) return null;
   let h = parseInt(m[1], 10);
   const min = m[2];
   if (Number.isNaN(h) || h < 0 || h > 23) return null;
   const period = h >= 12 ? 'PM' : 'AM';
   h = h % 12 || 12;
-  return `${h}:${min} ${period}`;
+  return `${prefix}${h}:${min} ${period}`;
 }
 
 function categoryPillClass(badge: string): string {
@@ -145,6 +148,9 @@ function categoryPillClass(badge: string): string {
     case 'DUR':
     case 'TEJ':
       return 'bg-indigo-500/20 text-indigo-200 border-indigo-400/40';
+    case 'MMTS':
+    case 'SUB':
+      return 'bg-teal-500/20 text-teal-200 border-teal-400/40';
     case 'MEMU':
     case 'DEMU':
     case 'EMU':
@@ -339,6 +345,7 @@ export default function TrainCorridorNearView({
           pinX: preferredX,
           railPool: railCandidates,
           dirPool: activePool,
+          pillX: preferredX,
           pillTopY: isOpp ? trackY + 9 : trackY - 21,
         };
       })
@@ -362,21 +369,40 @@ export default function TrainCorridorNearView({
       usedPins.push({ x: item.pinX, y: item.trackY });
     }
 
-    // De-overlap mini train-number pills so no two badges EVER cover each other (fixes 07752 vs 12862!)
+    // De-overlap mini train-number pills in 2D (vertical + horizontal lanes) so all 13 stay legible
     const placedPills: Array<{ x: number; y: number }> = [];
     for (const item of raw) {
       const isOpp = item.train.directionSign < 0;
-      const step = isOpp ? 14 : -14;
-      let py = isOpp ? item.trackY + 9 : item.trackY - 21;
-      for (let attempt = 0; attempt < 6; attempt++) {
-        const hit = placedPills.some((p) => Math.abs(p.x - item.pinX) < 38 && Math.abs(p.y - py) < 13);
-        if (!hit) break;
-        py += step;
+      const basePy = isOpp ? item.trackY + 9 : item.trackY - 21;
+      const ySteps = isOpp
+        ? [0, 14, 28, 42, -30, 56, -44, 70, -58, 84, -72, 98, -86, 112]
+        : [0, -14, -28, 30, -42, 44, -56, 58, -70, 72, -84, 86, -98, 100];
+      const xOffsets = [0, 40, -40, 78];
+
+      let chosenX = Math.max(20, Math.min(SVG_WIDTH - 20, item.pinX));
+      let chosenY = Math.max(6, basePy);
+      let placed = false;
+      for (const dy of ySteps) {
+        const candY = basePy + dy;
+        if (candY < 6 || candY > Math.max(totalHeight - 16, item.trackY + 120)) continue;
+        for (const dx of xOffsets) {
+          const candX = Math.max(20, Math.min(SVG_WIDTH - 20, item.pinX + dx));
+          const hit = placedPills.some((p) => Math.abs(p.x - candX) < 38 && Math.abs(p.y - candY) < 13);
+          if (!hit) {
+            chosenX = candX;
+            chosenY = candY;
+            placed = true;
+            break;
+          }
+        }
+        if (placed) break;
       }
-      // Keep inside SVG bounds
-      if (py < 6) py = item.trackY + 9;
-      item.pillTopY = py;
-      placedPills.push({ x: item.pinX, y: py });
+      if (!placed) {
+        chosenY = Math.max(6, basePy + (isOpp ? 14 : -14) * placedPills.length);
+      }
+      item.pillX = chosenX;
+      item.pillTopY = chosenY;
+      placedPills.push({ x: chosenX, y: chosenY });
     }
 
     // Pass 1: push overlapping cards downward
@@ -772,7 +798,7 @@ export default function TrainCorridorNearView({
                 })}
 
                 {/* Connector lines, rail-snapped directional arrows & collision-free pills */}
-                {positionedTrains.map(({ train: t, trackY, cardY, pinX, pillTopY }) => {
+                {positionedTrains.map(({ train: t, trackY, cardY, pinX, pillX, pillTopY }) => {
                   const isCurrent = t.relation === 'CURRENT';
                   const isOpp = t.directionSign < 0;
                   const fill = isCurrent ? '#818cf8' : isOpp ? '#f43f5e' : '#38bdf8';
@@ -789,6 +815,17 @@ export default function TrainCorridorNearView({
                         strokeDasharray="3 2"
                         opacity="0.55"
                       />
+                      {Math.abs(pillX - pinX) > 4 && (
+                        <line
+                          x1={pinX}
+                          y1={trackY}
+                          x2={pillX}
+                          y2={pillTopY + 6}
+                          stroke={fill}
+                          strokeWidth="0.7"
+                          opacity="0.5"
+                        />
+                      )}
                       {isOpp ? (
                         <polygon
                           points={`${pinX},${trackY + 8} ${pinX - 6.2},${trackY - 4.5} ${pinX + 6.2},${trackY - 4.5}`}
@@ -805,7 +842,7 @@ export default function TrainCorridorNearView({
                         />
                       )}
                       <rect
-                        x={pinX - 18}
+                        x={pillX - 18}
                         y={pillTopY}
                         width="36"
                         height="12"
@@ -816,7 +853,7 @@ export default function TrainCorridorNearView({
                         opacity="0.97"
                       />
                       <text
-                        x={pinX}
+                        x={pillX}
                         y={pillTopY + 9}
                         textAnchor="middle"
                         fill="#f8fafc"

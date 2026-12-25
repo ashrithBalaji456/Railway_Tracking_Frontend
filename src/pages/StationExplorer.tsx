@@ -854,9 +854,9 @@ export default function StationExplorer() {
         const toD = new Date(window.toDateTime);
         if (!isNaN(fromD.getTime()) && !isNaN(toD.getTime())) {
           const fromStr = fromD.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric' }) + ', ' +
-            fromD.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true });
+            fromD.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
           const toStr = toD.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric' }) + ', ' +
-            toD.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true });
+            toD.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
           return `${fromStr} – ${toStr} (${window.hours || 4}h)`;
         }
       }
@@ -1399,7 +1399,7 @@ export default function StationExplorer() {
                         <span>Window: {formatWindowHeading(liveData.window)}</span>
                       )}
                       {!liveLoading && lastUpdatedLive && liveData?.window?.hours === liveHours && (
-                        <span className="text-slate-450">• Last updated {lastUpdatedLive.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true })}</span>
+                        <span className="text-slate-450">• Last updated {lastUpdatedLive.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }).replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase())}</span>
                       )}
                       {isBackgroundRefreshing && (
                         <span className="text-indigo-400 font-semibold flex items-center gap-1 animate-pulse">
@@ -1598,8 +1598,6 @@ export default function StationExplorer() {
                       return (
                         <div
                           key={`${t.trainNumber}-${idx}`}
-                          role="button"
-                          tabIndex={0}
                           onClick={() => handleOpenLiveTrainFromBoard(t)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {

@@ -2919,8 +2919,20 @@ export default function TrainDetails() {
     const sseUrl = `${API_BASE_URL}/api/v1/live-updates/${trainNumber}` + (selectedJourneyDate ? `?journeyDate=${selectedJourneyDate}` : '');
     const sse = new EventSource(sseUrl);
     sseRef.current = sse;
+    let receivedFirst = false;
+
+    const sseFallbackTimer = window.setTimeout(() => {
+      if (!receivedFirst && sseRef.current === sse) {
+        sse.close();
+        sseRef.current = null;
+        setSyncState('POLLING');
+        startPolling();
+      }
+    }, 8000);
 
     sse.addEventListener('live-update', (event) => {
+      receivedFirst = true;
+      window.clearTimeout(sseFallbackTimer);
       try {
         const data = JSON.parse(event.data);
         setLiveStatus(data);
@@ -2931,6 +2943,7 @@ export default function TrainDetails() {
     });
 
     sse.onerror = (err) => {
+      window.clearTimeout(sseFallbackTimer);
       console.warn('SSE stream failed. Switching to fallback REST polling.', err);
       sse.close();
       sseRef.current = null;
@@ -5218,9 +5231,12 @@ export default function TrainDetails() {
                               {liveStop.isPredicted || liveStop.status?.toUpperCase() === 'UPCOMING' || liveStop.status?.toUpperCase() === 'SCHEDULED' ? (
                                 (() => {
                                   const effectiveHaltDelay = effectiveDelaysMap.get(s.stationCode?.toUpperCase()) ?? (liveStop.delayMinutes ?? 0);
+                                  const expArrRaw = liveStop.expectedArrival || (s.arrivalTime && effectiveHaltDelay !== 0 ? formatDelayedTime(s.arrivalTime, effectiveHaltDelay) : s.arrivalTime);
+                                  const expArrFmt = expArrRaw ? format12Hour(expArrRaw) : '';
+                                  if (!expArrFmt) return null;
                                   return (
                                     <div className={`text-[10px] sm:text-xs font-bold ${getDelayTextColorClass(effectiveHaltDelay)}`}>
-                                      Exp: {format12Hour(liveStop.expectedArrival || (s.arrivalTime && effectiveHaltDelay !== 0 ? formatDelayedTime(s.arrivalTime, effectiveHaltDelay) : s.arrivalTime))}
+                                      Exp: {expArrFmt}
                                     </div>
                                   );
                                 })()
@@ -6456,9 +6472,13 @@ export default function TrainDetails() {
               >
                 <p
                   className={`text-base sm:text-lg font-extrabold truncate leading-snug ${
-                    bottomSheetTelemetry.delayMinutes > 0
+                    bottomSheetTelemetry.delayMinutes >= 120
                       ? 'text-rose-400'
-                      : 'text-emerald-300'
+                      : bottomSheetTelemetry.delayMinutes > 0
+                      ? 'text-amber-300'
+                      : bottomSheetTelemetry.delayMinutes < 0
+                      ? 'text-sky-300'
+                      : 'text-slate-200'
                   }`}
                 >
                   {bottomSheetExpanded
@@ -6468,9 +6488,13 @@ export default function TrainDetails() {
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <span
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold text-white shadow-sm ${
-                      bottomSheetTelemetry.delayMinutes > 0
-                        ? 'bg-red-600'
-                        : 'bg-emerald-600'
+                      bottomSheetTelemetry.delayMinutes >= 120
+                        ? 'bg-rose-600'
+                        : bottomSheetTelemetry.delayMinutes > 0
+                        ? 'bg-amber-600'
+                        : bottomSheetTelemetry.delayMinutes < 0
+                        ? 'bg-sky-600'
+                        : 'bg-slate-600'
                     }`}
                   >
                     <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
@@ -6695,7 +6719,7 @@ export default function TrainDetails() {
                 <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
                   <span className="font-bold text-emerald-400 block mb-0.5">⏱️ Passenger Halt Advisory:</span>
                   <span className="text-slate-300">
-                    Safe to step down on <strong>{selectedDelicacyModal.recommendedHaltMin}+ min halts</strong>. For shorter stops, consider IRCTC e-Catering seat delivery.
+                    Safe to step down on <strong>{formatDurationInHours(selectedDelicacyModal.recommendedHaltMin)}+ halts</strong>. For shorter stops, consider IRCTC e-Catering seat delivery.
                   </span>
                 </div>
               </div>

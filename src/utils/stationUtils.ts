@@ -1,7 +1,18 @@
+import allStationsMeta from '../data/allStationsMeta.json';
+
 /**
  * Utility functions for Indian Railway station code-to-name lookup and formatting.
  * Ensures users always see human-readable station names instead of cryptic codes (e.g., 'SC -> R').
  */
+
+const ALL_STATIONS_META = allStationsMeta as unknown as Record<string, string[]>;
+
+function toTitleCaseStation(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\b([a-z])/g, (m) => m.toUpperCase());
+}
 
 export const STATION_NAMES: Record<string, string> = {
   // South Central Railway (SCR) & Telangana / Andhra Pradesh
@@ -265,6 +276,14 @@ export function getStationDisplayName(codeOrName?: string | null): string {
   const upper = clean.toUpperCase();
   if (STATION_NAMES[upper]) {
     return `${STATION_NAMES[upper]} (${upper})`;
+  }
+
+  // Fallback to bundled 10,794-station directory (fixes SIPT -> Siddipet, WADI -> Wadi, etc.)
+  const metaRow = ALL_STATIONS_META[upper];
+  if (metaRow && metaRow[0]) {
+    const rawName = metaRow[0].trim();
+    const formattedName = rawName === rawName.toUpperCase() ? toTitleCaseStation(rawName) : rawName;
+    return `${formattedName} (${upper})`;
   }
 
   // If already a multi-word or full station name
