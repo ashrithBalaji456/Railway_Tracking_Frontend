@@ -46,6 +46,7 @@ import {
   saveOfflineTrainSnapshot,
   loadOfflineTrainSnapshot,
   snapGpsToTrainRoute,
+  type GpsMotionState,
   type GpsRouteSnapResult,
   type ObservedStationTiming,
 } from '../utils/offlineGpsTrainTracker';
@@ -287,6 +288,7 @@ export default function TrainDetails() {
   const [usingOfflineCache, setUsingOfflineCache] = useState(false);
   const gpsWatchIdRef = useRef<number | null>(null);
   const observedGpsStationsRef = useRef<Record<string, ObservedStationTiming>>({});
+  const gpsMotionStateRef = useRef<GpsMotionState>({});
   const serverLiveStatusRef = useRef<any | null>(initialSnap?.serverLiveStatus ?? null);
   const [showDivertedRoute, setShowDivertedRoute] = useState(false);
   const [resolvedCabinCoords, setResolvedCabinCoords] = useState<
@@ -616,6 +618,7 @@ export default function TrainDetails() {
         gpsWatchIdRef.current = null;
       }
       stopNativeGpsWatch().catch(() => {});
+      gpsMotionStateRef.current = {};
       setGpsSnap(null);
       setGpsError('');
       return;
@@ -658,7 +661,8 @@ export default function TrainDetails() {
         speed,
         heading,
         new Date(),
-        observedGpsStationsRef.current
+        observedGpsStationsRef.current,
+        gpsMotionStateRef.current
       );
       if (!snapped) return;
 
@@ -1216,6 +1220,12 @@ export default function TrainDetails() {
 
     const computeBaseBubble = (): string | null => {
       if (isReached) return resolveReachedCode();
+
+      // In onboard GPS mode, always anchor directly to the snapped segment start station (never
+      // regex-match "Between MCI & PPZ (8 km to PPZ)", which would jump straight to PPZ/RDM early).
+      if (onboardGpsActive && gpsSnap?.segmentStartCode) {
+        return gpsSnap.segmentStartCode.toUpperCase();
+      }
 
       const stationsList = route?.stations || [];
       const routeIdxMap = new Map<string, number>();
@@ -2829,7 +2839,11 @@ export default function TrainDetails() {
     const currentSeq = ++requestSeqRef.current;
     try {
       setIsRefreshingLive(true);
-      const liveUrl = `/api/v1/trains/${trainNumber}/live` + (selectedJourneyDate ? `?journeyDate=${selectedJourneyDate}` : '');
+      const queryParams = new URLSearchParams();
+      if (selectedJourneyDate) queryParams.set('journeyDate', selectedJourneyDate);
+      if (isManual) queryParams.set('refresh', 'true');
+      const qs = queryParams.toString();
+      const liveUrl = `/api/v1/trains/${trainNumber}/live${qs ? `?${qs}` : ''}`;
       const response: any = await api.get(liveUrl);
       if (currentSeq !== requestSeqRef.current) return;
       if (response && response.success && response.data) {
@@ -3222,13 +3236,37 @@ export default function TrainDetails() {
       ? Math.round(gpsSnap.speedKmph)
       : Math.round(originPreDepartureState.effectiveLiveSpeed);
 
+    const curBubbleStationObj = bubbleStationCode
+      ? stations.find((s: any) => s.stationCode?.toUpperCase() === bubbleStationCode)
+      : null;
+    const curBubbleLive = bubbleStationCode
+      ? liveList.find((x: any) => x.stationCode?.toUpperCase() === bubbleStationCode)
+      : null;
+    const curBubbleStatusStr = String(curBubbleLive?.status || '').toLowerCase();
+    const isAtCurrentBubbleStation = Boolean(
+      !onboardGpsActive &&
+      bubbleStationCode &&
+      (
+        curBubbleStatusStr.includes('at-station') ||
+        curBubbleStatusStr.includes('at_station') ||
+        curBubbleStatusStr === 'arrived' ||
+        (String(liveStatus.lastLocationInfo || '').toLowerCase().includes('at ') &&
+          originPreDepartureState.effectiveLiveSpeed <= 2)
+      )
+    );
+    const curBubbleName = curBubbleStationObj
+      ? translateName(curBubbleStationObj.stationName, language)
+      : (liveStatus.currentStationName ? translateName(liveStatus.currentStationName, language) : null);
+
     const collapsedHeadline = isReached
       ? `Reached ${destName}`
       : showYetToStart
         ? `Yet to start from ${originName}`
-        : (kmToNextStop != null && nextStopName)
-          ? `${kmToNextStop} km to ${nextStopName}`
-          : translateName(liveStatus.lastLocationInfo, language) || 'Live Tracking Active';
+        : isAtCurrentBubbleStation && curBubbleName
+          ? `At ${curBubbleName}`
+          : (kmToNextStop != null && nextStopName)
+            ? `${kmToNextStop} km to ${nextStopName}`
+            : translateName(liveStatus.lastLocationInfo, language) || 'Live Tracking Active';
 
     const expandedHeadline = showYetToStart
       ? `Yet to start from ${originName} • Dep ${originTimeStr}`
@@ -5041,7 +5079,11 @@ export default function TrainDetails() {
                       bubbleStationCode === s.stationCode?.toUpperCase()
                     );
                     const isTrainHere = showLive && !isStationCancelled && bubbleStationCode === s.stationCode?.toUpperCase();
-                    const isDeparted = !isOriginYetToStartStop && (isStopDeparted || isPassedEarlierOnTimeline || (liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart') && bubbleStationCode === s.stationCode?.toUpperCase()));
+                    const isDeparted = !isOriginYetToStartStop && (
+                      onboardGpsActive
+                        ? isStopDeparted
+                        : (isStopDeparted || isPassedEarlierOnTimeline || (liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart') && bubbleStationCode === s.stationCode?.toUpperCase()))
+                    );
                     const isAtStation = !isDeparted && !isOriginYetToStartStop && (
                       (isTrainHere && originPreDepartureState.effectiveLiveSpeed <= 5 && !liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart')) || 
                       liveStop?.status?.toUpperCase() === 'ARRIVED' || 
@@ -5059,10 +5101,19 @@ export default function TrainDetails() {
                       (expandedBlocks[nextTimelineItem.id] !== undefined
                         ? expandedBlocks[nextTimelineItem.id]
                         : nextPassBlockIsInTrain);
+                    const isApiZeroSpeedFreshDep = Boolean(
+                      !onboardGpsActive &&
+                      isTrainHere &&
+                      originPreDepartureState.effectiveLiveSpeed === 0 &&
+                      (!liveStop?.actualDeparture || getDepartedWindowInfo(liveStop.actualDeparture, 5).isWithinWindow) &&
+                      !String(liveStatus?.lastLocationInfo || '').toLowerCase().includes('between') &&
+                      !String(liveStatus?.lastLocationInfo || '').toLowerCase().includes('departed from')
+                    );
                     const handoffToCollapsedPassBlock = Boolean(
                       isTrainHere &&
                       isDeparted &&
                       !isAtStation &&
+                      !isApiZeroSpeedFreshDep &&
                       nextTimelineItem?.type === 'PASS_BLOCK' &&
                       !isNextPassBlockExpanded
                     );
@@ -5087,7 +5138,7 @@ export default function TrainDetails() {
                     const haltSegProgress = isTrainHere
                       ? computeSegmentTravelProgress(s, outgoingNextStation, liveStop, outgoingNextLiveStop, isAtStation, isDeparted)
                       : 0;
-                    const moveIconOntoHaltSpacer = Boolean(isTrainHere && isDeparted && !isAtStation && !handoffToCollapsedPassBlock && outgoingGapPx >= 24);
+                    const moveIconOntoHaltSpacer = Boolean(isTrainHere && isDeparted && !isAtStation && !isApiZeroSpeedFreshDep && !handoffToCollapsedPassBlock && outgoingGapPx >= 24);
                     const showIconInsideHaltRow = Boolean(isTrainHere && !moveIconOntoHaltSpacer && !handoffToCollapsedPassBlock);
 
                     return (
@@ -5514,21 +5565,39 @@ export default function TrainDetails() {
                     const prevHaltLive = prevHaltCodeUpper ? liveStopByCode.get(prevHaltCodeUpper) : undefined;
                     const nextHaltCodeUpper = nextHaltItem?.stationCode ? String(nextHaltItem.stationCode).toUpperCase() : '';
                     const nextHaltLive = nextHaltCodeUpper ? liveStopByCode.get(nextHaltCodeUpper) : undefined;
+                    const prevHaltLiveStatus = String(prevHaltLive?.status || '').toLowerCase();
+                    const nextHaltLiveStatus = String(nextHaltLive?.status || '').toLowerCase();
+                    const nextHaltHasProgress = Boolean(
+                      nextHaltLive?.actualArrival ||
+                      nextHaltLive?.actualDeparture ||
+                      nextHaltLiveStatus.includes('at-station') ||
+                      nextHaltLiveStatus.includes('at_station') ||
+                      nextHaltLiveStatus === 'arrived' ||
+                      nextHaltLiveStatus.includes('depart')
+                    );
+                    const isPrevApiZeroSpeedHold = Boolean(
+                      !onboardGpsActive &&
+                      !nextHaltHasProgress &&
+                      originPreDepartureState.effectiveLiveSpeed === 0 &&
+                      (!prevHaltLive?.actualDeparture || getDepartedWindowInfo(prevHaltLive.actualDeparture, 5).isWithinWindow) &&
+                      !String(liveStatus?.lastLocationInfo || '').toLowerCase().includes('between')
+                    );
                     const prevHaltIsDeparted = Boolean(
                       showLive &&
                       prevHaltCodeUpper &&
                       bubbleStationCode === prevHaltCodeUpper &&
                       !originPreDepartureState.isYetToStart &&
+                      !isPrevApiZeroSpeedHold &&
                       (
-                        prevHaltLive?.status?.toUpperCase() === 'DEPARTED' ||
-                        prevHaltLive?.status?.toLowerCase()?.includes('depart') ||
-                        liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart') ||
+                        prevHaltLiveStatus === 'departed' ||
+                        prevHaltLiveStatus.includes('depart') ||
+                        (!onboardGpsActive && liveStatus?.lastLocationInfo?.toLowerCase()?.includes('depart')) ||
                         Boolean(prevHaltLive?.actualDeparture)
                       ) &&
                       !(
-                        prevHaltLive?.status?.toUpperCase() === 'AT_STATION' ||
-                        prevHaltLive?.status?.toUpperCase() === 'ARRIVED' ||
-                        prevHaltLive?.status?.toLowerCase()?.includes('at-station')
+                        prevHaltLiveStatus === 'at_station' ||
+                        prevHaltLiveStatus === 'arrived' ||
+                        prevHaltLiveStatus.includes('at-station')
                       )
                     );
                     const isBlockSkippedByDiversion = Boolean(

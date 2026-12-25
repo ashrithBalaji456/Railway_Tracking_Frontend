@@ -934,15 +934,43 @@ export default function MetroTrackingPage() {
 
     void startTracking();
 
+    // Sync native MetroTrackingService firedKeys & stop progress whenever user returns to app
+    const syncFromNative = async () => {
+      if (!isNativeApp() || isSimulatingRef.current) return;
+      const st = await getNativeMetroState();
+      if (cancelled || !st || !st.active || st.simMode) return;
+      if (st.firedKeys) {
+        for (const k of st.firedKeys.split(',')) {
+          const clean = k.trim();
+          if (clean) {
+            if (clean.startsWith('wake-')) firedWakeKeysRef.current.add(clean);
+            else firedAlertKeysRef.current.add(clean);
+          }
+        }
+      }
+      const { legIdx: nativeL, stopIdx: nativeS } = flatToLegStop(st.currentIndex);
+      if (nativeL > legIndexRef.current || (nativeL === legIndexRef.current && nativeS > stopIndexRef.current)) {
+        setLegIndex(nativeL);
+        setStopIndex(nativeS);
+        setSegmentIndex(nativeS);
+      }
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') void syncFromNative();
+    };
+    void syncFromNative();
+    document.addEventListener('visibilitychange', onVisChange);
+
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisChange);
       if (webWatchId !== null && 'geolocation' in navigator) {
         navigator.geolocation.clearWatch(webWatchId);
       }
       if (nativePollTimer) clearInterval(nativePollTimer);
       if (isNativeApp()) void stopNativeGpsWatch();
     };
-  }, [handleGpsSample, route]);
+  }, [flatToLegStop, handleGpsSample, route]);
 
   // Manual step forward fallback for deep underground tunnels without GPS signal
   const handleManualNextStop = () => {
@@ -1716,8 +1744,14 @@ export default function MetroTrackingPage() {
                   {leg.stopNames.map((stopName, sIdx) => {
                     const isFirst = sIdx === 0;
                     const isLast = sIdx === totalStopsInLeg - 1;
-                    const isPassed = isPastLeg || (isCurrentLeg && sIdx < stopIndex);
-                    const isCurrentStop = isCurrentLeg && sIdx === stopIndex;
+                    const isDepartedFromCurrent =
+                      isCurrentLeg &&
+                      hasNextStopInLeg &&
+                      (segmentProgress > 0.15 || (speedKmph >= 10 && segmentProgress > 0.08));
+                    const isPassed =
+                      isPastLeg ||
+                      (isCurrentLeg && (sIdx < stopIndex || (sIdx === stopIndex && isDepartedFromCurrent)));
+                    const isCurrentStop = isCurrentLeg && sIdx === stopIndex && !isDepartedFromCurrent;
                     const isNextStop = isCurrentLeg && sIdx === stopIndex + 1;
                     const isInterchangeStop = isLast && Boolean(leg.interchangeNext);
                     const isFinalStop = isLast && lIdx === route.legs.length - 1;
@@ -1787,16 +1821,16 @@ export default function MetroTrackingPage() {
                           </div>
 
                           <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-                            {isFirst
-                              ? `Board here (${leg.boardPlatform})`
-                              : isInterchangeStop
-                                ? `Get down here to change to ${leg.interchangeNext?.toLine}`
-                                : isFinalStop
-                                  ? 'Your destination station'
-                                  : isPassed
-                                    ? 'Crossed'
+                            {isInterchangeStop
+                              ? `Get down here to change to ${leg.interchangeNext?.toLine}`
+                              : isFinalStop
+                                ? 'Your destination station'
+                                : isPassed
+                                  ? 'Crossed'
+                                  : isFirst
+                                    ? `Board here (${leg.boardPlatform})`
                                     : isNextStop
-                                      ? 'Next stop coming up'
+                                      ? (isDepartedFromCurrent ? 'Approaching next stop' : 'Next stop coming up')
                                       : `Stop ${sIdx + 1} of ${totalStopsInLeg}`}
                           </div>
 
@@ -1901,7 +1935,11 @@ export default function MetroTrackingPage() {
                         <p className="text-[11px] text-amber-100/80 mt-0.5">
                           Get down from {leg.interchangeNext.fromLine} ({leg.interchangeNext.fromPlatform}), walk ~
                           {leg.interchangeNext.walkMinutes} mins to {leg.interchangeNext.toLine} (
-                          {leg.interchangeNext.toPlatform}) towards {leg.interchangeNext.toDirectionTerminal}.
+                          {leg.interchangeNext.toPlatform})
+                          {/towards/i.test(leg.interchangeNext.toPlatform)
+                            ? ''
+                            : ` towards ${leg.interchangeNext.toDirectionTerminal}`}
+                          .
                         </p>
                       </div>
                     </div>

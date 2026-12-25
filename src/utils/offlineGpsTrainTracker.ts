@@ -30,6 +30,16 @@ export interface ObservedStationTiming {
   arrivedAtTime?: string; // "HH:mm"
   departedAtMs?: number;
   departedAtTime?: string; // "HH:mm"
+  pendingArrMs?: number;
+  pendingDepMs?: number;
+}
+
+export interface GpsMotionState {
+  lastRawLat?: number;
+  lastRawLng?: number;
+  lastFixMs?: number;
+  smoothedSpeedKmph?: number;
+  lastConfirmedStationCode?: string;
 }
 
 export interface GpsRouteSnapResult {
@@ -252,15 +262,62 @@ export function snapGpsToTrainRoute(
   speedMps?: number | null,
   headingDeg?: number | null,
   nowDate: Date = new Date(),
-  observedTimings?: Record<string, ObservedStationTiming>
+  observedTimings?: Record<string, ObservedStationTiming>,
+  motionState?: GpsMotionState
 ): GpsRouteSnapResult | null {
   const stations = stationsInput.filter((s) => hasValidCoord(s.latitude, s.longitude));
   if (stations.length === 0) return null;
 
-  const speedKmph =
+  const nowMs = nowDate.getTime();
+  const nowHhMm = toHhMm24(nowDate);
+
+  // Compute reliable speed: prefer Doppler chip speed, fall back to smoothed haversine delta
+  // when Android reports null or 0 during slow starts (< 7 km/h).
+  const chipSpeedKmph =
     typeof speedMps === 'number' && Number.isFinite(speedMps) && speedMps >= 0
-      ? Math.round(speedMps * 3.6)
-      : 0;
+      ? speedMps * 3.6
+      : null;
+
+  let deltaSpeedKmph: number | null = null;
+  if (
+    motionState &&
+    typeof motionState.lastRawLat === 'number' &&
+    typeof motionState.lastRawLng === 'number' &&
+    typeof motionState.lastFixMs === 'number'
+  ) {
+    const dtSec = (nowMs - motionState.lastFixMs) / 1000;
+    if (dtSec >= 0.8 && dtSec <= 30) {
+      const movedKm = haversineKm(motionState.lastRawLat, motionState.lastRawLng, userLat, userLng);
+      // Ignore tiny GPS noise (< 4m) and impossible single-fix jumps (> 45m/s ≈ 162 km/h)
+      if (movedKm >= 0.004 && movedKm / dtSec <= 0.045) {
+        deltaSpeedKmph = (movedKm / dtSec) * 3600;
+      } else if (movedKm < 0.004 && dtSec >= 3) {
+        deltaSpeedKmph = 0;
+      }
+    }
+  }
+
+  let rawSpeedKmph = 0;
+  if (chipSpeedKmph != null && chipSpeedKmph >= 1.5) {
+    rawSpeedKmph = chipSpeedKmph;
+  } else if (deltaSpeedKmph != null && deltaSpeedKmph > 0) {
+    rawSpeedKmph = deltaSpeedKmph;
+  } else if (chipSpeedKmph != null) {
+    rawSpeedKmph = chipSpeedKmph;
+  }
+
+  let speedKmph = Math.round(Math.min(165, Math.max(0, rawSpeedKmph)));
+  if (motionState) {
+    if (rawSpeedKmph === 0 && (chipSpeedKmph == null || chipSpeedKmph === 0) && deltaSpeedKmph === 0) {
+      speedKmph = 0;
+    } else if (typeof motionState.smoothedSpeedKmph === 'number' && rawSpeedKmph > 0) {
+      speedKmph = Math.round(motionState.smoothedSpeedKmph * 0.3 + rawSpeedKmph * 0.7);
+    }
+    motionState.lastRawLat = userLat;
+    motionState.lastRawLng = userLng;
+    motionState.lastFixMs = nowMs;
+    motionState.smoothedSpeedKmph = speedKmph;
+  }
 
   let bestSegIdx = 0;
   let bestT = 0;
@@ -309,22 +366,156 @@ export function snapGpsToTrainRoute(
   const segB = stations[Math.min(stations.length - 1, bestSegIdx + 1)];
   const distToA = haversineKm(userLat, userLng, segA.latitude as number, segA.longitude as number);
   const distToB = haversineKm(userLat, userLng, segB.latitude as number, segB.longitude as number);
+  const segACode = (segA.stationCode || '').toUpperCase();
+  const segBCode = (segB.stationCode || '').toUpperCase();
+  const obsA = observedTimings && segACode ? observedTimings[segACode] : undefined;
+  const obsB = observedTimings && segBCode ? observedTimings[segBCode] : undefined;
 
-  const nearB = bestT >= 0.85 || (distToB < 1.5 && distToB <= distToA);
-  const nearA = bestT <= 0.15 || distToA < 1.5;
-  const currentStation = nearB ? segB : segA;
-  const currentIndex = nearB ? Math.min(stations.length - 1, bestSegIdx + 1) : bestSegIdx;
-  const nextStation = stations[Math.min(stations.length - 1, currentIndex + 1)];
-  const isAtStation =
-    (nearA || nearB) && (speedKmph <= 8 || Math.min(distToA, distToB) <= 1.0);
+  // Determine whether the train is genuinely inside a station zone (platform/loop ≈ 0.9 km)
+  const inZoneA = distToA <= 0.9;
+  const inZoneB = distToB <= 0.9 && distToB <= distToA;
+  const isStoppedSpeed = speedKmph <= 5;
+  const isDepartingSpeed = speedKmph >= 6;
+
+  // Check departure state from segA if previously stopped there
+  let isAtStation = false;
+  let currentStation = segA;
+  let currentIndex = bestSegIdx;
+
+  // Prefer segB as current station when genuinely inside B's platform or stopped at B
+  if (inZoneB && (isStoppedSpeed || distToB <= 0.35 || bestT >= 0.92)) {
+    currentStation = segB;
+    currentIndex = Math.min(stations.length - 1, bestSegIdx + 1);
+    const prevObs = obsB;
+    if (prevObs?.departedAtMs) {
+      isAtStation = false;
+    } else if (isStoppedSpeed) {
+      isAtStation = true;
+    } else {
+      isAtStation = false;
+    }
+  } else if (inZoneA) {
+    currentStation = segA;
+    currentIndex = bestSegIdx;
+    if (obsA?.departedAtMs) {
+      isAtStation = false;
+    } else if (obsA?.arrivedAtMs) {
+      // Release AT_STATION lock immediately when train starts moving (>= 6 km/h) or leaves 0.65 km
+      isAtStation = !(isDepartingSpeed || distToA > 0.65);
+    } else if (isStoppedSpeed) {
+      isAtStation = true;
+    } else {
+      isAtStation = false;
+    }
+  } else {
+    currentStation = segA;
+    currentIndex = bestSegIdx;
+    isAtStation = false;
+  }
+
+  // Record confirmed arrival/departure with hysteresis so high-speed pass-by never locks wrong times
+  if (observedTimings) {
+    const curCode = (currentStation.stationCode || '').toUpperCase();
+    const curDist = currentStation === segB ? distToB : distToA;
+    if (curCode && isAtStation && curDist <= 0.9 && isStoppedSpeed) {
+      const existing = observedTimings[curCode] || {};
+      if (!existing.arrivedAtMs) {
+        const isDefinitiveStop = speedKmph <= 1;
+        const pendingSince = existing.pendingArrMs ?? nowMs;
+        if (isDefinitiveStop || nowMs - pendingSince >= 4000) {
+          observedTimings[curCode] = {
+            ...existing,
+            arrivedAtMs: nowMs,
+            arrivedAtTime: nowHhMm,
+            pendingArrMs: undefined,
+          };
+        } else if (!existing.pendingArrMs) {
+          observedTimings[curCode] = {
+            ...existing,
+            pendingArrMs: nowMs,
+          };
+        }
+      }
+    } else if (curCode && observedTimings[curCode]?.pendingArrMs && speedKmph >= 6) {
+      observedTimings[curCode] = {
+        ...observedTimings[curCode],
+        pendingArrMs: undefined,
+      };
+    }
+
+    // Confirm departure from segA once stopped train accelerates (>= 6 km/h or moved > 0.35 km at >= 3 km/h)
+    // OR once train has clearly left segA's zone (> 0.9 km past pin)
+    if (segACode) {
+      const existingA = observedTimings[segACode] || {};
+      const segAIsHalt = segA.isHalt !== false;
+      const movedOutAfterStop =
+        Boolean(existingA.arrivedAtMs) &&
+        (isDepartingSpeed || (distToA > 0.35 && speedKmph >= 3) || distToA > 0.9);
+      const passedNonStop = !segAIsHalt && (distToA > 0.25 || bestT > 0.1);
+      const clearedZoneWithoutStop =
+        segAIsHalt && !existingA.arrivedAtMs && distToA > 0.9 && bestT > 0.12;
+
+      if (!existingA.departedAtMs && (movedOutAfterStop || passedNonStop || clearedZoneWithoutStop)) {
+        const immediateDep = distToA > 0.9 || speedKmph >= 8 || passedNonStop;
+        const pendingDepSince = existingA.pendingDepMs ?? nowMs;
+        if (immediateDep || nowMs - pendingDepSince >= 3000) {
+          observedTimings[segACode] = {
+            ...existingA,
+            departedAtMs: nowMs,
+            departedAtTime: nowHhMm,
+            pendingDepMs: undefined,
+          };
+          if (currentStation === segA) {
+            isAtStation = false;
+          }
+        } else {
+          if (!existingA.pendingDepMs) {
+            observedTimings[segACode] = {
+              ...existingA,
+              pendingDepMs: nowMs,
+            };
+          }
+          if (currentStation === segA && existingA.arrivedAtMs) {
+            isAtStation = true;
+          }
+        }
+      }
+    }
+  }
+
+  // If train is still entering segA (unstopped halt within 0.9 km, approaching at moving speed),
+  // keep visual segment anchored on the previous segment so the icon rolls INTO segA smoothly
+  // instead of falsely flipping segA to DEPARTED before the train stops.
+  const latestObsA = observedTimings && segACode ? observedTimings[segACode] : undefined;
+  const approachingUnstoppedSegA =
+    bestSegIdx > 0 &&
+    segA.isHalt !== false &&
+    !latestObsA?.arrivedAtMs &&
+    !latestObsA?.departedAtMs &&
+    distToA <= 0.9 &&
+    !isAtStation;
+
+  const visualSegIdx = approachingUnstoppedSegA ? bestSegIdx - 1 : bestSegIdx;
+  const visualSegA = stations[visualSegIdx];
+  const visualSegB = stations[Math.min(stations.length - 1, visualSegIdx + 1)];
+  const visualSegProgress = approachingUnstoppedSegA ? 0.96 : bestT;
+
+  const nextStation = approachingUnstoppedSegA
+    ? segA
+    : stations[Math.min(stations.length - 1, currentIndex + 1)];
 
   const dA = typeof segA.distance === 'number' ? segA.distance : 0;
-  const dB = typeof segB.distance === 'number' ? segB.distance : dA + haversineKm(segA.latitude as number, segA.longitude as number, segB.latitude as number, segB.longitude as number);
+  const dB =
+    typeof segB.distance === 'number'
+      ? segB.distance
+      : dA + haversineKm(segA.latitude as number, segA.longitude as number, segB.latitude as number, segB.longitude as number);
   const interpolatedDistanceKm = Math.round((dA + bestT * Math.max(0, dB - dA)) * 10) / 10;
 
-  const totalDist = typeof stations[stations.length - 1].distance === 'number' && (stations[stations.length - 1].distance as number) > 0
-    ? (stations[stations.length - 1].distance as number)
-    : Math.max(1, interpolatedDistanceKm);
+  const totalDist =
+    typeof stations[stations.length - 1].distance === 'number' &&
+    (stations[stations.length - 1].distance as number) > 0
+      ? (stations[stations.length - 1].distance as number)
+      : Math.max(1, interpolatedDistanceKm);
   const routeProgress = Math.min(1, Math.max(0, interpolatedDistanceKm / totalDist));
 
   const segBearing =
@@ -355,62 +546,40 @@ export function snapGpsToTrainRoute(
   const kmToNext = Math.max(0, Math.round(distToB * 10) / 10);
   const lastLocationInfo = isAtStation
     ? `At ${currentStation.stationName} (${currentStation.stationCode})`
-    : `Between ${segA.stationCode} & ${segB.stationCode} (${kmToNext} km to ${segB.stationCode})`;
+    : approachingUnstoppedSegA
+      ? `Approaching ${segA.stationName} (${segA.stationCode})`
+      : `Between ${segA.stationCode} & ${segB.stationCode} (${kmToNext} km to ${segB.stationCode})`;
 
-  // Record & preserve exact observed GPS arrival/departure times at stations
-  const nowMs = nowDate.getTime();
-  const nowHhMm = toHhMm24(nowDate);
-  if (observedTimings) {
-    const curCode = currentStation.stationCode?.toUpperCase();
-    if (isAtStation && curCode) {
-      const existing = observedTimings[curCode] || {};
-      if (!existing.arrivedAtMs) {
-        observedTimings[curCode] = {
-          ...existing,
-          arrivedAtMs: nowMs,
-          arrivedAtTime: nowHhMm,
-        };
-      }
-    }
-
-    const segACode = segA.stationCode?.toUpperCase();
-    const movedPastSegA =
-      segACode &&
-      !isAtStation &&
-      (distToA > 0.85 || (speedKmph >= 10 && bestT > 0.14));
-    if (movedPastSegA && segACode) {
-      const existingA = observedTimings[segACode] || {};
-      if (!existingA.departedAtMs) {
-        observedTimings[segACode] = {
-          ...existingA,
-          departedAtMs: nowMs,
-          departedAtTime: nowHhMm,
-        };
-      }
-    }
-  }
+  // Track exact confirmed station count boundary so unstopped approaching stations stay UPCOMING
+  const visualStartSeq = visualSegA?.sequenceNumber ?? 0;
 
   const synthStations = stationsInput.map((st, idx) => {
-    const seqMatch = st.sequenceNumber <= currentStation.sequenceNumber;
-    const isCur = st.stationCode === currentStation.stationCode;
     const codeKey = (st.stationCode || '').toUpperCase();
     const obs = observedTimings ? observedTimings[codeKey] : undefined;
+    const isCur = codeKey === (currentStation.stationCode || '').toUpperCase();
+    const isBeforeVisual = approachingUnstoppedSegA
+      ? st.sequenceNumber <= visualStartSeq
+      : st.sequenceNumber < currentStation.sequenceNumber || idx < currentIndex;
 
     let status = 'UPCOMING';
-    if (isCur) {
-      status = isAtStation ? 'AT_STATION' : 'DEPARTED';
-    } else if (seqMatch || idx < currentIndex) {
+    if (obs?.departedAtMs) {
+      status = 'DEPARTED';
+    } else if (isCur && isAtStation) {
+      status = 'AT_STATION';
+    } else if (approachingUnstoppedSegA && codeKey === segACode) {
+      status = 'UPCOMING';
+    } else if (isCur && !isAtStation) {
+      status = (st.isHalt !== false && !obs?.arrivedAtMs && distToA <= 0.9) ? 'UPCOMING' : 'DEPARTED';
+    } else if (isBeforeVisual) {
       status = 'DEPARTED';
     }
+
     const baseArr = st.arrivalTime || st.departureTime;
     const baseDep = st.departureTime || st.arrivalTime;
 
-    const actualArrival =
-      obs?.arrivedAtTime ||
-      (isCur && isAtStation ? formatOffsetTime(baseArr, estimatedDelayMinutes) : undefined);
-    const actualDeparture =
-      obs?.departedAtTime ||
-      (isCur && !isAtStation ? formatOffsetTime(baseDep, estimatedDelayMinutes) : undefined);
+    // Never fabricate fake/future Act: times in GPS mode — show only genuinely observed GPS timestamps
+    const actualArrival = obs?.arrivedAtTime;
+    const actualDeparture = obs?.departedAtTime;
 
     let observedHaltMinutes: number | undefined;
     if (obs?.arrivedAtMs && obs?.departedAtMs) {
@@ -425,8 +594,8 @@ export function snapGpsToTrainRoute(
       delayMinutes: estimatedDelayMinutes,
       status,
       isPredicted: status === 'UPCOMING',
-      expectedArrival: status === 'UPCOMING' ? formatOffsetTime(baseArr, estimatedDelayMinutes) : undefined,
-      expectedDeparture: status === 'UPCOMING' ? formatOffsetTime(baseDep, estimatedDelayMinutes) : undefined,
+      expectedArrival: !actualArrival ? formatOffsetTime(baseArr, estimatedDelayMinutes) : undefined,
+      expectedDeparture: !actualDeparture ? formatOffsetTime(baseDep, estimatedDelayMinutes) : undefined,
       actualArrival,
       actualDeparture,
       observedHaltMinutes,
@@ -440,8 +609,8 @@ export function snapGpsToTrainRoute(
     longitude: snappedLng,
     speed: speedKmph,
     delayMinutes: estimatedDelayMinutes,
-    currentStationCode: currentStation.stationCode,
-    currentStationName: currentStation.stationName,
+    currentStationCode: isAtStation ? currentStation.stationCode : visualSegA.stationCode,
+    currentStationName: isAtStation ? currentStation.stationName : visualSegA.stationName,
     nextStationCode: nextStation.stationCode,
     nextStationName: nextStation.stationName,
     currentDistanceKm: interpolatedDistanceKm,
@@ -465,11 +634,11 @@ export function snapGpsToTrainRoute(
     speedKmph,
     interpolatedDistanceKm,
     routeProgress,
-    segmentIndex: bestSegIdx,
-    segmentProgress: bestT,
-    segmentStartCode: (segA.stationCode || '').toUpperCase(),
-    segmentEndCode: (segB.stationCode || '').toUpperCase(),
-    currentStation,
+    segmentIndex: visualSegIdx,
+    segmentProgress: visualSegProgress,
+    segmentStartCode: (isAtStation ? currentStation.stationCode : visualSegA.stationCode || '').toUpperCase(),
+    segmentEndCode: (isAtStation ? nextStation.stationCode : visualSegB.stationCode || '').toUpperCase(),
+    currentStation: isAtStation ? currentStation : visualSegA,
     nextStation,
     isAtStation,
     estimatedDelayMinutes,

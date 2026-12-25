@@ -615,6 +615,73 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
             }
         } catch (Exception ex) {
             Log.e(TAG, "Failed launching AlarmForegroundService from AdaptiveSyncReceiver: " + ex.getMessage());
+            // Fallback: persist ringing state, wake screen, post full-screen STOP ALARM notification, and play STREAM_ALARM directly
+            String alarmId = AdaptiveAlarmManager.buildAlarmId(trainNumber, stationCode);
+            String title = triggerMinutes == 0
+                    ? ("🔔 Reached " + stationName)
+                    : ("🔔 " + stationName + " in " + triggerMinutes + " mins");
+            String body = "Train " + trainNumber + " is near " + stationName + ". Tap to open or stop alarm.";
+            prefs.edit()
+                    .putString("ringing_alarm_id", alarmId)
+                    .putString("ringing_train_number", trainNumber)
+                    .putString("ringing_station_code", stationCode)
+                    .putString("ringing_station_name", stationName)
+                    .putString("ringing_platform", cleanPlatform)
+                    .putInt("ringing_trigger_minutes", triggerMinutes)
+                    .apply();
+            try {
+                PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    PowerManager.WakeLock sl = pm.newWakeLock(
+                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
+                            PowerManager.ACQUIRE_CAUSES_WAKEUP |
+                            PowerManager.ON_AFTER_RELEASE,
+                            "railtrack:sync_fallback_screen_wake"
+                    );
+                    sl.acquire(15_000L);
+                }
+            } catch (Exception ignored) {}
+            try {
+                android.app.NotificationManager nm = (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                                AlarmForegroundService.CHANNEL_ID,
+                                AlarmForegroundService.CHANNEL_NAME,
+                                android.app.NotificationManager.IMPORTANCE_HIGH
+                        );
+                        ch.setSound(null, null);
+                        ch.enableVibration(true);
+                        ch.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+                        ch.setBypassDnd(true);
+                        nm.createNotificationChannel(ch);
+                    }
+                    Intent mainIntent = new Intent(context, MainActivity.class);
+                    mainIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    mainIntent.putExtra("from_alarm", true);
+                    android.app.PendingIntent fullPi = android.app.PendingIntent.getActivity(
+                            context, 1001, mainIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+                    Intent stopIntent = new Intent(context, StopAlarmReceiver.class);
+                    stopIntent.setAction(StopAlarmReceiver.ACTION_STOP_ALARM);
+                    android.app.PendingIntent stopPi = android.app.PendingIntent.getBroadcast(
+                            context, 1002, stopIntent, android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+                    android.app.Notification notif = new androidx.core.app.NotificationCompat.Builder(context, AlarmForegroundService.CHANNEL_ID)
+                            .setSmallIcon(context.getApplicationInfo().icon != 0 ? context.getApplicationInfo().icon : android.R.drawable.ic_lock_idle_alarm)
+                            .setContentTitle(title)
+                            .setContentText(body)
+                            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
+                            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_ALARM)
+                            .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
+                            .setOngoing(true)
+                            .setAutoCancel(false)
+                            .setSound(null)
+                            .setContentIntent(fullPi)
+                            .setFullScreenIntent(fullPi, true)
+                            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "🛑 STOP ALARM", stopPi)
+                            .build();
+                    nm.notify(AlarmForegroundService.NOTIFICATION_ID, notif);
+                }
+            } catch (Exception ignored) {}
             AlarmSoundPlayer.getInstance().startAlarm(context);
         }
     }

@@ -11,7 +11,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -54,6 +58,11 @@ public class AdaptiveTrackingService extends Service {
     public static final String ACTION_STOP = "com.railwaytracking.app.ACTION_STOP_TRACKING";
 
     private PowerManager.WakeLock wakeLock;
+    private PowerManager.WakeLock alarmScreenWakeLock;
+    private LocationManager locationManager;
+    private LocationListener onboardGpsListener;
+    private long lastGpsTriggerEvalMs = 0L;
+    private boolean isRingingAlarm = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private boolean isTracking = false;
@@ -142,12 +151,76 @@ public class AdaptiveTrackingService extends Service {
         }
 
         isTracking = true;
+        isRingingAlarm = false;
+        syncOnboardGpsListener(prefs, alarmsMap);
         // Run fresh check after 10 seconds whenever alarm is armed/updated, then follow adaptive cadence
         handler.removeCallbacks(pollTask);
         handler.postDelayed(pollTask, 10000L);
         Log.d(TAG, "AdaptiveTrackingService active in foreground. Continuous telemetry polling scheduled.");
 
         return START_STICKY;
+    }
+
+    private void syncOnboardGpsListener(SharedPreferences prefs, JSONObject alarmsMap) {
+        boolean anyOnboardGps = false;
+        Iterator<String> keys = alarmsMap.keys();
+        while (keys.hasNext()) {
+            JSONObject alarm = alarmsMap.optJSONObject(keys.next());
+            if (alarm == null) continue;
+            String tn = alarm.optString("trainNumber", "").trim();
+            if (!tn.isEmpty() && prefs.getBoolean("onboard_gps_mode_" + tn, false)) {
+                anyOnboardGps = true;
+                break;
+            }
+        }
+        if (!anyOnboardGps) {
+            stopOnboardGpsListener();
+            return;
+        }
+        boolean hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (!hasFine && !hasCoarse) {
+            return;
+        }
+        if (locationManager == null) {
+            locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        }
+        if (locationManager == null || onboardGpsListener != null) return;
+
+        onboardGpsListener = new LocationListener() {
+            @Override
+            public void onLocationChanged(Location location) {
+                if (!isTracking || isRingingAlarm) return;
+                long now = System.currentTimeMillis();
+                if (now - lastGpsTriggerEvalMs >= 10_000L) {
+                    lastGpsTriggerEvalMs = now;
+                    performLiveTelemetryCheck();
+                }
+            }
+            @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+            @Override public void onProviderEnabled(String provider) {}
+            @Override public void onProviderDisabled(String provider) {}
+        };
+
+        try {
+            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 5000L, 10f, onboardGpsListener, Looper.getMainLooper());
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 15000L, 25f, onboardGpsListener, Looper.getMainLooper());
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void stopOnboardGpsListener() {
+        if (locationManager != null && onboardGpsListener != null) {
+            try {
+                locationManager.removeUpdates(onboardGpsListener);
+            } catch (Exception ignored) {}
+        }
+        onboardGpsListener = null;
     }
 
     private void performLiveTelemetryCheck() {
@@ -565,40 +638,121 @@ public class AdaptiveTrackingService extends Service {
     }
 
     private void triggerAlarmNow(String stationName, String trainNumber, String stationCode, String platform, int triggerMinutes) {
-        String cleanPlatform = (platform != null && !platform.equalsIgnoreCase("null") && !platform.equalsIgnoreCase("undefined")) ? platform : "";
+        if (isRingingAlarm) return;
+        isRingingAlarm = true;
+        isTracking = false;
+        handler.removeCallbacks(pollTask);
+        stopOnboardGpsListener();
 
-        // Dismiss the stale telemetry progress notification so user never sees old distance (e.g. 5.9km away) when alarm rings!
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {
+        String cleanPlatform = (platform != null && !platform.equalsIgnoreCase("null") && !platform.equalsIgnoreCase("undefined")) ? platform : "";
+        String alarmId = AdaptiveAlarmManager.buildAlarmId(trainNumber, stationCode);
+        String title = triggerMinutes == 0
+                ? ("🔔 Reached " + stationName)
+                : ("🔔 " + stationName + " in " + triggerMinutes + " mins");
+        String body = "Train " + trainNumber + " is near " + stationName + ". Tap to open or stop alarm.";
+
+        // Dismiss stale progress notification so user never sees old distance (e.g. 5.9km away) while ringing
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            try {
                 nm.cancel(AdaptiveAlarmManager.getNotificationId(trainNumber, stationCode));
+            } catch (Exception ignored) {}
+        }
+
+        // Persist ringing state so MainActivity / RingingAlarmOverlay opens cleanly on unlock/tap
+        getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("ringing_alarm_id", alarmId)
+                .putString("ringing_train_number", trainNumber)
+                .putString("ringing_station_code", stationCode)
+                .putString("ringing_station_name", stationName)
+                .putString("ringing_platform", cleanPlatform)
+                .putInt("ringing_trigger_minutes", triggerMinutes)
+                .apply();
+
+        // Wake screen bright out of Doze
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                if (alarmScreenWakeLock == null) {
+                    alarmScreenWakeLock = pm.newWakeLock(
+                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
+                            PowerManager.ACQUIRE_CAUSES_WAKEUP |
+                            PowerManager.ON_AFTER_RELEASE,
+                            "railtrack:adaptive_alarm_screen_wake"
+                    );
+                }
+                if (!alarmScreenWakeLock.isHeld()) {
+                    alarmScreenWakeLock.acquire(15_000L);
+                }
             }
         } catch (Exception ignored) {}
 
-        Intent serviceIntent = new Intent(this, AlarmForegroundService.class);
-        serviceIntent.putExtra("title", triggerMinutes == 0
-                ? ("🔔 Reached " + stationName)
-                : ("🔔 " + stationName + " in " + triggerMinutes + " mins"));
-        serviceIntent.putExtra("body", "Train " + trainNumber + " is near " + stationName + ". Tap to open or stop alarm.");
-        serviceIntent.putExtra("trainNumber", trainNumber);
-        serviceIntent.putExtra("stationCode", stationCode);
-        serviceIntent.putExtra("stationName", stationName);
-        serviceIntent.putExtra("platform", cleanPlatform);
-        serviceIntent.putExtra("triggerMinutes", triggerMinutes);
-        serviceIntent.putExtra("alarmId", AdaptiveAlarmManager.buildAlarmId(trainNumber, stationCode));
-
-        try {
+        // Post full-screen CATEGORY_ALARM notification with STOP ALARM action directly from this active FGS
+        if (nm != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent);
-            } else {
-                startService(serviceIntent);
+                NotificationChannel ch = new NotificationChannel(
+                        AlarmForegroundService.CHANNEL_ID,
+                        AlarmForegroundService.CHANNEL_NAME,
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                ch.setDescription("Continuous foreground departure alarms");
+                ch.enableVibration(true);
+                ch.setVibrationPattern(new long[]{0, 500, 250, 500, 250, 1000});
+                ch.setSound(null, null);
+                ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                ch.setBypassDnd(true);
+                nm.createNotificationChannel(ch);
             }
-        } catch (Exception ex) {
-            Log.e(TAG, "Failed launching AlarmForegroundService: " + ex.getMessage());
-            AlarmSoundPlayer.getInstance().startAlarm(this);
+
+            Intent mainIntent = new Intent(this, MainActivity.class);
+            mainIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            mainIntent.putExtra("from_alarm", true);
+            PendingIntent fullPi = PendingIntent.getActivity(
+                    this, 1001, mainIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+            Intent stopIntent = new Intent(this, StopAlarmReceiver.class);
+            stopIntent.setAction(StopAlarmReceiver.ACTION_STOP_ALARM);
+            PendingIntent stopPi = PendingIntent.getBroadcast(
+                    this, 1002, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+            Notification alarmNotif = new NotificationCompat.Builder(this, AlarmForegroundService.CHANNEL_ID)
+                    .setSmallIcon(getApplicationInfo().icon != 0 ? getApplicationInfo().icon : android.R.drawable.ic_lock_idle_alarm)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setOngoing(true)
+                    .setAutoCancel(false)
+                    .setSound(null)
+                    .setContentIntent(fullPi)
+                    .setFullScreenIntent(fullPi, true)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "🛑 STOP ALARM", stopPi)
+                    .build();
+
+            nm.notify(AlarmForegroundService.NOTIFICATION_ID, alarmNotif);
         }
 
-        stopTracking();
+        // Play continuous STREAM_ALARM audio + looping vibration DIRECTLY inside this active foreground service
+        // (avoids Android 14–16 background FGS-to-FGS mediaPlayback ForegroundServiceStartNotAllowedException
+        // and keeps WakeLock + foreground priority alive until user presses STOP ALARM).
+        AlarmSoundPlayer.getInstance().startAlarm(this);
+
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            boolean isScreenOn = pm != null && pm.isInteractive();
+            boolean isLocked = km != null && km.isKeyguardLocked();
+            if (!isScreenOn || isLocked) {
+                Intent mainIntent = new Intent(this, MainActivity.class);
+                mainIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                mainIntent.putExtra("from_alarm", true);
+                startActivity(mainIntent);
+            }
+        } catch (Exception ex) {
+            Log.w(TAG, "Could not launch MainActivity over lock screen: " + ex.getMessage());
+        }
     }
 
     private Notification buildGuardianNotification(String trainNumber, String stationName, int triggerMinutes, int totalAlarms) {
@@ -677,7 +831,9 @@ public class AdaptiveTrackingService extends Service {
 
     public void stopTracking() {
         isTracking = false;
+        isRingingAlarm = false;
         handler.removeCallbacks(pollTask);
+        stopOnboardGpsListener();
         stopForeground(true);
 
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -685,6 +841,11 @@ public class AdaptiveTrackingService extends Service {
             nm.cancel(NOTIFICATION_ID);
         }
 
+        if (alarmScreenWakeLock != null && alarmScreenWakeLock.isHeld()) {
+            try {
+                alarmScreenWakeLock.release();
+            } catch (Exception ignored) {}
+        }
         if (wakeLock != null && wakeLock.isHeld()) {
             try {
                 wakeLock.release();

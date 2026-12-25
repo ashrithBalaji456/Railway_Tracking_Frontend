@@ -1118,23 +1118,29 @@ public class AdaptiveAlarmManager {
         }
 
         Location bestLoc = null;
+        long now = System.currentTimeMillis();
         try {
             LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
             if (lm != null) {
-                for (String prov : new String[]{ LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER }) {
-                    try {
-                        Location cand = lm.getLastKnownLocation(prov);
-                        if (cand != null) {
-                            if (bestLoc == null || cand.getTime() > bestLoc.getTime()) {
+                Location gpsLoc = null;
+                try { gpsLoc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER); } catch (Exception ignored) {}
+                // Always prefer fresh satellite GPS_PROVIDER fix (<= 60s) so cell-tower/passive fixes
+                // never overwrite real Doppler speed with null/0 km/h.
+                if (gpsLoc != null && (now - gpsLoc.getTime()) <= 60_000L) {
+                    bestLoc = gpsLoc;
+                } else {
+                    for (String prov : new String[]{ LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER }) {
+                        try {
+                            Location cand = lm.getLastKnownLocation(prov);
+                            if (cand != null && (bestLoc == null || cand.getTime() > bestLoc.getTime())) {
                                 bestLoc = cand;
                             }
-                        }
-                    } catch (Exception ignored) {}
+                        } catch (Exception ignored) {}
+                    }
                 }
             }
         } catch (Exception ignored) {}
 
-        long now = System.currentTimeMillis();
         // If GPS fix is missing or older than 12 minutes, fall back cleanly so alarms never stall silently
         if (bestLoc == null || (now - bestLoc.getTime()) > 12 * 60 * 1000L) {
             return res;

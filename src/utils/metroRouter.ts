@@ -127,7 +127,7 @@ function resolveDirectionAndPlatform(
   }
   return {
     terminal,
-    platformLabel: `Platform ${goingForward ? '1' : '2'} • Towards ${terminal}`,
+    platformLabel: `Towards ${terminal} — check station board`,
   };
 }
 

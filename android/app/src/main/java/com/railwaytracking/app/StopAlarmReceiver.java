@@ -35,11 +35,26 @@ public class StopAlarmReceiver extends BroadcastReceiver {
         if (nm != null) {
             nm.cancel(AlarmReceiver.NOTIFICATION_ID);
             nm.cancel(AlarmForegroundService.NOTIFICATION_ID);
+            nm.cancel(MetroTrackingService.ALARM_NOTIFICATION_ID);
         }
-        if (tn != null && !tn.isEmpty() && sc != null && !sc.isEmpty()) {
+        prefsRead.edit()
+                .remove("ringing_alarm_id")
+                .remove("ringing_train_number")
+                .remove("ringing_train_name")
+                .remove("ringing_station_code")
+                .remove("ringing_station_name")
+                .remove("ringing_platform")
+                .remove("ringing_trigger_minutes")
+                .apply();
+        if (tn != null && !tn.isEmpty() && sc != null && !sc.isEmpty() && !"METRO".equalsIgnoreCase(sc)) {
             AdaptiveAlarmManager.getInstance().cancelAlarm(context, tn, sc);
-        } else {
+        } else if (!"METRO".equalsIgnoreCase(sc)) {
             AdaptiveAlarmManager.getInstance().cancelAllAlarms(context);
+        }
+        if (!"METRO".equalsIgnoreCase(sc) && AdaptiveAlarmManager.getInstance().getActiveAlarms(context).isEmpty()) {
+            try {
+                context.stopService(new Intent(context, AdaptiveTrackingService.class));
+            } catch (Exception ignored) {}
         }
 
         // 4. Push friendly confirmation notification onto the user's phone

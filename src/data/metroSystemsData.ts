@@ -118,8 +118,8 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
               "Blue Line"
             ],
             "platformByTerminal": {
-              "Miyapur": "Platform 1",
-              "L. B. Nagar": "Platform 2"
+              "L. B. Nagar": "Platform 1",
+              "Miyapur": "Platform 2"
             }
           },
           {
@@ -174,8 +174,8 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
               "Green Line"
             ],
             "platformByTerminal": {
-              "Miyapur": "Platform 1",
-              "L. B. Nagar": "Platform 2"
+              "L. B. Nagar": "Platform 1",
+              "Miyapur": "Platform 2"
             }
           },
           {
@@ -310,8 +310,8 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
               "Red Line"
             ],
             "platformByTerminal": {
-              "Nagole": "Platform 3",
-              "Raidurg": "Platform 4"
+              "Raidurg": "Platform 3",
+              "Nagole": "Platform 4"
             }
           },
           {
@@ -381,8 +381,8 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
               "Blue Line"
             ],
             "platformByTerminal": {
-              "JBS Parade Ground": "Platform 3",
-              "MG Bus Station (MGBS)": "Platform 4"
+              "JBS Parade Ground": "Platform 1",
+              "MG Bus Station (MGBS)": "Platform 2"
             }
           },
           {
@@ -528,7 +528,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Rithala": "Platform 1",
+              "Shaheed Sthal (New Bus Adda)": "Platform 2"
+            }
           },
           {
             "name": "Seelampur",
@@ -548,7 +552,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Yellow Line",
               "Violet Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Rithala": "Platform 3",
+              "Shaheed Sthal (New Bus Adda)": "Platform 4"
+            }
           },
           {
             "name": "Tis Hazari",
@@ -577,7 +585,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Green Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Rithala": "Platform 1",
+              "Shaheed Sthal (New Bus Adda)": "Platform 2"
+            }
           },
           {
             "name": "Kanhaiya Nagar",
@@ -596,7 +608,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Rithala": "Platform 1",
+              "Shaheed Sthal (New Bus Adda)": "Platform 2"
+            }
           },
           {
             "name": "Kohat Enclave",
@@ -667,7 +683,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Millennium City Centre Gurugram": "Platform 1",
+              "Samaypur Badli": "Platform 2"
+            }
           },
           {
             "name": "Model Town",
@@ -702,7 +722,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Red Line",
               "Violet Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Millennium City Centre Gurugram": "Platform 1",
+              "Samaypur Badli": "Platform 2"
+            }
           },
           {
             "name": "Chandni Chowk",
@@ -723,7 +747,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Airport Express (Orange)"
             ],
-            "railStationCode": "NDLS"
+            "railStationCode": "NDLS",
+            "platformByTerminal": {
+              "Millennium City Centre Gurugram": "Platform 1",
+              "Samaypur Badli": "Platform 2"
+            }
           },
           {
             "name": "Rajiv Chowk",
@@ -732,7 +760,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Millennium City Centre Gurugram": "Platform 1",
+              "Samaypur Badli": "Platform 2"
+            }
           },
           {
             "name": "Patel Chowk",
@@ -746,7 +778,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Violet Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Millennium City Centre Gurugram": "Platform 1",
+              "Samaypur Badli": "Platform 2"
+            }
           },
           {
             "name": "Udyog Bhawan",
@@ -770,7 +806,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Millennium City Centre Gurugram": "Platform 1",
+              "Samaypur Badli": "Platform 2"
+            }
           },
           {
             "name": "AIIMS",
@@ -789,7 +829,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Magenta Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Millennium City Centre Gurugram": "Platform 1",
+              "Samaypur Badli": "Platform 2"
+            }
           },
           {
             "name": "Malviya Nagar",
@@ -838,7 +882,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Gurugram Rapid Metro"
-            ]
+            ],
+            "platformByTerminal": {
+              "Millennium City Centre Gurugram": "Platform 1",
+              "Samaypur Badli": "Platform 2"
+            }
           },
           {
             "name": "MG Road",
@@ -874,7 +922,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Airport Express (Orange)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Dwarka Sector 21": "Platform 1",
+              "Noida Electronic City": "Platform 2"
+            }
           },
           {
             "name": "Dwarka Sector 8",
@@ -947,7 +999,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Magenta Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Noida Electronic City": "Platform 1",
+              "Dwarka Sector 21": "Platform 2"
+            }
           },
           {
             "name": "Janakpuri East",
@@ -976,7 +1032,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Noida Electronic City": "Platform 1",
+              "Dwarka Sector 21": "Platform 2"
+            }
           },
           {
             "name": "Ramesh Nagar",
@@ -995,7 +1055,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Green Line Kirti Nagar"
-            ]
+            ],
+            "platformByTerminal": {
+              "Noida Electronic City": "Platform 1",
+              "Dwarka Sector 21": "Platform 2"
+            }
           },
           {
             "name": "Shadipur",
@@ -1034,7 +1098,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Yellow Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Noida Electronic City": "Platform 3",
+              "Dwarka Sector 21": "Platform 4"
+            }
           },
           {
             "name": "Barakhamba Road",
@@ -1048,7 +1116,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Violet Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Noida Electronic City": "Platform 1",
+              "Dwarka Sector 21": "Platform 2"
+            }
           },
           {
             "name": "Supreme Court (Pragati Maidan)",
@@ -1067,7 +1139,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line (Vaishali)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Noida Electronic City": "Platform 1",
+              "Dwarka Sector 21": "Platform 2"
+            }
           },
           {
             "name": "Akshardham",
@@ -1081,7 +1157,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Noida Electronic City": "Platform 1",
+              "Dwarka Sector 21": "Platform 2"
+            }
           },
           {
             "name": "Mayur Vihar Extension",
@@ -1115,7 +1195,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Magenta Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Noida Electronic City": "Platform 1",
+              "Dwarka Sector 21": "Platform 2"
+            }
           },
           {
             "name": "Golf Course",
@@ -1139,7 +1223,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Noida Aqua Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Noida Electronic City": "Platform 1",
+              "Dwarka Sector 21": "Platform 2"
+            }
           },
           {
             "name": "Noida Sector 61",
@@ -1180,7 +1268,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Vaishali": "Platform 3",
+              "Yamuna Bank": "Platform 4"
+            }
           },
           {
             "name": "Laxmi Nagar",
@@ -1204,7 +1296,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Vaishali": "Platform 1",
+              "Yamuna Bank": "Platform 2"
+            }
           },
           {
             "name": "Anand Vihar",
@@ -1215,7 +1311,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
               "Pink Line",
               "Namo Bharat RRTS"
             ],
-            "railStationCode": "ANVT"
+            "railStationCode": "ANVT",
+            "platformByTerminal": {
+              "Vaishali": "Platform 1",
+              "Yamuna Bank": "Platform 2"
+            }
           },
           {
             "name": "Kaushambi",
@@ -1246,7 +1346,10 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Red Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Brigadier Hoshiar Singh": "Platform 3 / 4"
+            }
           },
           {
             "name": "Ashok Park Main",
@@ -1255,7 +1358,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Green Line Kirti Nagar"
-            ]
+            ],
+            "platformByTerminal": {
+              "Brigadier Hoshiar Singh": "Platform 1",
+              "Inderlok": "Platform 2"
+            }
           },
           {
             "name": "Punjabi Bagh",
@@ -1269,7 +1376,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Brigadier Hoshiar Singh": "Platform 3",
+              "Inderlok": "Platform 4"
+            }
           },
           {
             "name": "Shivaji Park",
@@ -1380,7 +1491,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Green Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Kirti Nagar": "Platform 2",
+              "Ashok Park Main": "Platform 1"
+            }
           },
           {
             "name": "Satguru Ram Singh Marg",
@@ -1394,7 +1509,10 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Ashok Park Main": "Platform 3"
+            }
           }
         ]
       },
@@ -1416,7 +1534,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Red Line",
               "Yellow Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Raja Nahar Singh (Ballabhgarh)": "Platform 5",
+              "Kashmere Gate": "Platform 6"
+            }
           },
           {
             "name": "Lal Qila",
@@ -1445,7 +1567,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Raja Nahar Singh (Ballabhgarh)": "Platform 3",
+              "Kashmere Gate": "Platform 4"
+            }
           },
           {
             "name": "Janpath",
@@ -1459,7 +1585,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Yellow Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Raja Nahar Singh (Ballabhgarh)": "Platform 3",
+              "Kashmere Gate": "Platform 4"
+            }
           },
           {
             "name": "Khan Market",
@@ -1483,7 +1613,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Raja Nahar Singh (Ballabhgarh)": "Platform 1",
+              "Kashmere Gate": "Platform 2"
+            }
           },
           {
             "name": "Moolchand",
@@ -1507,7 +1641,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Magenta Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Raja Nahar Singh (Ballabhgarh)": "Platform 1",
+              "Kashmere Gate": "Platform 2"
+            }
           },
           {
             "name": "Govind Puri",
@@ -1625,7 +1763,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Yellow Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Shiv Vihar": "Platform 3",
+              "Majlis Park": "Platform 4"
+            }
           },
           {
             "name": "Shalimar Bagh",
@@ -1653,7 +1795,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Green Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Shiv Vihar": "Platform 1",
+              "Majlis Park": "Platform 2"
+            }
           },
           {
             "name": "ESI Basaidarapur",
@@ -1667,7 +1813,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Shiv Vihar": "Platform 3",
+              "Majlis Park": "Platform 4"
+            }
           },
           {
             "name": "Mayapuri",
@@ -1729,7 +1879,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Violet Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Shiv Vihar": "Platform 3",
+              "Majlis Park": "Platform 4"
+            }
           },
           {
             "name": "Vinobapuri",
@@ -1754,7 +1908,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Shiv Vihar": "Platform 3",
+              "Majlis Park": "Platform 4"
+            }
           },
           {
             "name": "Mayur Vihar Pocket 1",
@@ -1789,7 +1947,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Blue Line (Vaishali Branch)"
             ],
-            "railStationCode": "ANVT"
+            "railStationCode": "ANVT",
+            "platformByTerminal": {
+              "Shiv Vihar": "Platform 3",
+              "Majlis Park": "Platform 4"
+            }
           },
           {
             "name": "Karkarduma",
@@ -1798,7 +1960,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line (Vaishali Branch)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Shiv Vihar": "Platform 3",
+              "Majlis Park": "Platform 4"
+            }
           },
           {
             "name": "Karkarduma Court",
@@ -1822,7 +1988,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Red Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Shiv Vihar": "Platform 3",
+              "Majlis Park": "Platform 4"
+            }
           },
           {
             "name": "Jaffrabad",
@@ -1873,7 +2043,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Botanical Garden": "Platform 3",
+              "Krishna Park Extension": "Platform 4"
+            }
           },
           {
             "name": "Dabri Mor - Janakpuri South",
@@ -1932,7 +2106,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Yellow Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Botanical Garden": "Platform 3",
+              "Krishna Park Extension": "Platform 4"
+            }
           },
           {
             "name": "Panchsheel Park",
@@ -1961,7 +2139,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Violet Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Botanical Garden": "Platform 3",
+              "Krishna Park Extension": "Platform 4"
+            }
           },
           {
             "name": "Okhla NSIC",
@@ -2005,7 +2187,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Botanical Garden": "Platform 3",
+              "Krishna Park Extension": "Platform 4"
+            }
           }
         ]
       },
@@ -2027,7 +2213,10 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Yellow Line"
             ],
-            "railStationCode": "NDLS"
+            "railStationCode": "NDLS",
+            "platformByTerminal": {
+              "Yashobhoomi Dwarka Sector 25": "Platform 1"
+            }
           },
           {
             "name": "Shivaji Stadium",
@@ -2041,7 +2230,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Yashobhoomi Dwarka Sector 25": "Platform 1",
+              "New Delhi": "Platform 2"
+            }
           },
           {
             "name": "Delhi Aerocity",
@@ -2060,7 +2253,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "New Delhi": "Platform 3",
+              "Yashobhoomi Dwarka Sector 25": "Platform 4"
+            }
           },
           {
             "name": "Yashobhoomi Dwarka Sector 25",
@@ -2086,7 +2283,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Dhansa Bus Stand": "Platform 5",
+              "Dwarka": "Platform 4"
+            }
           },
           {
             "name": "Nangli",
@@ -2122,7 +2323,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Yellow Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Sector 55-56": "Platform 1",
+              "Sikanderpur": "Platform 2"
+            }
           },
           {
             "name": "DLF Phase 2",
@@ -2193,7 +2398,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Depot Station": "Platform 2 (via Noida Sec 51 skywalk)",
+              "Noida Sector 52": "Platform 1 (via Noida Sec 51 skywalk)"
+            }
           },
           {
             "name": "Noida Sector 50",
@@ -2333,7 +2542,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Line 2A (Yellow)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Ghatkopar": "Platform 1",
+              "Versova": "Platform 2"
+            }
           },
           {
             "name": "Azad Nagar",
@@ -2353,7 +2566,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Line 7 (Red)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Ghatkopar": "Platform 1",
+              "Versova": "Platform 2"
+            }
           },
           {
             "name": "Chakala (J.B. Nagar)",
@@ -2372,7 +2589,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Line 3 (Aqua Underground)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Ghatkopar": "Platform 1",
+              "Versova": "Platform 2"
+            }
           },
           {
             "name": "Saki Naka",
@@ -2499,7 +2720,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Line 1 (Blue)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Dahisar East": "Platform 1",
+              "DN Nagar": "Platform 2"
+            }
           }
         ]
       },
@@ -2589,7 +2814,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Line 1 (Blue)"
-            ]
+            ],
+            "platformByTerminal": {
+              "WEH (Gundavali)": "Platform 1",
+              "Dahisar East": "Platform 2"
+            }
           }
         ]
       },
@@ -2625,7 +2854,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Line 1 (Blue)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Cuffe Parade": "Platform 1",
+              "Aarey JVLR": "Platform 2"
+            }
           },
           {
             "name": "CSMIA T2",
@@ -2960,7 +3193,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Green Line"
             ],
-            "railStationCode": "SBC"
+            "railStationCode": "SBC",
+            "platformByTerminal": {
+              "Whitefield (Kadugodi)": "Platform 1",
+              "Challaghatta": "Platform 2"
+            }
           },
           {
             "name": "City Railway Station",
@@ -3133,7 +3370,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Purple Line"
             ],
-            "railStationCode": "SBC"
+            "railStationCode": "SBC",
+            "platformByTerminal": {
+              "Madavara": "Platform 3",
+              "Silk Institute": "Platform 4"
+            }
           },
           {
             "name": "Chickpete",
@@ -3172,7 +3413,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Yellow Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Madavara": "Platform 1",
+              "Silk Institute": "Platform 2"
+            }
           },
           {
             "name": "Banashankari",
@@ -3233,7 +3478,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Green Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Delta Electronics Bommasandra": "Platform 3",
+              "RV Road": "Platform 4"
+            }
           },
           {
             "name": "Ragigudda",
@@ -3247,7 +3496,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Pink Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "RV Road": "Platform 1",
+              "Delta Electronics Bommasandra": "Platform 2"
+            }
           },
           {
             "name": "BTM Layout",
@@ -3353,7 +3606,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Yellow Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "S.G. Palya (Tavarekere)": "Platform 3",
+              "Kalena Agrahara": "Platform 4"
+            }
           },
           {
             "name": "S.G. Palya (Tavarekere)",
@@ -3404,7 +3661,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Yellow Line (Airport)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Dakshineswar": "Platform 1",
+              "Kavi Subhash (New Garia)": "Platform 2"
+            }
           },
           {
             "name": "Dum Dum",
@@ -3454,7 +3715,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Green Line (East–West Underwater)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Dakshineswar": "Platform 1",
+              "Kavi Subhash (New Garia)": "Platform 2"
+            }
           },
           {
             "name": "Park Street",
@@ -3528,7 +3793,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Orange Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Dakshineswar": "Platform 1",
+              "Kavi Subhash (New Garia)": "Platform 2"
+            }
           }
         ]
       },
@@ -3565,7 +3834,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line (North–South)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Salt Lake Sector V": "Platform 1",
+              "Howrah Maidan": "Platform 2"
+            }
           },
           {
             "name": "Sealdah",
@@ -3675,7 +3948,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line (North–South)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Beleghata": "Platform 3",
+              "Kavi Subhash (New Garia)": "Platform 4"
+            }
           },
           {
             "name": "Satyajit Ray",
@@ -3736,7 +4013,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line (North–South)"
-            ]
+            ],
+            "platformByTerminal": {
+              "Noapara": "Platform 3",
+              "Jai Hind (Kolkata Airport)": "Platform 4"
+            }
           },
           {
             "name": "Dum Dum Cantonment",
@@ -3847,7 +4128,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Green Line"
             ],
-            "railStationCode": "MAS"
+            "railStationCode": "MAS",
+            "platformByTerminal": {
+              "Chennai International Airport": "Platform 5",
+              "Wimco Nagar Depot": "Platform 6"
+            }
           },
           {
             "name": "Government Estate",
@@ -3902,7 +4187,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Green Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Chennai International Airport": "Platform 1",
+              "Wimco Nagar Depot": "Platform 2"
+            }
           },
           {
             "name": "Nanganallur Road",
@@ -3940,7 +4229,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Blue Line"
             ],
-            "railStationCode": "MAS"
+            "railStationCode": "MAS",
+            "platformByTerminal": {
+              "St. Thomas Mount": "Platforms 1–4",
+              "MGR Central (Chennai Central)": "Platforms 1–4"
+            }
           },
           {
             "name": "Egmore",
@@ -4020,7 +4313,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Blue Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "St. Thomas Mount": "Platform 3",
+              "MGR Central (Chennai Central)": "Platform 4"
+            }
           },
           {
             "name": "St. Thomas Mount",
@@ -4113,7 +4410,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Aqua Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Swargate": "Platform 3",
+              "PCMC Bhavan": "Platform 4"
+            }
           },
           {
             "name": "Kasba Peth",
@@ -4189,7 +4490,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Purple Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Ramwadi": "Platform 1",
+              "Vanaz": "Platform 2"
+            }
           },
           {
             "name": "Mangalwar Peth (RTO)",
@@ -4294,7 +4599,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "North–South Red"
-            ]
+            ],
+            "platformByTerminal": {
+              "Vastral Gam": "Platform 1",
+              "Thaltej Gam": "Platform 2"
+            }
           },
           {
             "name": "Shahpur",
@@ -4396,7 +4705,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "East–West (Blue) Corridor"
-            ]
+            ],
+            "platformByTerminal": {
+              "APMC": "Platform 3",
+              "Mahatma Mandir": "Platform 4"
+            }
           },
           {
             "name": "Usmanpura",
@@ -4700,7 +5013,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Kochi Water Metro"
-            ]
+            ],
+            "platformByTerminal": {
+              "Aluva": "Platform 1",
+              "Thrippunithura Terminal": "Platform 2"
+            }
           },
           {
             "name": "Thaikoodam",
@@ -5008,7 +5325,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Aqua Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Automotive Square": "Platform 1",
+              "Khapri": "Platform 2"
+            }
           },
           {
             "name": "Congress Nagar",
@@ -5126,7 +5447,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Orange Line"
-            ]
+            ],
+            "platformByTerminal": {
+              "Prajapati Nagar": "Platform 3",
+              "Lokmanya Nagar": "Platform 4"
+            }
           },
           {
             "name": "Jhansi Rani Square",
@@ -5522,7 +5847,10 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Delhi Pink Metro"
             ],
-            "railStationCode": "NZM"
+            "railStationCode": "NZM",
+            "platformByTerminal": {
+              "Modipuram": "Platform 1"
+            }
           },
           {
             "name": "New Ashok Nagar",
@@ -5531,7 +5859,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "isInterchange": true,
             "interchangeLines": [
               "Delhi Blue Metro"
-            ]
+            ],
+            "platformByTerminal": {
+              "Modipuram": "Platform 1",
+              "Sarai Kale Khan": "Platform 2"
+            }
           },
           {
             "name": "Anand Vihar",
@@ -5541,7 +5873,11 @@ export const METRO_SYSTEMS: MetroCitySystem[] = [
             "interchangeLines": [
               "Delhi Blue/Pink Metro"
             ],
-            "railStationCode": "ANVT"
+            "railStationCode": "ANVT",
+            "platformByTerminal": {
+              "Modipuram": "Platform 1",
+              "Sarai Kale Khan": "Platform 2"
+            }
           },
           {
             "name": "Sahibabad",

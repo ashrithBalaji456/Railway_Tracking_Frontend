@@ -48,10 +48,13 @@ public class MetroTrackingService extends Service {
     public static final String PREFS_NAME = "MetroTrackingPrefs";
     public static final String CHANNEL_STATUS_ID = "railtrack_metro_status_v1";
     public static final String CHANNEL_ALERT_ID = "railtrack_metro_alert_v1";
+    public static final String CHANNEL_ALARM_RING_ID = "railtrack_metro_alarm_ring_v1";
     public static final int STATUS_NOTIFICATION_ID = 8901;
+    public static final int ALARM_NOTIFICATION_ID = 8905;
     public static final String ACTION_STOP = "com.railwaytracking.app.ACTION_STOP_METRO";
 
     private PowerManager.WakeLock wakeLock;
+    private PowerManager.WakeLock alarmScreenWakeLock;
     private LocationManager locationManager;
     private LocationListener locationListener;
     private JSONArray stopsArray = new JSONArray();
@@ -220,20 +223,68 @@ public class MetroTrackingService extends Service {
     private void evaluateLocation(double userLat, double userLng) {
         if (stopsArray == null || stopsArray.length() == 0) return;
 
+        int n = stopsArray.length();
+        int bestSegIdx = currentFlatIndex;
+        double bestSegT = 0.0;
+        double bestLineDistKm = Double.MAX_VALUE;
+        boolean foundSegment = false;
+
+        // 1. Project GPS onto forward route segments so fast trains / tunnel gaps never skip stations
+        for (int i = currentFlatIndex; i < n - 1; i++) {
+            JSONObject a = stopsArray.optJSONObject(i);
+            JSONObject b = stopsArray.optJSONObject(i + 1);
+            if (a == null || b == null || !a.has("lat") || !b.has("lat")) continue;
+            double latA = a.optDouble("lat", Double.NaN);
+            double lngA = a.optDouble("lng", Double.NaN);
+            double latB = b.optDouble("lat", Double.NaN);
+            double lngB = b.optDouble("lng", Double.NaN);
+            if (Double.isNaN(latA) || Double.isNaN(lngA) || Double.isNaN(latB) || Double.isNaN(lngB)) continue;
+
+            double cosLat = Math.cos(Math.toRadians((latA + latB) * 0.5));
+            double ax = lngA * cosLat;
+            double ay = latA;
+            double bx = lngB * cosLat;
+            double by = latB;
+            double px = userLng * cosLat;
+            double py = userLat;
+            double dx = bx - ax;
+            double dy = by - ay;
+            double len2 = dx * dx + dy * dy;
+            double t = len2 > 1e-10 ? Math.max(0.0, Math.min(1.0, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0.0;
+
+            double projLat = latA + t * (latB - latA);
+            double projLng = lngA + t * (lngB - lngA);
+            double dKm = haversineKm(userLat, userLng, projLat, projLng);
+            if (dKm < bestLineDistKm) {
+                bestLineDistKm = dKm;
+                bestSegIdx = i;
+                bestSegT = t;
+                foundSegment = true;
+            }
+        }
+
         int bestIdx = currentFlatIndex;
-        double bestDistKm = Double.MAX_VALUE;
+        if (foundSegment && bestLineDistKm <= 0.60) {
+            JSONObject segB = stopsArray.optJSONObject(bestSegIdx + 1);
+            double distToB = (segB != null && segB.has("lat") && segB.has("lng"))
+                    ? haversineKm(userLat, userLng, segB.optDouble("lat", Double.NaN), segB.optDouble("lng", Double.NaN))
+                    : Double.MAX_VALUE;
+            boolean reachedNext = bestSegT >= 0.85 || distToB <= 0.22;
+            bestIdx = Math.min(n - 1, reachedNext ? bestSegIdx + 1 : bestSegIdx);
+        } else {
+            double bestPinDistKm = Double.MAX_VALUE;
+            for (int i = currentFlatIndex; i < n; i++) {
+                JSONObject stop = stopsArray.optJSONObject(i);
+                if (stop == null || !stop.has("lat") || !stop.has("lng")) continue;
+                double sLat = stop.optDouble("lat", Double.NaN);
+                double sLng = stop.optDouble("lng", Double.NaN);
+                if (Double.isNaN(sLat) || Double.isNaN(sLng)) continue;
 
-        for (int i = currentFlatIndex; i < stopsArray.length(); i++) {
-            JSONObject stop = stopsArray.optJSONObject(i);
-            if (stop == null || !stop.has("lat") || !stop.has("lng")) continue;
-            double sLat = stop.optDouble("lat", Double.NaN);
-            double sLng = stop.optDouble("lng", Double.NaN);
-            if (Double.isNaN(sLat) || Double.isNaN(sLng)) continue;
-
-            double dKm = haversineKm(userLat, userLng, sLat, sLng);
-            if (dKm <= 0.32 && dKm < bestDistKm) {
-                bestDistKm = dKm;
-                bestIdx = i;
+                double dKm = haversineKm(userLat, userLng, sLat, sLng);
+                if (dKm <= 0.38 && dKm < bestPinDistKm) {
+                    bestPinDistKm = dKm;
+                    bestIdx = i;
+                }
             }
         }
 
@@ -247,10 +298,10 @@ public class MetroTrackingService extends Service {
             checkAndTriggerStopAlerts(currentFlatIndex);
         }
 
-        evaluateMetroDepartureWakeAlarm(userLat, userLng);
+        evaluateMetroDepartureWakeAlarm(userLat, userLng, foundSegment ? bestSegIdx : -1, bestSegT);
     }
 
-    private void evaluateMetroDepartureWakeAlarm(double userLat, double userLng) {
+    private void evaluateMetroDepartureWakeAlarm(double userLat, double userLng, int segIdx, double segT) {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         wakeAlarmEnabled = prefs.getBoolean("wakeAlarmEnabled", true);
         wakeTriggerMode = prefs.getString("wakeTriggerMode", "ON_LEAVE_PREV");
@@ -272,12 +323,13 @@ public class MetroTrackingService extends Service {
         double nextLat = next.optDouble("lat", Double.NaN);
         double nextLng = next.optDouble("lng", Double.NaN);
 
+        boolean movingAlongFinalSeg = (segIdx == currentFlatIndex && segT >= 0.20) || (segIdx > currentFlatIndex);
         boolean departedPrev = !Double.isNaN(prevLat) && !Double.isNaN(prevLng)
-                && haversineKm(userLat, userLng, prevLat, prevLng) >= 0.25;
+                && haversineKm(userLat, userLng, prevLat, prevLng) >= 0.22;
         boolean approachingTarget = !Double.isNaN(nextLat) && !Double.isNaN(nextLng)
                 && haversineKm(userLat, userLng, nextLat, nextLng) <= 0.65;
 
-        if (departedPrev || approachingTarget) {
+        if (movingAlongFinalSeg || departedPrev || approachingTarget) {
             cancelTunnelFallback();
             int targetIdx = currentFlatIndex + 1;
             String targetName = next.optString("name", destinationName);
@@ -441,30 +493,117 @@ public class MetroTrackingService extends Service {
     private void launchMetroWakeAlarm(String key, String title, String body, String stationName, String lineName, String platform) {
         loadFiredKeys(getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("firedKeys", ""));
         if (firedKeys.contains(key)) return;
-        firedKeys.add(key);
-        saveFiredKeys();
 
+        String resolvedStation = stationName != null ? stationName : destinationName;
+        String resolvedLine = lineName != null ? lineName : "Metro Wake Alarm";
+        String resolvedPlatform = platform != null ? platform : "";
+        String alarmId = "METRO_" + resolvedStation.toUpperCase();
+
+        // Persist ringing state so MainActivity / RingingAlarmOverlay shows Stop/Snooze when unlocked or tapped
+        getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("ringing_alarm_id", alarmId)
+                .putString("ringing_train_number", cityName + " Metro")
+                .putString("ringing_train_name", resolvedLine)
+                .putString("ringing_station_code", "METRO")
+                .putString("ringing_station_name", resolvedStation)
+                .putString("ringing_platform", resolvedPlatform)
+                .putInt("ringing_trigger_minutes", 1)
+                .apply();
+
+        // Wake screen out of Doze directly from this active foreground service
         try {
-            Intent alarmIntent = new Intent(this, AlarmForegroundService.class);
-            alarmIntent.putExtra("alarmId", "METRO_" + (stationName != null ? stationName.toUpperCase() : "STOP"));
-            alarmIntent.putExtra("title", title);
-            alarmIntent.putExtra("body", body);
-            alarmIntent.putExtra("trainNumber", cityName + " Metro");
-            alarmIntent.putExtra("trainName", lineName != null ? lineName : "Metro Wake Alarm");
-            alarmIntent.putExtra("stationCode", "METRO");
-            alarmIntent.putExtra("stationName", stationName != null ? stationName : destinationName);
-            alarmIntent.putExtra("platform", platform != null ? platform : "");
-            alarmIntent.putExtra("triggerMinutes", 1);
-            alarmIntent.putExtra("isTestAlarm", false);
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(alarmIntent);
-            } else {
-                startService(alarmIntent);
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                if (alarmScreenWakeLock == null) {
+                    alarmScreenWakeLock = pm.newWakeLock(
+                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
+                            PowerManager.ACQUIRE_CAUSES_WAKEUP |
+                            PowerManager.ON_AFTER_RELEASE,
+                            "metrotrack:alarm_ring_screen_wake"
+                    );
+                }
+                if (!alarmScreenWakeLock.isHeld()) {
+                    alarmScreenWakeLock.acquire(15_000L);
+                }
             }
+        } catch (Exception ex) {
+            Log.w(TAG, "Metro screen wake lock warning: " + ex.getMessage());
+        }
+
+        // Post high-priority CATEGORY_ALARM full-screen notification with STOP ALARM action on silent ring channel
+        // (so AlarmSoundPlayer owns exclusive continuous STREAM_ALARM looping playback).
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            openIntent.putExtra("from_alarm", true);
+            PendingIntent fullPi = PendingIntent.getActivity(
+                    this,
+                    8920,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+
+            Intent stopIntent = new Intent(this, StopAlarmReceiver.class);
+            stopIntent.setAction(StopAlarmReceiver.ACTION_STOP_ALARM);
+            PendingIntent stopPi = PendingIntent.getBroadcast(
+                    this,
+                    8921,
+                    stopIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+
+            Notification alarmNotif = new NotificationCompat.Builder(this, CHANNEL_ALARM_RING_ID)
+                    .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setOngoing(true)
+                    .setAutoCancel(false)
+                    .setSound(null)
+                    .setContentIntent(fullPi)
+                    .setFullScreenIntent(fullPi, true)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "STOP ALARM", stopPi)
+                    .build();
+
+            nm.notify(ALARM_NOTIFICATION_ID, alarmNotif);
+        }
+
+        // Play continuous STREAM_ALARM audio + looping vibration DIRECTLY inside MetroTrackingService
+        // (avoids Android 14–16 background FGS-to-FGS mediaPlayback ForegroundServiceStartNotAllowedException).
+        boolean audioStarted = false;
+        try {
+            AlarmSoundPlayer.getInstance().startAlarm(this);
+            audioStarted = true;
         } catch (Exception e) {
-            Log.w(TAG, "AlarmForegroundService fallback to notification in MetroTrackingService: " + e.getMessage());
+            Log.e(TAG, "Direct AlarmSoundPlayer failed in MetroTrackingService: " + e.getMessage(), e);
+        }
+
+        if (audioStarted) {
+            firedKeys.add(key);
+            saveFiredKeys();
+        } else {
             fireMetroAlert(key, title, body, true);
+        }
+
+        // Optionally bring MainActivity over lock screen if device is locked or screen off
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            boolean isScreenOn = pm != null && pm.isInteractive();
+            boolean isLocked = km != null && km.isKeyguardLocked();
+            if (!isScreenOn || isLocked) {
+                Intent mainIntent = new Intent(this, MainActivity.class);
+                mainIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                mainIntent.putExtra("from_alarm", true);
+                startActivity(mainIntent);
+            }
+        } catch (Exception ex) {
+            Log.w(TAG, "Could not open MainActivity over lock screen for Metro alarm: " + ex.getMessage());
         }
     }
 
@@ -649,6 +788,19 @@ public class MetroTrackingService extends Service {
         alertCh.enableVibration(true);
         alertCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannel(alertCh);
+
+        NotificationChannel alarmRingCh = new NotificationChannel(
+                CHANNEL_ALARM_RING_ID,
+                "Metro Continuous Wake Alarm",
+                NotificationManager.IMPORTANCE_HIGH
+        );
+        alarmRingCh.setDescription("Full-screen looping wake-up alarm for Metro interchanges and final stops");
+        alarmRingCh.enableVibration(true);
+        alarmRingCh.setVibrationPattern(new long[]{0, 500, 250, 500, 250, 1000});
+        alarmRingCh.setSound(null, null);
+        alarmRingCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        alarmRingCh.setBypassDnd(true);
+        nm.createNotificationChannel(alarmRingCh);
     }
 
     private void loadFiredKeys(String raw) {
@@ -694,6 +846,11 @@ public class MetroTrackingService extends Service {
                 locationManager.removeUpdates(locationListener);
             } catch (Exception ignored) {}
         }
+        if (alarmScreenWakeLock != null && alarmScreenWakeLock.isHeld()) {
+            try {
+                alarmScreenWakeLock.release();
+            } catch (Exception ignored) {}
+        }
         if (wakeLock != null && wakeLock.isHeld()) {
             try {
                 wakeLock.release();
@@ -710,6 +867,11 @@ public class MetroTrackingService extends Service {
         if (locationManager != null && locationListener != null) {
             try {
                 locationManager.removeUpdates(locationListener);
+            } catch (Exception ignored) {}
+        }
+        if (alarmScreenWakeLock != null && alarmScreenWakeLock.isHeld()) {
+            try {
+                alarmScreenWakeLock.release();
             } catch (Exception ignored) {}
         }
         if (wakeLock != null && wakeLock.isHeld()) {

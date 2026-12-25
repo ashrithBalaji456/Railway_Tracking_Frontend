@@ -283,7 +283,7 @@ export function parsePartialRouteOverride(rawMsg?: string | null): PartialRouteO
     /\bNew\s+(?:Source|Origin)\s*:?\s*([A-Z0-9 .,'&-]+?(?:\([A-Z0-9]{1,6}\))?(?:\s*\(Non[- ]?Route[^)]*\)?)?)(?=\s*\.\s|\s*\.$|\s*,\s*(?:New|Train|Partially|Short)|\s*\||$)/i
   );
   const spanMatch = clean.match(
-    /\b(?:Partially\s+Cancelled|Short[- ]?Terminated|Short[- ]?Originated)\s+(?:from|between)\s*:?\s*([^(|;]+?(?:\([A-Z0-9]{1,6}\))?)\s+(?:to|and|-)\s+([^(|;.]+?(?:\([A-Z0-9]{1,6}\))?)/i
+    /\b(?:Partially\s+Cancelled|Short[- ]?Terminated|Short[- ]?Originated)\s+(?:from|between)\s*:?\s*([^|;]+?(?:\([A-Z0-9]{1,6}\))?)\s+(?:to|and|-)\s+([^|;]+?(?:\([A-Z0-9]{1,6}\))?)(?=\s*(?:\.\s|\.$|,|\||;|New\s+(?:Destination|Source|Origin)|Train\s+|Now\s+it|Partially|Short[- ]?|$))/i
   );
 
   const newDestination = destMatch ? parseStationToken(destMatch[1]) : null;

@@ -472,10 +472,17 @@ public class NativeAlarmPlugin extends Plugin {
     public void stopAlarm(PluginCall call) {
         Context context = getContext();
 
+        String sc = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("ringing_station_code", "");
         try {
             Intent stopService = new Intent(context, AlarmForegroundService.class);
             context.stopService(stopService);
         } catch (Exception ignored) {}
+        if (!"METRO".equalsIgnoreCase(sc) && AdaptiveAlarmManager.getInstance().getActiveAlarms(context).isEmpty()) {
+            try {
+                context.stopService(new Intent(context, AdaptiveTrackingService.class));
+            } catch (Exception ignored) {}
+        }
 
         AlarmSoundPlayer.getInstance().stopAlarm(context);
 
@@ -483,6 +490,7 @@ public class NativeAlarmPlugin extends Plugin {
         if (nm != null) {
             nm.cancel(AlarmReceiver.NOTIFICATION_ID);
             nm.cancel(AlarmForegroundService.NOTIFICATION_ID);
+            nm.cancel(MetroTrackingService.ALARM_NOTIFICATION_ID);
             nm.cancel(7701);
         }
 
@@ -557,6 +565,7 @@ public class NativeAlarmPlugin extends Plugin {
         if (nm != null) {
             nm.cancel(AlarmReceiver.NOTIFICATION_ID);
             nm.cancel(AlarmForegroundService.NOTIFICATION_ID);
+            nm.cancel(MetroTrackingService.ALARM_NOTIFICATION_ID);
         }
 
         android.content.SharedPreferences prefs = context.getSharedPreferences(AdaptiveAlarmManager.PREFS_NAME, Context.MODE_PRIVATE);
@@ -842,7 +851,7 @@ public class NativeAlarmPlugin extends Plugin {
             }
             try {
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 2f, nativeLocationListener, Looper.getMainLooper());
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, nativeLocationListener, Looper.getMainLooper());
                     Location lastGps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
                     if (lastGps != null) latestNativeLocation = lastGps;
                 }
@@ -880,6 +889,7 @@ public class NativeAlarmPlugin extends Plugin {
             return;
         }
         Location best = latestNativeLocation;
+        long nowMs = System.currentTimeMillis();
         try {
             LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
             if (lm != null) {
@@ -887,9 +897,24 @@ public class NativeAlarmPlugin extends Plugin {
                 Location net = null;
                 try { gps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER); } catch (Exception ignored) {}
                 try { net = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER); } catch (Exception ignored) {}
-                for (Location cand : new Location[]{gps, net}) {
-                    if (cand != null && (best == null || cand.getTime() > best.getTime())) {
-                        best = cand;
+
+                Location newestGps = null;
+                if (best != null && LocationManager.GPS_PROVIDER.equals(best.getProvider())) {
+                    newestGps = best;
+                }
+                if (gps != null && (newestGps == null || gps.getTime() > newestGps.getTime())) {
+                    newestGps = gps;
+                }
+
+                // Always prefer satellite GPS_PROVIDER if fresh (<= 15s) so cell-tower NETWORK_PROVIDER
+                // never overwrites real Doppler speed with null/0 km/h during slow starts or cruising.
+                if (newestGps != null && (nowMs - newestGps.getTime()) <= 15_000L) {
+                    best = newestGps;
+                } else {
+                    for (Location cand : new Location[]{gps, net}) {
+                        if (cand != null && (best == null || cand.getTime() > best.getTime())) {
+                            best = cand;
+                        }
                     }
                 }
             }
