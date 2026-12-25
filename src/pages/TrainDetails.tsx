@@ -7,6 +7,7 @@ import FoodOnTrackModal from '../components/FoodOnTrackModal';
 import TrainRouteMiniMap from '../components/TrainRouteMiniMap';
 import CoachLayout3D, { type CoachCompositionData } from '../components/CoachLayout3D';
 import RakeTypeBadge from '../components/RakeTypeBadge';
+import TrainCorridorNearView from '../components/TrainCorridorNearView';
 import api, {
   getTrainCoaches,
   getTrainCoachesAtStation,
@@ -311,6 +312,7 @@ export default function TrainDetails() {
   const [favoriteId, setFavoriteId] = useState<number | null>(() => initialSnap?.favoriteId ?? null);
   const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
   const [showCoachLayout, setShowCoachLayout] = useState(false);
+  const [detailTab, setDetailTab] = useState<'RUNNING' | 'NEAR'>('RUNNING');
   const [coachComposition, setCoachComposition] = useState<CoachCompositionData | null>(null);
   const [coachLoading, setCoachLoading] = useState(false);
   const [stationCoachLoading, setStationCoachLoading] = useState(false);
@@ -325,6 +327,10 @@ export default function TrainDetails() {
 
   useModalBackGesture(showAlertModal, () => setShowAlertModal(false));
   useModalBackGesture(Boolean(selectedDelicacyModal), () => setSelectedDelicacyModal(null));
+
+  useEffect(() => {
+    setDetailTab('RUNNING');
+  }, [trainNumber]);
 
   // Station Approaching & Wake-Up Alarm State (Multi-Alarm Enabled)
   const [selectedAlarmStation, setSelectedAlarmStation] = useState<any | null>(null);
@@ -3916,6 +3922,41 @@ export default function TrainDetails() {
           </div>
         </div>
 
+        {/* Top View Switcher: Running (Timeline) | Near / Crossings (Schematic) */}
+        <div className="border-t border-slate-800/80 pt-3 flex items-center gap-2">
+          <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800 shadow-inner">
+            <button
+              type="button"
+              onClick={() => setDetailTab('RUNNING')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all cursor-pointer flex items-center gap-1.5 ${
+                detailTab === 'RUNNING'
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Train className="w-3.5 h-3.5" />
+              <span>Running</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDetailTab('NEAR')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all cursor-pointer flex items-center gap-1.5 ${
+                detailTab === 'NEAR'
+                  ? 'bg-sky-600 text-white shadow-md shadow-sky-600/25'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <GitFork className="w-3.5 h-3.5" />
+              <span>Near / Crossings</span>
+            </button>
+          </div>
+          {detailTab === 'NEAR' && (
+            <span className="text-[11px] text-slate-400 hidden sm:inline">
+              Ahead, behind &amp; opposite trains on your corridor
+            </span>
+          )}
+        </div>
+
         {/* Journey Date Selector — for tracking yesterday's/today's/tomorrow's rake */}
         <div className="border-t border-slate-800/80 pt-3 pb-1">
           <div className="flex flex-wrap items-center gap-3">
@@ -4761,8 +4802,17 @@ export default function TrainDetails() {
         />
       )}
 
+      {/* RailJournal-style Live Corridor & Crossing Schematic */}
+      {detailTab === 'NEAR' && (trainNumber || train?.trainNumber) && (
+        <TrainCorridorNearView
+          trainNumber={trainNumber || train?.trainNumber || ''}
+          centerStationCode={bubbleStationCode || liveStatus?.currentStationCode || undefined}
+          journeyDate={selectedJourneyDate || undefined}
+        />
+      )}
+
       {/* Complete Station Route Timeline */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg p-2.5 sm:p-5 space-y-3 sm:space-y-6">
+      <div className={detailTab === 'NEAR' ? 'hidden' : 'bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg p-2.5 sm:p-5 space-y-3 sm:space-y-6'}>
         <div className="border-b border-slate-800 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-center space-x-2">
             <h3 className="font-bold text-slate-200 text-sm sm:text-lg flex items-center space-x-2">

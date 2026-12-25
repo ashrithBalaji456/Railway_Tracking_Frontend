@@ -91,6 +91,7 @@ This documentation is engineered for frontend developers, mobile engineers, UI/U
     - [26.17. Cross-Board Cancellation, Diversion & Rescheduled Badges (`DisruptionBadge`)](#2617-cross-board-cancellation-diversion--rescheduled-badges-disruptionbadge)
     - [26.18. Diverted-Route Skipped Stops, Generic Cabin Snapping, Live Pin-Until-Rejoin & Diverted Timeline Progress (`DisruptionsPage`, `TrainDetails`, `api.ts`)](#2618-diverted-route-skipped-stops-generic-cabin-snapping-live-pin-until-rejoin--diverted-timeline-progress-disruptionspage-traindetails-apits)
     - [26.28. Smooth Mainline/Metro GPS Hysteresis, Direct In-Service Locked-Screen Alarms, Partial-Cancel Parsing & `91 / 99` Verified Metro Platforms](#2628-smooth-mainlinemetro-gps-hysteresis-direct-in-service-locked-screen-alarms-partial-cancel-parsing--91--99-verified-metro-platforms)
+    - [26.29. `Near / Crossings` Vertical SVG Corridor Schematic (`TrainCorridorNearView`, `TrainDetails`, `api.ts`)](#2629-near--crossings-vertical-svg-corridor-schematic-traincorridornearview-traindetails-apits)
 
 ## 1. High-Level Architecture & User Interface Flow
 
@@ -4464,6 +4465,15 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
 - **Verified Metro Interchange Platforms (`metroSystemsData.ts`, `metroRouter.ts`):**
   - Populated **`91 / 99`** verified interchange station-line `platformByTerminal` mappings across Delhi NCR, Hyderabad (`Ameerpet`, `MGBS`, `JBS Parade Ground`), Bengaluru (`Majestic`, `RV Road`, `Jayadeva Hospital`), Mumbai (Lines 1/2A/3/7), Kolkata (`Esplanade`, `Noapara`, `Kavi Subhash`), Chennai, Pune, Ahmedabad, Nagpur, Kochi, and NCR Namo Bharat RRTS (0 terminal key mismatches).
   - Replaced guessed `Platform 1 / Platform 2` fallback in `metroRouter.ts` with `` `Towards ${terminal} — check station board` `` for the **8** entries with source conflicts or undocumented platform numbering (`del-blue|Dwarka`, `del-pink|Netaji Subhash Place`, `del-pink|Durgabai Deshmukh South Campus`, `del-pink|Dilli Haat - INA`, `bom-line2a|Dahisar East`, `bom-line7|Dahisar East`, `adi-red|GNLU`, `adi-gift|GNLU`).
+
+### 26.29. `Near / Crossings` Vertical SVG Corridor Schematic (`TrainCorridorNearView`, `TrainDetails`, `api.ts`)
+- **Top View Switcher & API Integration (`TrainDetails.tsx`, `api.ts`):**
+  - Added `getTrainCorridor(trainNumber, centerStation?, radius = 4, journeyDate?)` calling `GET /api/v1/trains/{num}/corridor`.
+  - Added `detailTab` (`'RUNNING' | 'NEAR'`) segmented switcher at the top of `TrainDetails.tsx` (`Running` stays mounted via `hidden` class when `NEAR` is active for instant `0`-API return; resets to `'RUNNING'` when `trainNumber` changes), passing `bubbleStationCode || liveStatus?.currentStationCode`.
+- **Collision-Free Vertical SVG Track Layout (`TrainCorridorNearView.tsx`):**
+  - Bottom-to-top travel orientation with distance-proportional `sqrt`-scaled gaps (`92–200 px`), compact centerline `km` labels, piecewise-linear `yForPos()` interpolation, rail sleepers, and curved station turnout loops dynamically expanding up to 6 visual tracks from `platformCount` (`VERIFIED` `X PF`, `EXPANDED` `X+ PF`, or clean `AUTO` double track).
+  - De-overlaps left-side train cards with 3 passes (downward, upward, and strict `CARD_TOP_MIN_Y = 48` top floor into dynamic `effectiveHeight`) so 10–12+ clustered trains never overlap or clip, offsets 2–3+ colliding same-direction arrow pins onto adjacent track lanes (`±16px`, staggered pills), uses `min-w-[430px] sm:min-w-0` inside `overflow-x-auto` for legible mobile station names, and performs quiet refreshes when `centerStationCode` updates for the same train.
+  - Preserves `12-hour AM/PM` clocks, `Xh Ym` delays, non-green delay colors, honest `LIVE` vs `EST` tags, and click-to-track navigation.
 
 
 

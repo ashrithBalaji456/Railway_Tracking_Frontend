@@ -177,6 +177,18 @@ export const getTrainCoachesAtStation = async (
   return api.get(`/api/v1/trains/${encodeURIComponent(trainNumber)}/coaches/${encodeURIComponent(stationCode)}${qs}`);
 };
 
+export const getTrainCorridor = async (
+  trainNumber: string,
+  centerStation?: string,
+  radius = 4,
+  journeyDate?: string
+): Promise<any> => {
+  const params = new URLSearchParams({ radius: String(radius) });
+  if (centerStation && centerStation.trim()) params.set('centerStation', centerStation.trim());
+  if (journeyDate && journeyDate.trim()) params.set('journeyDate', journeyDate.trim());
+  return api.get(`/api/v1/trains/${encodeURIComponent(trainNumber)}/corridor?${params.toString()}`);
+};
+
 export const getTrainsBetween = async (from: string, to: string, date?: string): Promise<any> => {
   const dateQuery = date ? `&date=${encodeURIComponent(date)}` : '';
   return api.get(`/api/v1/trains/between?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${dateQuery}`);

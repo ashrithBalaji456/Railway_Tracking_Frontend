@@ -372,6 +372,7 @@ src/
 │   ├── RecentSearchesBar.tsx # Quick-tap search query chips
 │   ├── RecentSearchesDropdown.tsx # Full recent searches management overlay
 │   ├── StationWakeUpAlarmModal.tsx # Dynamic ETA & station landmark alarm configurator with battery check
+│   ├── TrainCorridorNearView.tsx # RailJournal-style vertical SVG live corridor & crossing schematic
 │   └── TrainRouteMiniMap.tsx # Liquid-glass train route mini-map (supports online + zero-internet GPS mode)
 ├── context/
 │   └── LanguageContext.tsx # Multi-language transliteration & localization provider
@@ -480,6 +481,9 @@ Native alarm & background sync subsystem (`android/app/src/main/java/com/railway
   - **Fresh GPS Provider & Scoped Stop Cleanup:** `NativeAlarmPlugin.java` (`GPS_PROVIDER` `1000L, 1f`, preferring fresh `GPS_PROVIDER` `<= 15s` over `NETWORK_PROVIDER`, clearing `8905`) and `AdaptiveAlarmManager.java` (`<= 60s` `GPS_PROVIDER` preference); `StopAlarmReceiver.java` and `NativeAlarmPlugin.stopAlarm` keep active mainline alarms running when dismissing a `METRO` alarm.
   - **Smooth GPS Hysteresis, Full Partial Cancels & Metro Crossing:** `offlineGpsTrainTracker.ts` (`GpsMotionState`, `pendingArrMs`/`pendingDepMs`, smoothed haversine delta speed fallback for slow `4–9 km/h` starts, no fabricated future `Act:` times), `TrainDetails.tsx` (bubble anchored to `gpsSnap.segmentStartCode`, zero-speed fresh-departure hold guard, `At <Station>` headline, `?refresh=true` on manual refresh), `liveStatusUtils.ts` (lookahead `spanMatch` regex preventing `→ K` partial-cancel truncation), and `MetroTrackingPage.tsx` (`isDepartedFromCurrent` flipping crossed stops from `YOU ARE HERE` to `Crossed`, native state sync on mount/`visibilitychange`, duplicate `"towards"` text removed).
   - **Verified Metro Interchange Platforms (`91 / 99` Mapped, Zero Guessing):** Verified platform numbers across Delhi NCR, Hyderabad (`Ameerpet` Red P1/P2 & Blue P3/P4, `MGBS`, `JBS Parade Ground`), Bengaluru (`Majestic`, `RV Road`, `Jayadeva Hospital` Yellow/Pink), Mumbai (Lines 1/2A/3/7), Kolkata (`Esplanade`, `Noapara`, `Kavi Subhash`), Chennai, Pune, Ahmedabad, Nagpur, Kochi, and NCR Namo Bharat RRTS in `metroSystemsData.ts`. Replaced guessed `Platform 1 / Platform 2` fallbacks in `metroRouter.ts` with `"Towards <Terminal> — check station board"` for the **8** entries with genuine source conflicts or undocumented platform numbering.
+- **`Near / Crossings` Live Corridor Schematic (`TrainCorridorNearView.tsx`, `TrainDetails.tsx`, `api.ts`):**
+  - Added top **`Running` | `Near / Crossings`** segmented tab switcher inside `TrainDetails.tsx` (keeping the `Running` timeline mounted hidden for instant `0`-API switch-back, resetting on train change).
+  - Calls `GET /api/v1/trains/{trainNumber}/corridor` (`<= 1` cached hub live board + warm `train:live` cache + PostgreSQL corridor direction) and renders a dark liquid-glass vertical SVG double-track schematic with distance-proportional `sqrt`-scaled gaps (`92–200 px` + `km` labels), curved turnout loops expanding up to 6 tracks from `platformCount` (`VERIFIED`, `EXPANDED`, or `AUTO`), multi-lane staggered arrow pins (`▲` same direction, `▼` crossing), top-clamped card de-overlapping for 10–12+ clustered trains, `LIVE` vs `EST` tags, `12h AM/PM` clocks, `Xh Ym` delays, non-green delay colors, and tap-to-track navigation.
 
 > ⚠️ The `cap` commands above are the standard Capacitor CLI workflow. Verify them against the [Capacitor docs](https://capacitorjs.com/docs) for version 8.
 
