@@ -82,8 +82,8 @@ const TOP_PAD = 66;
 const BOTTOM_PAD = 66;
 const SVG_WIDTH = 152;
 const CENTER_X = 62;
-const CARD_MIN_GAP = 86;
-const CARD_TOP_MIN_Y = 48;
+const CARD_MIN_GAP = 104;
+const CARD_TOP_MIN_Y = 54;
 const LOOP_HALF = 20;     // Straight platform rail inside every station: y - 20 .. y + 20
 const THROAT_LEN = 26;    // Smooth turnout S-curve zone: y ± 20 .. y ± 46
 
@@ -249,7 +249,7 @@ export default function TrainCorridorNearView({
         const res = await getTrainCorridor(
           trainNumber,
           centerStationCode || undefined,
-          4,
+          5,
           journeyDate || undefined
         );
         if (reqId !== loadSeqRef.current) return;
@@ -605,7 +605,15 @@ export default function TrainCorridorNearView({
           </div>
           {data?.focalHubCode && (
             <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300">
-              Hub: <strong className="text-slate-100">{data.focalHubName || data.focalHubCode}</strong> ({data.focalHubCode})
+              {data.focalHubName?.includes(' + ') ? (
+                <>
+                  Boards: <strong className="text-slate-100">{data.focalHubName}</strong>
+                </>
+              ) : (
+                <>
+                  Hub: <strong className="text-slate-100">{data.focalHubName || data.focalHubCode}</strong> ({data.focalHubCode})
+                </>
+              )}
               {data.hubCacheHit ? ' • cached' : ' • live'}
             </span>
           )}
@@ -648,7 +656,7 @@ export default function TrainCorridorNearView({
           <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-indigo-400 inline-block" /> Your train</span>
         </div>
         <span className="text-[10px] text-slate-500">
-          <strong className="text-slate-300">LIVE</strong> = hub/cache · <strong className="text-slate-300">EST</strong> = timetable
+          <strong className="text-slate-300">LIVE</strong> = exact train · <strong className="text-slate-300">AT STN</strong> = board · <strong className="text-slate-300">EST</strong> = timetable
         </span>
       </div>
 
@@ -678,6 +686,8 @@ export default function TrainCorridorNearView({
                 const dInfo = delaySummary(t.delayMinutes);
                 const time12 = format12h(t.timeLabel);
                 const isEst = t.dataSource === 'SCHEDULE_EST';
+                const isBoardOnly = t.dataSource === 'HUB_LIVE';
+                const sourceLabel = isEst ? 'EST' : isBoardOnly ? 'AT STN' : 'LIVE';
 
                 return (
                   <div
@@ -686,7 +696,7 @@ export default function TrainCorridorNearView({
                     onClick={() => {
                       if (!isCurrent) navigate(`/trains/${encodeURIComponent(t.trainNumber)}`);
                     }}
-                    className={`absolute left-0 right-0 -translate-y-1/2 rounded-lg border px-2 py-1.5 transition-all ${
+                    className={`absolute left-0 right-0 -translate-y-1/2 rounded-lg border px-2 py-2 min-h-[84px] flex flex-col justify-center transition-all ${
                       isCurrent
                         ? 'bg-indigo-950/90 border-indigo-400/70 shadow-lg shadow-indigo-500/20 ring-1 ring-indigo-400/40'
                         : 'bg-slate-950/95 border-slate-700/85 hover:border-sky-400/60 hover:bg-slate-900 cursor-pointer shadow-md'
@@ -706,26 +716,28 @@ export default function TrainCorridorNearView({
                         </span>
                       )}
                     </div>
-                    <div className="text-[10px] sm:text-[11px] font-medium text-slate-300 truncate mt-0.5">
+                    <div className="text-[10px] sm:text-[11px] font-medium text-slate-300 truncate mt-0.5 leading-tight">
                       {t.trainName}
                     </div>
                     <div className="flex flex-wrap items-center gap-1 mt-1">
                       <span className={`text-[8px] sm:text-[9px] font-bold px-1 py-0.5 rounded border leading-none ${rel.cls}`}>
                         {rel.label}
                       </span>
-                      {dInfo && <span className={`text-[9px] sm:text-[10px] font-semibold ${dInfo.cls}`}>{dInfo.text}</span>}
-                      {!dInfo && time12 && <span className="text-[9px] text-slate-400">{time12}</span>}
+                      {dInfo && <span className={`text-[9px] sm:text-[10px] font-semibold leading-tight ${dInfo.cls}`}>{dInfo.text}</span>}
+                      {!dInfo && time12 && <span className="text-[9px] text-slate-400 leading-tight">{time12}</span>}
                       <span
                         className={`ml-auto text-[8px] font-bold px-1 py-0.5 rounded leading-none ${
                           isEst
                             ? 'bg-slate-800 text-slate-400 border border-slate-700'
-                            : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                            : isBoardOnly
+                              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                              : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
                         }`}
                       >
-                        {isEst ? 'EST' : 'LIVE'}
+                        {sourceLabel}
                       </span>
                     </div>
-                    <div className="text-[9px] text-slate-400 truncate mt-0.5">{t.locationLabel}</div>
+                    <div className="text-[9px] text-slate-400 truncate mt-1 leading-tight">{t.locationLabel}</div>
                   </div>
                 );
               })}
