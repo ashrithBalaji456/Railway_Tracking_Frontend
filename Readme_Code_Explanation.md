@@ -4505,6 +4505,11 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - `TrainDetails.tsx`: passes `gpsOverride` (`segmentStartCode`, `segmentEndCode`, `segmentProgress`, `isAtStation`, `speedKmph`, `estimatedDelayMinutes`, `locationLabel`) when `onboardGpsActive && gpsSnap?.segmentStartCode` is active.
   - `TrainCorridorNearView.tsx`: overlays live GPS position onto `stations`/`trains` (`0` network calls, `GPS Live` pill, cyan `GPS` source pill, synthesizes `CURRENT` pin if missing from backend response, updates `Ahead`/`Behind`/`Crossing`/`Crossed` and `LAST PASSED`/`APPROACHING` live), animates arrow/pill via GPU `transform: translate(...)` (`650ms` cubic-bezier) + matching card/connector/station-label transitions + `animate-fade-in`, silently refreshes `/corridor` in GPS mode only when `<= 1` stop remains ahead/behind (`lastEdgeAttemptRef` prevents repeated fetches per stop, no idle timer), and displays a non-blocking offline banner while preserving the last loaded tracks.
   - Verified with `tsc -b && vite build` (`index-Tru3s5Yh.js`, `TrainDetails-DyWTRzgj.js`).
+- **Angled Multi-Branch Junction Spurs, `mergeEtaNote` & Pinch-to-Zoom (`TrainCorridorNearView.tsx`, Dec 27, 2026):**
+  - Added `CorridorBranch` / `CorridorBranchTrain` types (`branches?: CorridorBranch[]`, `mergeEtaNote?: string | null`).
+  - Uses dynamic SVG side wings (`viewBox="${-leftWing} 0 ${totalSvgWidth} ${effectiveHeight}"`, `leftWing`/`rightWing = 68` only when branches exist on that side) and CSS `--wing-extra` so mainline coordinates stay untouched and plain open sections remain compact inside `390px`.
+  - Fans up to `3` separate curved amber spurs per side per junction (`[-36]`, `[-44, +40]`, `[-52, 0, +52]`) with clickable train arrows/pills, renders a scrollable **Junction Branches** chip bar with `→`/`←` direction, branch label, real station name, cyan text-only `mergeEtaNote`, delay, and `LIVE` badge, and adds two-finger pinch-to-zoom plus `−`/`100%`/`+` controls (`0.75×–2.0×`) keeping native single-finger pan intact.
+  - Verified with `tsc -b && vite build` (`index-jJkSm8lS.js`, `TrainDetails-BHcRaIs7.js`).
 
 
 

@@ -55,6 +55,30 @@ export interface CorridorGpsOverride {
   locationLabel?: string | null;
 }
 
+export interface CorridorBranchTrain {
+  trainNumber: string;
+  trainName: string;
+  categoryBadge: string;
+  branchDirection: 'INBOUND' | 'OUTBOUND' | string;
+  stationCode: string;
+  stationName: string;
+  locationLabel: string;
+  status: string;
+  delayMinutes?: number | null;
+  platform?: string | null;
+  timeLabel?: string | null;
+  dataSource: string;
+  mergeEtaNote?: string | null;
+}
+
+export interface CorridorBranch {
+  junctionCode: string;
+  branchLabel: string;
+  side: 'LEFT' | 'RIGHT' | string;
+  towardStationCode: string;
+  trains: CorridorBranchTrain[];
+}
+
 export interface TrainCorridorPayload {
   trainNumber: string;
   trainName: string;
@@ -68,6 +92,7 @@ export interface TrainCorridorPayload {
   stations: CorridorStation[];
   trains: CorridorTrain[];
   segments?: CorridorSegment[];
+  branches?: CorridorBranch[];
 }
 
 export type CorridorInactiveReason =
@@ -237,6 +262,9 @@ export default function TrainCorridorNearView({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [zoom, setZoom] = useState(1);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(1);
   const currentCardRef = useRef<HTMLDivElement | null>(null);
   const hasAutoScrolledRef = useRef(false);
   const prevTrainNumberRef = useRef<string | null>(null);
@@ -656,6 +684,43 @@ export default function TrainCorridorNearView({
   }, [trains]);
 
   const hasOsmTracks = useMemo(() => segments.some((s) => s.trackSource === 'OSM'), [segments]);
+  const branches = data?.branches || [];
+  const hasLeftBranch = useMemo(() => branches.some((b) => b.side === 'LEFT'), [branches]);
+  const hasRightBranch = useMemo(() => branches.some((b) => b.side === 'RIGHT'), [branches]);
+  const leftWing = hasLeftBranch ? 68 : 0;
+  const rightWing = hasRightBranch ? 68 : 0;
+  const totalSvgWidth = SVG_WIDTH + leftWing + rightWing;
+  const totalWingExtra = leftWing + rightWing;
+  const totalBranchTrains = useMemo(
+    () => branches.reduce((acc, b) => acc + (b.trains?.length || 0), 0),
+    [branches]
+  );
+
+  const handleTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDistRef.current = Math.hypot(dx, dy);
+        pinchStartZoomRef.current = zoom;
+      }
+    },
+    [zoom]
+  );
+
+  const handleTouchMove = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchStartDistRef.current && pinchStartDistRef.current > 12) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const next = Math.max(0.75, Math.min(2.0, pinchStartZoomRef.current * (dist / pinchStartDistRef.current)));
+      setZoom(Math.round(next * 20) / 20);
+    }
+  }, []);
+
+  const handleTouchEnd = useCallback(() => {
+    pinchStartDistRef.current = null;
+  }, []);
 
   if (inactiveReason) {
     const destText = destinationLabel || 'its destination';
@@ -798,17 +863,88 @@ export default function TrainCorridorNearView({
         </div>
       </div>
 
-      {/* Compact Legend */}
+      {/* Compact Legend + Zoom controls */}
       <div className="px-3 sm:px-5 py-2 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 bg-slate-900/70">
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1"><span className="text-sky-400">▲</span> Same dir</span>
           <span className="inline-flex items-center gap-1"><span className="text-rose-400">▼</span> Crossing</span>
           <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-indigo-400 inline-block" /> Your train</span>
+          {totalBranchTrains > 0 && (
+            <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+              <span>⑂</span> {totalBranchTrains} branch
+            </span>
+          )}
         </div>
-        <span className="text-[10px] text-slate-500">
-          <strong className="text-slate-300">GPS</strong> = phone · <strong className="text-slate-300">LIVE</strong> = exact train · <strong className="text-slate-300">AT STN</strong> = board · <strong className="text-slate-300">EST</strong> = timetable
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[10px] text-slate-500 hidden sm:inline">
+            <strong className="text-slate-300">GPS</strong> = phone · <strong className="text-slate-300">LIVE</strong> = exact train · <strong className="text-slate-300">AT STN</strong> = board · <strong className="text-slate-300">EST</strong> = timetable
+          </span>
+          <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950/70 px-1 py-0.5">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(0.75, Math.round((z - 0.25) * 100) / 100))}
+              className="w-5 h-5 rounded text-slate-300 hover:bg-slate-800 font-bold text-xs cursor-pointer"
+              title="Zoom out"
+              aria-label="Zoom out"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              className="px-1.5 text-[10px] font-mono text-slate-300 hover:text-white cursor-pointer"
+              title="Reset zoom"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(2.0, Math.round((z + 0.25) * 100) / 100))}
+              className="w-5 h-5 rounded text-slate-300 hover:bg-slate-800 font-bold text-xs cursor-pointer"
+              title="Zoom in"
+              aria-label="Zoom in"
+            >
+              +
+            </button>
+          </div>
+        </div>
       </div>
+
+      {totalBranchTrains > 0 && (
+        <div className="px-3 sm:px-5 py-2 border-b border-slate-800/80 bg-amber-950/15 flex items-center gap-2 overflow-x-auto">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 shrink-0">
+            Junction Branches:
+          </span>
+          {branches.map((br) =>
+            br.trains.map((bt) => {
+              const dInfo = delaySummary(bt.delayMinutes);
+              return (
+                <button
+                  key={`${br.junctionCode}-${br.side}-${br.towardStationCode}-${bt.trainNumber}`}
+                  type="button"
+                  onClick={() => navigate(`/trains/${encodeURIComponent(bt.trainNumber)}`)}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-950/90 border border-amber-500/35 hover:border-amber-400/70 text-[10px] text-slate-200 cursor-pointer"
+                  title={`${bt.trainName} (${br.branchLabel}) — ${bt.locationLabel}`}
+                >
+                  <span className="text-amber-300 font-bold">
+                    {bt.branchDirection === 'INBOUND' ? '→' : '←'} {br.junctionCode}
+                  </span>
+                  <span className="font-mono font-bold text-slate-100">{bt.trainNumber}</span>
+                  <span className="text-amber-200/80 truncate max-w-[90px]">{br.branchLabel}</span>
+                  <span className="text-slate-400 truncate max-w-[100px]">{bt.stationName}</span>
+                  {bt.mergeEtaNote && (
+                    <span className="text-cyan-300 font-semibold whitespace-nowrap">{bt.mergeEtaNote}</span>
+                  )}
+                  {dInfo && <span className={`font-semibold ${dInfo.cls}`}>{dInfo.text}</span>}
+                  <span className="px-1 py-0.25 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-bold text-[8px]">
+                    LIVE
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
 
       {error && data && (
         <div className="px-3 sm:px-5 py-1.5 border-b border-amber-500/30 bg-amber-950/30 text-[11px] text-amber-200 flex items-center gap-1.5">
@@ -830,10 +966,31 @@ export default function TrainCorridorNearView({
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div
+          className="overflow-auto"
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+        >
           <div
-            className="relative mx-auto min-w-[388px] sm:min-w-0 max-w-[820px] px-1.5 sm:px-4"
-            style={{ height: effectiveHeight }}
+            className="mx-auto"
+            style={{
+              width: zoom !== 1 ? `${(388 + totalWingExtra) * zoom}px` : undefined,
+              height: effectiveHeight * zoom,
+              minWidth: `${(388 + totalWingExtra) * zoom}px`,
+            }}
+          >
+          <div
+            className="relative mx-auto sm:min-w-0 px-1.5 sm:px-4"
+            style={{
+              height: effectiveHeight,
+              minWidth: `${388 + totalWingExtra}px`,
+              maxWidth: `${820 + totalWingExtra}px`,
+              ['--wing-extra' as any]: `${totalWingExtra}px`,
+              transform: zoom !== 1 ? `scale(${zoom})` : undefined,
+              transformOrigin: 'top left',
+            }}
           >
             {/* Left column: clickable train cards */}
             <div className="absolute left-1.5 sm:left-4 top-0 bottom-0 w-[130px] sm:w-[248px] z-20">
@@ -906,15 +1063,17 @@ export default function TrainCorridorNearView({
               })}
             </div>
 
-            {/* Center SVG schematic: 1:1 width/height scale on both mobile & desktop (no vertical drift) */}
+            {/* Center SVG schematic: 1:1 scale; expands smoothly with left/right wings ONLY when junction branches exist */}
             <div
-              className="absolute top-0 bottom-0 left-[136px] sm:left-[262px] w-[152px] z-10 pointer-events-none"
+              className="absolute top-0 bottom-0 left-[136px] sm:left-[262px] z-10 pointer-events-none"
+              style={{ width: totalSvgWidth }}
             >
               <svg
-                viewBox={`0 0 ${SVG_WIDTH} ${effectiveHeight}`}
-                width={SVG_WIDTH}
+                viewBox={`${-leftWing} 0 ${totalSvgWidth} ${effectiveHeight}`}
+                width={totalSvgWidth}
                 height={effectiveHeight}
-                className="w-[152px] h-full block overflow-visible"
+                className="h-full block overflow-visible"
+                style={{ width: totalSvgWidth }}
               >
                 {/* 1. Continuous open-section rails (strictly between turnout throats yTop+46 .. yBot-46) */}
                 {segments.map((seg, i) => {
@@ -1088,6 +1247,116 @@ export default function TrainCorridorNearView({
                   );
                 })}
 
+                {/* 2b. Angled junction branch spurs — fanned separately per branch line (up to 3 per side, 0 extra API calls) */}
+                {(() => {
+                  const sideGroups = new Map<string, CorridorBranch[]>();
+                  for (const br of branches) {
+                    const sk = `${br.junctionCode.trim().toUpperCase()}::${br.side}`;
+                    const arr = sideGroups.get(sk) || [];
+                    arr.push(br);
+                    sideGroups.set(sk, arr);
+                  }
+                  const rendered: Array<{ br: CorridorBranch; fanIdx: number; fanCount: number }> = [];
+                  for (const br of branches) {
+                    const sk = `${br.junctionCode.trim().toUpperCase()}::${br.side}`;
+                    const arr = sideGroups.get(sk) || [br];
+                    rendered.push({ br, fanIdx: arr.indexOf(br), fanCount: arr.length });
+                  }
+                  return rendered.map(({ br, fanIdx, fanCount }) => {
+                    const jIdx = stations.findIndex(
+                      (st) => st.stationCode.trim().toUpperCase() === br.junctionCode.trim().toUpperCase()
+                    );
+                    if (jIdx < 0) return null;
+                    const jy = stationYs[jIdx];
+                    const isLeft = br.side === 'LEFT';
+                    const startX = isLeft ? CENTER_X - 18 : CENTER_X + 18;
+                    const endX = isLeft ? -leftWing + 8 : SVG_WIDTH + rightWing - 8;
+                    const fanOffsets =
+                      fanCount === 1
+                        ? [-36]
+                        : fanCount === 2
+                          ? [-44, 40]
+                          : [-52, 0, 52];
+                    const endOffsetY = fanOffsets[Math.min(fanIdx, fanOffsets.length - 1)];
+                    const startOffsetY = endOffsetY === 0 ? 0 : endOffsetY < 0 ? -6 : 6;
+                    const startY = jy + startOffsetY;
+                    const endY = jy + endOffsetY;
+                    const ctrlX = isLeft ? startX - 24 : startX + 24;
+                    const ctrlY = jy + startOffsetY * 1.3;
+                    const tipAnchorX = isLeft ? endX + 2 : endX - 2;
+                    const labelY = endOffsetY > 0 ? endY + 11 : endY - 6;
+
+                    return (
+                      <g key={`br-${br.junctionCode}-${br.side}-${br.towardStationCode}`}>
+                        <path
+                          d={`M ${startX} ${startY} Q ${ctrlX} ${ctrlY}, ${endX} ${endY}`}
+                          fill="none"
+                          stroke="#f59e0b"
+                          strokeWidth="2.0"
+                          strokeDasharray="4 2"
+                          strokeLinecap="round"
+                          opacity="0.88"
+                        />
+                        <text
+                          x={tipAnchorX}
+                          y={labelY}
+                          textAnchor={isLeft ? 'start' : 'end'}
+                          fill="#fcd34d"
+                          fontSize="7.2"
+                          fontWeight="700"
+                        >
+                          {br.branchLabel}
+                        </text>
+                        {br.trains.slice(0, 3).map((bt, bi) => {
+                          const tFrac = 0.42 + bi * 0.24;
+                          const it = 1 - tFrac;
+                          const bx = it * it * startX + 2 * it * tFrac * ctrlX + tFrac * tFrac * endX;
+                          const by = it * it * startY + 2 * it * tFrac * ctrlY + tFrac * tFrac * endY;
+                          const towardJ = bt.branchDirection === 'INBOUND';
+                          const pts = isLeft
+                            ? towardJ
+                              ? `${bx + 5},${by + 1} ${bx - 4},${by - 4} ${bx - 4},${by + 5}`
+                              : `${bx - 5},${by - 1} ${bx + 4},${by - 5} ${bx + 4},${by + 4}`
+                            : towardJ
+                              ? `${bx - 5},${by + 1} ${bx + 4},${by - 4} ${bx + 4},${by + 5}`
+                              : `${bx + 5},${by - 1} ${bx - 4},${by - 5} ${bx - 4},${by + 4}`;
+                          const pillShiftY = endOffsetY > 0 ? -19 : (bi % 2 === 0 ? 7 : -19);
+                          return (
+                            <g
+                              key={`bt-${bt.trainNumber}`}
+                              className="pointer-events-auto cursor-pointer"
+                              onClick={() => navigate(`/trains/${encodeURIComponent(bt.trainNumber)}`)}
+                            >
+                              <polygon points={pts} fill="#f59e0b" stroke="#020617" strokeWidth="1" />
+                              <rect
+                                x={bx - 16}
+                                y={by + pillShiftY}
+                                width="32"
+                                height="11"
+                                rx="2.5"
+                                fill="#020617"
+                                stroke="#f59e0b"
+                                strokeWidth="0.85"
+                              />
+                              <text
+                                x={bx}
+                                y={by + pillShiftY + 8.2}
+                                textAnchor="middle"
+                                fill="#fde68a"
+                                fontSize="6.8"
+                                fontWeight="700"
+                                fontFamily="ui-monospace, monospace"
+                              >
+                                {bt.trainNumber}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </g>
+                    );
+                  });
+                })()}
+
                 {/* Connector lines, rail-snapped directional arrows & collision-free pills */}
                 {positionedTrains.map(({ train: t, trackY, cardY, pinX, pillX, pillTopY }) => {
                   const isCurrent = t.relation === 'CURRENT';
@@ -1097,7 +1366,7 @@ export default function TrainCorridorNearView({
                   return (
                     <g key={`pin-${t.trainNumber}`}>
                       <line
-                        x1={-4}
+                        x1={-4 - leftWing}
                         y1={cardY}
                         x2={pinX - (isCurrent ? 8 : 6.5)}
                         y2={trackY}
@@ -1181,7 +1450,7 @@ export default function TrainCorridorNearView({
             </div>
 
             {/* Right column: station labels */}
-            <div className="absolute right-1.5 sm:right-4 top-0 bottom-0 left-[290px] sm:left-[414px] z-10">
+            <div className="absolute right-1.5 sm:right-4 top-0 bottom-0 left-[calc(290px+var(--wing-extra,0px))] sm:left-[calc(414px+var(--wing-extra,0px))] z-10">
               {stations.map((s, idx) => {
                 const y = stationYs[idx];
                 const t12 = format12h(s.actualOrExpectedTime || s.scheduledArrival || s.scheduledDeparture);
@@ -1245,6 +1514,7 @@ export default function TrainCorridorNearView({
                 );
               })}
             </div>
+          </div>
           </div>
         </div>
       )}
