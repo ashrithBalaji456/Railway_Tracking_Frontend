@@ -127,7 +127,22 @@ export const lookupTrainDisruption = async (trainNumber: string, date?: string):
 };
 
 export const getDisruptionDates = async (): Promise<any> => {
-  return api.get('/api/v1/disruptions/dates');
+  const cacheKey = 'rt_disruptions_dates';
+  const cached = readDisruptionsCache(cacheKey);
+  if (cached) return cached.data;
+  const existingReq = disruptionsInFlight.get(cacheKey);
+  if (existingReq) return existingReq;
+  const req = api
+    .get('/api/v1/disruptions/dates')
+    .then((res) => {
+      writeDisruptionsCache(cacheKey, res);
+      return res;
+    })
+    .finally(() => {
+      disruptionsInFlight.delete(cacheKey);
+    });
+  disruptionsInFlight.set(cacheKey, req);
+  return req;
 };
 
 export const getDisruptionsSummary = async (forceRefresh = false): Promise<any> => {

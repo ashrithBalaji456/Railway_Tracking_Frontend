@@ -43,6 +43,31 @@ let cachedFavoritesEntry: { token: string; map: Map<string, number>; timestamp: 
 const inFlightTimetable = new Map<string, Promise<any>>();
 const inFlightLiveBoard = new Map<string, Promise<any>>();
 
+function readSessionCache<T>(map: Map<string, T>, storagePrefix: string, key: string): T | undefined {
+  const mem = map.get(key);
+  if (mem) return mem;
+  try {
+    const raw = sessionStorage.getItem(`${storagePrefix}${key}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as T;
+      map.set(key, parsed);
+      return parsed;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return undefined;
+}
+
+function writeSessionCache<T>(map: Map<string, T>, storagePrefix: string, key: string, value: T): void {
+  map.set(key, value);
+  try {
+    sessionStorage.setItem(`${storagePrefix}${key}`, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 type BoardMode = 'SCHEDULED' | 'LIVE' | 'FOOD' | 'FACILITIES';
 
 function parseBoardModeParam(raw: string | null): BoardMode {
@@ -498,7 +523,7 @@ export default function StationExplorer() {
     if (!stationCodeParam) return;
     const cleanCode = stationCodeParam.trim().toUpperCase();
     const cacheKey = `${cleanCode}_${filterType}`;
-    const cached = stationTimetableCache.get(cacheKey);
+    const cached = readSessionCache(stationTimetableCache, 'rt_st_tt_', cacheKey);
     const isFresh = cached && (Date.now() - cached.timestamp < TIMETABLE_TTL_MS);
 
     if (isFresh) {
@@ -553,7 +578,7 @@ export default function StationExplorer() {
 
         if (boardResponse && boardResponse.success && boardResponse.data) {
           setTrains(boardResponse.data);
-          stationTimetableCache.set(cacheKey, {
+          writeSessionCache(stationTimetableCache, 'rt_st_tt_', cacheKey, {
             station: finalSt,
             trains: boardResponse.data,
             timestamp: Date.now()
@@ -588,7 +613,7 @@ export default function StationExplorer() {
     const cleanCode = stationCodeParam.trim().toUpperCase();
     const currentSeq = ++liveRequestSeqRef.current;
     const cacheKey = `${cleanCode}_${targetHours}`;
-    const cached = stationLiveBoardCache.get(cacheKey);
+    const cached = readSessionCache(stationLiveBoardCache, 'rt_st_lb_', cacheKey);
     const now = Date.now();
 
     if (cached && (now - cached.timestamp < LIVE_BOARD_TTL_MS) && !forceRefresh) {
@@ -628,7 +653,7 @@ export default function StationExplorer() {
       const response: any = await reqPromise;
       if (response && response.success && response.data) {
         const updateTime = new Date();
-        stationLiveBoardCache.set(cacheKey, {
+        writeSessionCache(stationLiveBoardCache, 'rt_st_lb_', cacheKey, {
           data: response.data,
           timestamp: updateTime.getTime()
         });

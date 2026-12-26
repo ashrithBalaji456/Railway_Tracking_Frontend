@@ -2468,18 +2468,41 @@ export default function TrainDetails() {
 
     const fetchStaticTrainData = async () => {
       const currentSeq = ++requestSeqRef.current;
-      setLoading(true);
+      const reqJourneyDate = selectedJourneyDate;
+      const cachedSnap = loadOfflineTrainSnapshot(trainNumber);
+      const hasCachedSnap = Boolean(cachedSnap?.train);
+      if (hasCachedSnap && cachedSnap) {
+        // Instant SWR paint (0 ms) while fresh details/route/live refresh quietly in the background
+        setTrain(cachedSnap.train);
+        setRoute(cachedSnap.route || null);
+        setLoading(false);
+        setUsingOfflineCache(true);
+      } else {
+        setLoading(true);
+      }
       setError('');
       setRouteError('');
       setLiveStatus(null);
       serverLiveStatusRef.current = null;
       setShowLive(false);
       setLiveError('');
-      setUsingOfflineCache(false);
-      let loadedTrainObj: any = null;
+      if (!hasCachedSnap) {
+        setUsingOfflineCache(false);
+      }
+      let loadedTrainObj: any = hasCachedSnap && cachedSnap ? cachedSnap.train : null;
       const detailsPromise = api.get(`/api/v1/trains/${trainNumber}`);
-      // Start route request in parallel so total profile load waits for max(details, route), not sum
+      // Start route + eligible live telemetry in parallel so cold open waits for max(details, route, live), not sum
       const routePromise = api.get(`/api/v1/trains/${trainNumber}/route`);
+      const canPreloadLive = !onboardGpsActive
+        && (!reqJourneyDate || !hasCachedSnap || evaluateTrainRunningSchedule(cachedSnap?.train?.runningDays, reqJourneyDate).runsOnSelectedDate);
+      const liveUrl = `/api/v1/trains/${trainNumber}/live` + (reqJourneyDate ? `?journeyDate=${reqJourneyDate}` : '');
+      const initialLiveKey = `${trainNumber}:${reqJourneyDate || ''}`;
+      const livePromise = canPreloadLive
+        ? api.get(liveUrl).catch((e: any) => ({ __liveErr: e }))
+        : null;
+      if (livePromise) {
+        lastFetchedLiveKeyRef.current = initialLiveKey;
+      }
 
       try {
         const detailsResponse: any = await detailsPromise;
@@ -2487,6 +2510,7 @@ export default function TrainDetails() {
         if (detailsResponse.success && detailsResponse.data) {
           loadedTrainObj = detailsResponse.data;
           setTrain(detailsResponse.data);
+          setUsingOfflineCache(false);
           const t = detailsResponse.data;
           const routeSubtitle = (t.sourceStation && t.destinationStation)
             ? `${getStationDisplayName(t.sourceStation)} → ${getStationDisplayName(t.destinationStation)}`
@@ -2497,27 +2521,42 @@ export default function TrainDetails() {
             title: t.trainName || `Train ${trainNumber}`,
             subtitle: routeSubtitle,
           });
+          // Apply parallel live response immediately if this train actually runs on reqJourneyDate
+          if (livePromise) {
+            const sched = evaluateTrainRunningSchedule(t.runningDays, reqJourneyDate);
+            if (!sched.hasScheduleInfo || sched.runsOnSelectedDate) {
+              livePromise.then((liveRes: any) => {
+                if (currentSeq !== requestSeqRef.current || onboardGpsActive) return;
+                if (liveRes && !liveRes.__liveErr && liveRes.success && liveRes.data) {
+                  serverLiveStatusRef.current = liveRes.data;
+                  setLiveStatus(liveRes.data);
+                  setShowLive(true);
+                }
+              });
+            }
+          }
         }
       } catch (err: any) {
         if (currentSeq !== requestSeqRef.current) return;
-        const offlineSnap = loadOfflineTrainSnapshot(trainNumber);
-        if (offlineSnap) {
+        if (hasCachedSnap && cachedSnap) {
           routePromise.catch(() => null);
-          setTrain(offlineSnap.train);
-          setRoute(offlineSnap.route);
+          setTrain(cachedSnap.train);
+          setRoute(cachedSnap.route);
           setUsingOfflineCache(true);
           setShowMiniMap(true);
           setLoading(false);
           return;
         }
         try {
-          const liveUrl = `/api/v1/trains/${trainNumber}/live` + (selectedJourneyDate ? `?journeyDate=${selectedJourneyDate}` : '');
-          const liveResponse: any = await api.get(liveUrl);
+          const liveResponse: any = livePromise ? await livePromise : await api.get(liveUrl);
           if (currentSeq !== requestSeqRef.current) return;
-          if (liveResponse.success && liveResponse.data) {
+          if (liveResponse?.__liveErr) {
+            throw liveResponse.__liveErr;
+          }
+          if (liveResponse && liveResponse.success && liveResponse.data) {
             const live = liveResponse.data;
             serverLiveStatusRef.current = live;
-            lastFetchedLiveKeyRef.current = `${trainNumber}:${selectedJourneyDate || ''}`;
+            lastFetchedLiveKeyRef.current = initialLiveKey;
             setLiveStatus(live);
             setShowLive(true);
             setSyncState('POLLING');
@@ -2565,13 +2604,13 @@ export default function TrainDetails() {
           const enrichedStations = resolveRouteStationsWithCoords(routeResponse.data.stations || []);
           const enrichedRoute = { ...routeResponse.data, stations: enrichedStations };
           setRoute(enrichedRoute);
+          setUsingOfflineCache(false);
           saveOfflineTrainSnapshot(trainNumber, loadedTrainObj || train, enrichedRoute);
         }
       } catch (err: any) {
         if (currentSeq !== requestSeqRef.current) return;
-        const offlineSnap = loadOfflineTrainSnapshot(trainNumber);
-        if (offlineSnap) {
-          setRoute(offlineSnap.route);
+        if (hasCachedSnap && cachedSnap) {
+          setRoute(cachedSnap.route);
           setUsingOfflineCache(true);
         } else {
           setRoute(null);
