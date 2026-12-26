@@ -359,7 +359,12 @@ export default function TrainCorridorNearView({
 
         // If at a station with a real assigned platform inside drawn loop count, prefer that lane first
         let preferredX = isOpp ? activePool[activePool.length - 1] : activePool[0];
-        if (atStation && t.platform) {
+        const nearestStation = stations[nearestIdx];
+        const pfMatchesStation =
+          !t.trackStationCode ||
+          !nearestStation?.stationCode ||
+          t.trackStationCode.trim().toUpperCase() === nearestStation.stationCode.trim().toUpperCase();
+        if (atStation && t.platform && pfMatchesStation) {
           const pfNum = parseInt(String(t.platform).replace(/\D/g, ''), 10);
           if (!Number.isNaN(pfNum) && pfNum >= 1 && pfNum <= railCandidates.length) {
             preferredX = railCandidates[pfNum - 1];
