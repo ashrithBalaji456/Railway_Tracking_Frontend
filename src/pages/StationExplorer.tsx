@@ -1882,7 +1882,11 @@ export default function StationExplorer() {
                                   </span>
                                   {(effPass12 !== schPass12 || (delayVal != null && delayVal !== 0)) && (
                                     <span className="text-[11px] text-slate-400">
-                                      (Sch {schPass12})
+                                      (Sch {schPass12}
+                                      {t.disruptionStatus === 'RESCHEDULED' && String(t.liveStatus || '').toUpperCase() === 'SCHEDULED'
+                                        ? ' • origin, check live'
+                                        : ''}
+                                      )
                                     </span>
                                   )}
                                 </div>
