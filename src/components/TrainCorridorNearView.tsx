@@ -42,7 +42,17 @@ export interface CorridorTrain {
   delayMinutes?: number | null;
   platform?: string | null;
   timeLabel?: string | null;
-  dataSource: 'CURRENT_LIVE' | 'LIVE_CACHE' | 'HUB_LIVE' | 'SCHEDULE_EST' | string;
+  dataSource: 'CURRENT_LIVE' | 'GPS_LIVE' | 'LIVE_CACHE' | 'HUB_LIVE' | 'SCHEDULE_EST' | string;
+}
+
+export interface CorridorGpsOverride {
+  segmentStartCode: string;
+  segmentEndCode: string;
+  segmentProgress: number; // 0 .. 1
+  isAtStation: boolean;
+  speedKmph: number;
+  estimatedDelayMinutes?: number | null;
+  locationLabel?: string | null;
 }
 
 export interface TrainCorridorPayload {
@@ -76,6 +86,7 @@ interface TrainCorridorNearViewProps {
   inactiveReason?: CorridorInactiveReason | null;
   destinationLabel?: string | null;
   inactiveDetail?: string | null;
+  gpsOverride?: CorridorGpsOverride | null;
 }
 
 const TOP_PAD = 66;
@@ -219,6 +230,7 @@ export default function TrainCorridorNearView({
   inactiveReason = null,
   destinationLabel,
   inactiveDetail = null,
+  gpsOverride = null,
 }: TrainCorridorNearViewProps) {
   const navigate = useNavigate();
   const [data, setData] = useState<TrainCorridorPayload | null>(null);
@@ -229,9 +241,15 @@ export default function TrainCorridorNearView({
   const hasAutoScrolledRef = useRef(false);
   const prevTrainNumberRef = useRef<string | null>(null);
   const loadSeqRef = useRef(0);
+  const centerCodeRef = useRef<string | undefined>(centerStationCode || undefined);
+  const fetchedCenterCodeRef = useRef<string>('');
+  const lastEdgeAttemptRef = useRef<string>('');
+  const isGpsMode = Boolean(gpsOverride?.segmentStartCode);
+
+  centerCodeRef.current = centerStationCode || undefined;
 
   const loadCorridor = useCallback(
-    async (isManual = false) => {
+    async (isManual = false, explicitCenter?: string) => {
       const reqId = ++loadSeqRef.current;
       if (inactiveReason) {
         setLoading(false);
@@ -240,6 +258,7 @@ export default function TrainCorridorNearView({
         setData(null);
         return;
       }
+      const targetCenter = (explicitCenter ?? centerCodeRef.current ?? '').trim().toUpperCase() || undefined;
       const trainChanged = prevTrainNumberRef.current !== trainNumber;
       prevTrainNumberRef.current = trainNumber;
       if (isManual || !trainChanged) setRefreshing(true);
@@ -248,13 +267,15 @@ export default function TrainCorridorNearView({
       try {
         const res = await getTrainCorridor(
           trainNumber,
-          centerStationCode || undefined,
+          targetCenter,
           5,
           journeyDate || undefined
         );
         if (reqId !== loadSeqRef.current) return;
         const payload = (res?.data?.data ?? res?.data ?? res) as TrainCorridorPayload;
         if (payload && Array.isArray(payload.stations)) {
+          fetchedCenterCodeRef.current =
+            (targetCenter || payload.currentStationCode || '').trim().toUpperCase();
           setData(payload);
         } else {
           setError('Corridor crossing data is temporarily unavailable.');
@@ -272,19 +293,138 @@ export default function TrainCorridorNearView({
         }
       }
     },
-    [trainNumber, centerStationCode, journeyDate, inactiveReason]
+    [trainNumber, journeyDate, inactiveReason]
   );
 
   useEffect(() => {
     hasAutoScrolledRef.current = false;
+    fetchedCenterCodeRef.current = '';
+    lastEdgeAttemptRef.current = '';
   }, [trainNumber]);
 
   useEffect(() => {
-    loadCorridor(false);
+    loadCorridor(false, centerCodeRef.current);
   }, [loadCorridor]);
 
-  const stations = data?.stations || [];
-  const trains = data?.trains || [];
+  // Slide the ±5 station window forward only when needed:
+  // - Outside GPS mode: fetch whenever centerStationCode changes (existing behavior)
+  // - In GPS mode: keep 0 extra calls while >= 2 stops remain ahead & behind inside the loaded window;
+  //   silently refresh once per edge stop (<= 1 stop from edge) or if train jumps outside the window.
+  useEffect(() => {
+    if (inactiveReason) return;
+    const normCenter = (centerStationCode || '').trim().toUpperCase();
+    if (!normCenter || normCenter === fetchedCenterCodeRef.current) return;
+
+    if (!isGpsMode) {
+      loadCorridor(false, normCenter);
+      return;
+    }
+
+    const loadedStations = data?.stations || [];
+    if (loadedStations.length === 0) return;
+    const idx = loadedStations.findIndex(
+      (s) => (s.stationCode || '').trim().toUpperCase() === normCenter
+    );
+    const insideComfortZone = idx >= 2 && idx <= loadedStations.length - 3;
+    if (insideComfortZone) return;
+
+    if (lastEdgeAttemptRef.current === normCenter) return;
+    lastEdgeAttemptRef.current = normCenter;
+    loadCorridor(false, normCenter);
+  }, [centerStationCode, isGpsMode, data?.stations, inactiveReason, loadCorridor]);
+
+  const rawStations = data?.stations || [];
+  const rawTrains = data?.trains || [];
+
+  // Overlay live onboard GPS position directly onto the loaded corridor (0 network calls, 60fps glide)
+  const { stations, trains, gpsSynced } = useMemo(() => {
+    if (!gpsOverride?.segmentStartCode || rawStations.length === 0) {
+      return { stations: rawStations, trains: rawTrains, gpsSynced: false };
+    }
+    const startCode = gpsOverride.segmentStartCode.trim().toUpperCase();
+    const endCode = (gpsOverride.segmentEndCode || '').trim().toUpperCase();
+    const startIdx = rawStations.findIndex((s) => (s.stationCode || '').trim().toUpperCase() === startCode);
+    if (startIdx < 0) {
+      return { stations: rawStations, trains: rawTrains, gpsSynced: false };
+    }
+    const endIdxRaw = endCode
+      ? rawStations.findIndex((s) => (s.stationCode || '').trim().toUpperCase() === endCode)
+      : -1;
+    const endIdx = endIdxRaw > startIdx ? endIdxRaw : -1;
+    const progress = Math.max(0, Math.min(1, Number.isFinite(gpsOverride.segmentProgress) ? gpsOverride.segmentProgress : 0));
+    const continuousPos =
+      endIdx > startIdx ? startIdx + progress * (endIdx - startIdx) : startIdx;
+    const clampedPos = Math.max(0, Math.min(rawStations.length - 1, continuousPos));
+    const snappedAtEnd = gpsOverride.isAtStation && endIdx > startIdx && progress >= 0.92;
+    const activeStationIdx = snappedAtEnd ? endIdx : startIdx;
+
+    const updatedStations = rawStations.map((s, idx) => ({
+      ...s,
+      isCurrentLocation: idx === activeStationIdx,
+    }));
+
+    const fromName = (rawStations[startIdx]?.stationName || startCode).toUpperCase();
+    const toName = endIdx >= 0 ? (rawStations[endIdx]?.stationName || endCode).toUpperCase() : '';
+    const gpsLocationLabel = gpsOverride.isAtStation
+      ? `At ${rawStations[activeStationIdx]?.stationName || startCode}`.toUpperCase()
+      : toName
+      ? `${fromName} – ${toName}`
+      : `At ${fromName}`;
+    const gpsStatus = gpsOverride.isAtStation ? 'AT_STATION' : 'DEPARTED';
+    const gpsDelay =
+      typeof gpsOverride.estimatedDelayMinutes === 'number' && Number.isFinite(gpsOverride.estimatedDelayMinutes)
+        ? Math.round(gpsOverride.estimatedDelayMinutes)
+        : undefined;
+
+    let foundOwn = false;
+    const updatedTrains = rawTrains.map((t) => {
+      if (t.relation === 'CURRENT') {
+        foundOwn = true;
+        return {
+          ...t,
+          corridorPos: clampedPos,
+          trackStationCode: rawStations[activeStationIdx]?.stationCode || startCode,
+          nextStationCode: endIdx >= 0 ? rawStations[endIdx]?.stationCode : t.nextStationCode,
+          locationLabel: gpsLocationLabel,
+          status: gpsStatus,
+          delayMinutes: gpsDelay !== undefined ? gpsDelay : t.delayMinutes,
+          dataSource: 'GPS_LIVE',
+        };
+      }
+      // Keep Ahead/Behind and Crossing/Crossed badges accurate as GPS passes a train
+      const isOpp = t.directionSign < 0;
+      const newRel = isOpp
+        ? t.corridorPos >= clampedPos
+          ? 'CROSSING'
+          : 'CROSSED'
+        : t.corridorPos >= clampedPos - 0.02
+        ? 'AHEAD'
+        : 'BEHIND';
+      return newRel !== t.relation ? { ...t, relation: newRel } : t;
+    });
+
+    if (!foundOwn) {
+      updatedTrains.push({
+        trainNumber: data?.trainNumber || trainNumber,
+        trainName: data?.trainName || `Train ${trainNumber}`,
+        trainType: data?.trainType || null,
+        categoryBadge: 'TRN',
+        relation: 'CURRENT',
+        directionSign: 1,
+        corridorPos: clampedPos,
+        trackStationCode: rawStations[activeStationIdx]?.stationCode || startCode,
+        nextStationCode: endIdx >= 0 ? rawStations[endIdx]?.stationCode : null,
+        locationLabel: gpsLocationLabel,
+        status: gpsStatus,
+        delayMinutes: gpsDelay ?? null,
+        platform: null,
+        timeLabel: null,
+        dataSource: 'GPS_LIVE',
+      });
+    }
+
+    return { stations: updatedStations, trains: updatedTrains, gpsSynced: true };
+  }, [rawStations, rawTrains, gpsOverride, data?.trainNumber, data?.trainName, data?.trainType, trainNumber]);
   const segments = useMemo<CorridorSegment[]>(() => {
     if (data?.segments && data.segments.length === Math.max(0, stations.length - 1)) {
       return data.segments;
@@ -622,6 +762,11 @@ export default function TrainCorridorNearView({
               {data.hubCacheHit ? ' • cached' : ' • live'}
             </span>
           )}
+          {gpsSynced && (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-200 font-bold">
+              GPS Live
+            </span>
+          )}
           {hasOsmTracks && (
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-semibold">
               OSM Track Lines
@@ -642,7 +787,7 @@ export default function TrainCorridorNearView({
             </span>
           )}
           <button
-            onClick={() => loadCorridor(true)}
+            onClick={() => loadCorridor(true, centerCodeRef.current)}
             disabled={refreshing}
             className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer disabled:opacity-60"
             title="Refresh corridor view (uses 5-min hub cache)"
@@ -661,9 +806,16 @@ export default function TrainCorridorNearView({
           <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-indigo-400 inline-block" /> Your train</span>
         </div>
         <span className="text-[10px] text-slate-500">
-          <strong className="text-slate-300">LIVE</strong> = exact train · <strong className="text-slate-300">AT STN</strong> = board · <strong className="text-slate-300">EST</strong> = timetable
+          <strong className="text-slate-300">GPS</strong> = phone · <strong className="text-slate-300">LIVE</strong> = exact train · <strong className="text-slate-300">AT STN</strong> = board · <strong className="text-slate-300">EST</strong> = timetable
         </span>
       </div>
+
+      {error && data && (
+        <div className="px-3 sm:px-5 py-1.5 border-b border-amber-500/30 bg-amber-950/30 text-[11px] text-amber-200 flex items-center gap-1.5">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+          <span>{gpsSynced ? 'Signal lost — showing live GPS position on last loaded tracks.' : error}</span>
+        </div>
+      )}
 
       {stations.length === 0 ? (
         <div className="p-8 text-center text-sm text-slate-400 space-y-1.5">
@@ -692,7 +844,8 @@ export default function TrainCorridorNearView({
                 const time12 = format12h(t.timeLabel);
                 const isEst = t.dataSource === 'SCHEDULE_EST';
                 const isBoardOnly = t.dataSource === 'HUB_LIVE';
-                const sourceLabel = isEst ? 'EST' : isBoardOnly ? 'AT STN' : 'LIVE';
+                const isGps = t.dataSource === 'GPS_LIVE';
+                const sourceLabel = isGps ? 'GPS' : isEst ? 'EST' : isBoardOnly ? 'AT STN' : 'LIVE';
 
                 return (
                   <div
@@ -701,12 +854,15 @@ export default function TrainCorridorNearView({
                     onClick={() => {
                       if (!isCurrent) navigate(`/trains/${encodeURIComponent(t.trainNumber)}`);
                     }}
-                    className={`absolute left-0 right-0 -translate-y-1/2 rounded-lg border px-2 py-2 min-h-[84px] flex flex-col justify-center transition-all ${
+                    className={`absolute left-0 right-0 -translate-y-1/2 rounded-lg border px-2 py-2 min-h-[84px] flex flex-col justify-center animate-fade-in ${
                       isCurrent
                         ? 'bg-indigo-950/90 border-indigo-400/70 shadow-lg shadow-indigo-500/20 ring-1 ring-indigo-400/40'
                         : 'bg-slate-950/95 border-slate-700/85 hover:border-sky-400/60 hover:bg-slate-900 cursor-pointer shadow-md'
                     }`}
-                    style={{ top: cardY }}
+                    style={{
+                      top: cardY,
+                      transition: 'top 650ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms ease, background-color 150ms ease',
+                    }}
                   >
                     <div className="flex items-center gap-1.5">
                       <span className={`text-[9px] font-bold px-1 py-0.5 rounded border leading-none ${categoryPillClass(t.categoryBadge)}`}>
@@ -732,7 +888,9 @@ export default function TrainCorridorNearView({
                       {!dInfo && time12 && <span className="text-[9px] text-slate-400 leading-tight">{time12}</span>}
                       <span
                         className={`ml-auto text-[8px] font-bold px-1 py-0.5 rounded leading-none ${
-                          isEst
+                          isGps
+                            ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/40'
+                            : isEst
                             ? 'bg-slate-800 text-slate-400 border border-slate-700'
                             : isBoardOnly
                               ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
@@ -947,6 +1105,9 @@ export default function TrainCorridorNearView({
                         strokeWidth="1"
                         strokeDasharray="3 2"
                         opacity="0.55"
+                        style={{
+                          transition: 'x2 650ms cubic-bezier(0.22, 1, 0.36, 1), y1 650ms cubic-bezier(0.22, 1, 0.36, 1), y2 650ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        }}
                       />
                       {Math.abs(pillX - pinX) > 4 && (
                         <line
@@ -957,45 +1118,62 @@ export default function TrainCorridorNearView({
                           stroke={fill}
                           strokeWidth="0.7"
                           opacity="0.5"
+                          style={{
+                            transition: 'x1 650ms cubic-bezier(0.22, 1, 0.36, 1), y1 650ms cubic-bezier(0.22, 1, 0.36, 1), x2 650ms cubic-bezier(0.22, 1, 0.36, 1), y2 650ms cubic-bezier(0.22, 1, 0.36, 1)',
+                          }}
                         />
                       )}
-                      {isOpp ? (
-                        <polygon
-                          points={`${pinX},${trackY + 8} ${pinX - 6.2},${trackY - 4.5} ${pinX + 6.2},${trackY - 4.5}`}
-                          fill={fill}
-                          stroke="#020617"
-                          strokeWidth="1.2"
-                        />
-                      ) : (
-                        <polygon
-                          points={`${pinX},${trackY - 8} ${pinX - 6.2},${trackY + 4.5} ${pinX + 6.2},${trackY + 4.5}`}
-                          fill={fill}
-                          stroke="#020617"
-                          strokeWidth="1.2"
-                        />
-                      )}
-                      <rect
-                        x={pillX - 18}
-                        y={pillTopY}
-                        width="36"
-                        height="12"
-                        rx="3"
-                        fill={isCurrent ? '#312e81' : '#020617'}
-                        stroke={fill}
-                        strokeWidth="0.9"
-                        opacity="0.97"
-                      />
-                      <text
-                        x={pillX}
-                        y={pillTopY + 9}
-                        textAnchor="middle"
-                        fill="#f8fafc"
-                        fontSize="7.5"
-                        fontWeight="700"
-                        fontFamily="ui-monospace, monospace"
+                      <g
+                        style={{
+                          transform: `translate(${pinX}px, ${trackY}px)`,
+                          transition: 'transform 650ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        }}
                       >
-                        {t.trainNumber}
-                      </text>
+                        {isOpp ? (
+                          <polygon
+                            points="0,8 -6.2,-4.5 6.2,-4.5"
+                            fill={fill}
+                            stroke="#020617"
+                            strokeWidth="1.2"
+                          />
+                        ) : (
+                          <polygon
+                            points="0,-8 -6.2,4.5 6.2,4.5"
+                            fill={fill}
+                            stroke="#020617"
+                            strokeWidth="1.2"
+                          />
+                        )}
+                      </g>
+                      <g
+                        style={{
+                          transform: `translate(${pillX}px, ${pillTopY}px)`,
+                          transition: 'transform 650ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        }}
+                      >
+                        <rect
+                          x={-18}
+                          y={0}
+                          width="36"
+                          height="12"
+                          rx="3"
+                          fill={isCurrent ? '#312e81' : '#020617'}
+                          stroke={fill}
+                          strokeWidth="0.9"
+                          opacity="0.97"
+                        />
+                        <text
+                          x={0}
+                          y={9}
+                          textAnchor="middle"
+                          fill="#f8fafc"
+                          fontSize="7.5"
+                          fontWeight="700"
+                          fontFamily="ui-monospace, monospace"
+                        >
+                          {t.trainNumber}
+                        </text>
+                      </g>
                     </g>
                   );
                 })}
@@ -1017,8 +1195,8 @@ export default function TrainCorridorNearView({
                 return (
                   <div
                     key={`lbl-${s.stationCode}`}
-                    className="absolute left-0 right-0 -translate-y-1/2 pr-1"
-                    style={{ top: y }}
+                    className="absolute left-0 right-0 -translate-y-1/2 pr-1 animate-fade-in"
+                    style={{ top: y, transition: 'top 500ms ease-out' }}
                   >
                     <div
                       className={`text-[11px] sm:text-sm font-bold leading-tight truncate ${

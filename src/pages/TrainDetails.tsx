@@ -5007,6 +5007,19 @@ export default function TrainDetails() {
             inactiveReason={inactiveReason}
             destinationLabel={destLabel}
             inactiveDetail={inactiveDetail}
+            gpsOverride={
+              onboardGpsActive && gpsSnap?.segmentStartCode
+                ? {
+                    segmentStartCode: gpsSnap.segmentStartCode,
+                    segmentEndCode: gpsSnap.segmentEndCode,
+                    segmentProgress: gpsSnap.segmentProgress,
+                    isAtStation: gpsSnap.isAtStation,
+                    speedKmph: gpsSnap.speedKmph,
+                    estimatedDelayMinutes: gpsSnap.estimatedDelayMinutes,
+                    locationLabel: gpsSnap.lastLocationInfo,
+                  }
+                : null
+            }
           />
         );
       })()}

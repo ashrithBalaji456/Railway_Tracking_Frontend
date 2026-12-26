@@ -4501,6 +4501,10 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - `TrainCorridorNearView.tsx`: added `pfMatchesStation` check so `t.platform` only snaps onto a station loop matching `t.trackStationCode`; displays `LAST PASSED` (sky) when departed (`status === 'DEPARTED'` or `corridorPos - currentIdx >= 0.15`) and `APPROACHING` (indigo) on `currentIdx + 1` when `corridorPos >= currentIdx + 0.65`; updated empty-window text to reflect auto-expanding corridor windows.
   - `StationExplorer.tsx`: appends `(origin • check live)` on unprobed `RESCHEDULED` stopping rows still in `SCHEDULED` state and `• origin, check live` inside `(Sch ...)` on matching `PASSES THROUGH` rows so origin reschedule estimates never masquerade as confirmed live ETAs.
   - Verified with `tsc -b && vite build` (`index-Dre_j9zC.js`, `StationExplorer-BHbKkgTK.js`).
+- **Onboard GPS Mode Corridor Overlay & Smooth Sliding Window (`TrainCorridorNearView.tsx`, `TrainDetails.tsx`, Dec 26, 2026 Night):**
+  - `TrainDetails.tsx`: passes `gpsOverride` (`segmentStartCode`, `segmentEndCode`, `segmentProgress`, `isAtStation`, `speedKmph`, `estimatedDelayMinutes`, `locationLabel`) when `onboardGpsActive && gpsSnap?.segmentStartCode` is active.
+  - `TrainCorridorNearView.tsx`: overlays live GPS position onto `stations`/`trains` (`0` network calls, `GPS Live` pill, cyan `GPS` source pill, synthesizes `CURRENT` pin if missing from backend response, updates `Ahead`/`Behind`/`Crossing`/`Crossed` and `LAST PASSED`/`APPROACHING` live), animates arrow/pill via GPU `transform: translate(...)` (`650ms` cubic-bezier) + matching card/connector/station-label transitions + `animate-fade-in`, silently refreshes `/corridor` in GPS mode only when `<= 1` stop remains ahead/behind (`lastEdgeAttemptRef` prevents repeated fetches per stop, no idle timer), and displays a non-blocking offline banner while preserving the last loaded tracks.
+  - Verified with `tsc -b && vite build` (`index-Tru3s5Yh.js`, `TrainDetails-DyWTRzgj.js`).
 
 
 
