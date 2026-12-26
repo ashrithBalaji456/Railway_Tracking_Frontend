@@ -4497,6 +4497,10 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - `StationExplorer.tsx`: added `readSessionCache` / `writeSessionCache` persisting `stationTimetableCache` (`rt_st_tt_`, `30m` TTL) and `stationLiveBoardCache` (`rt_st_lb_`, `5m` TTL) in `sessionStorage`.
   - `api.ts`: cached `getDisruptionDates()` under `rt_disruptions_dates` (`10m` TTL + `disruptionsInFlight` dedupe).
   - Verified with `tsc -b && vite build` (`10.97s`, `index-BjKqCXKF.js` `493.70 kB` / `145.06 kB` gzip).
+- **Corridor Status Labels, Platform Guard & Reschedule Honesty (`TrainCorridorNearView.tsx`, `StationExplorer.tsx`, Dec 26, 2026 Evening):**
+  - `TrainCorridorNearView.tsx`: added `pfMatchesStation` check so `t.platform` only snaps onto a station loop matching `t.trackStationCode`; displays `LAST PASSED` (sky) when departed (`status === 'DEPARTED'` or `corridorPos - currentIdx >= 0.15`) and `APPROACHING` (indigo) on `currentIdx + 1` when `corridorPos >= currentIdx + 0.65`; updated empty-window text to reflect auto-expanding corridor windows.
+  - `StationExplorer.tsx`: appends `(origin • check live)` on unprobed `RESCHEDULED` rows still in `SCHEDULED` state so origin reschedule estimates never masquerade as confirmed live ETAs.
+  - Verified with `tsc -b && vite build` (`14.96s`, `index-c8mHiuLi.js` `493.70 kB` / `145.07 kB` gzip).
 
 
 

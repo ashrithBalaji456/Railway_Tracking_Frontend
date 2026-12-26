@@ -1892,7 +1892,9 @@ export default function StationExplorer() {
                                 <div className="pt-0.5">
                                   <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded border ${delayBadgeCls}`}>
                                     {t.disruptionStatus === 'RESCHEDULED' && delayVal > 0
-                                      ? formattedDelay.replace('Delayed by', 'Rescheduled by')
+                                      ? (String(t.liveStatus || '').toUpperCase() === 'SCHEDULED'
+                                        ? `${formattedDelay.replace('Delayed by', 'Rescheduled by')} (origin • check live)`
+                                        : formattedDelay.replace('Delayed by', 'Rescheduled by'))
                                       : arrivedBeforeTimeNoAct && !t.actualArrival && (delayValRaw == null || delayValRaw >= 0)
                                         ? `Arrived Before Time (${formatDelayInHours(Math.abs(delayVal || 1))} early)`
                                         : formattedDelay}

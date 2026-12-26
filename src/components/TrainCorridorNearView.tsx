@@ -1007,6 +1007,13 @@ export default function TrainCorridorNearView({
               {stations.map((s, idx) => {
                 const y = stationYs[idx];
                 const t12 = format12h(s.actualOrExpectedTime || s.scheduledArrival || s.scheduledDeparture);
+                const ownTrain = trains.find((tr) => tr.relation === 'CURRENT');
+                const currentIdx = stations.findIndex((st) => st.isCurrentLocation);
+                const isOwnDeparted =
+                  ownTrain != null &&
+                  (ownTrain.status === 'DEPARTED' || (currentIdx >= 0 && ownTrain.corridorPos - currentIdx >= 0.15));
+                const isApproaching =
+                  isOwnDeparted && currentIdx >= 0 && idx === currentIdx + 1 && ownTrain != null && ownTrain.corridorPos >= currentIdx + 0.65;
                 return (
                   <div
                     key={`lbl-${s.stationCode}`}
@@ -1047,8 +1054,13 @@ export default function TrainCorridorNearView({
                       {t12 && <span className="text-[9px] text-slate-500">{t12}</span>}
                     </div>
                     {s.isCurrentLocation && (
+                      <div className={`text-[9px] font-extrabold tracking-wider uppercase mt-0.5 ${isOwnDeparted ? 'text-sky-400' : 'text-indigo-400'}`}>
+                        {isOwnDeparted ? 'Last Passed' : 'Current Location'}
+                      </div>
+                    )}
+                    {!s.isCurrentLocation && isApproaching && (
                       <div className="text-[9px] font-extrabold tracking-wider text-indigo-400 uppercase mt-0.5">
-                        Current Location
+                        Approaching
                       </div>
                     )}
                   </div>
@@ -1061,7 +1073,7 @@ export default function TrainCorridorNearView({
 
       {counts.ahead === 0 && counts.behind === 0 && counts.crossing === 0 && stations.length > 0 && !loading && (
         <div className="px-4 py-3 border-t border-slate-800 text-center text-xs text-slate-400 bg-slate-950/50">
-          No other active trains detected in this ±4 station window right now. Try refreshing as the train approaches a junction.
+          No other active trains detected in this nearby corridor window right now. Try refreshing as the train approaches a junction.
         </div>
       )}
     </div>
