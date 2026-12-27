@@ -350,10 +350,13 @@ export default function TrainCorridorNearView({
 
     const loadedStations = data?.stations || [];
     if (loadedStations.length === 0) return;
-    const idx = loadedStations.findIndex(
-      (s) => (s.stationCode || '').trim().toUpperCase() === normCenter
+    // Duplicate-station safe: stay quiet if ANY occurrence of normCenter lies inside the comfort zone
+    const insideComfortZone = loadedStations.some(
+      (s, i) =>
+        (s.stationCode || '').trim().toUpperCase() === normCenter &&
+        i >= 2 &&
+        i <= loadedStations.length - 3
     );
-    const insideComfortZone = idx >= 2 && idx <= loadedStations.length - 3;
     if (insideComfortZone) return;
 
     if (lastEdgeAttemptRef.current === normCenter) return;
@@ -371,12 +374,23 @@ export default function TrainCorridorNearView({
     }
     const startCode = gpsOverride.segmentStartCode.trim().toUpperCase();
     const endCode = (gpsOverride.segmentEndCode || '').trim().toUpperCase();
-    const startIdx = rawStations.findIndex((s) => (s.stationCode || '').trim().toUpperCase() === startCode);
+    const ownCurr = rawTrains.find((t) => t.relation === 'CURRENT');
+    const approxPos = ownCurr ? ownCurr.corridorPos : rawStations.findIndex((s) => s.isCurrentLocation);
+    let startIdx = -1;
+    let bestStartDist = Infinity;
+    for (let i = 0; i < rawStations.length; i++) {
+      if ((rawStations[i].stationCode || '').trim().toUpperCase() !== startCode) continue;
+      const dist = approxPos >= 0 ? Math.abs(i - approxPos) : i;
+      if (dist < bestStartDist) {
+        bestStartDist = dist;
+        startIdx = i;
+      }
+    }
     if (startIdx < 0) {
       return { stations: rawStations, trains: rawTrains, gpsSynced: false };
     }
     const endIdxRaw = endCode
-      ? rawStations.findIndex((s) => (s.stationCode || '').trim().toUpperCase() === endCode)
+      ? rawStations.findIndex((s, i) => i > startIdx && (s.stationCode || '').trim().toUpperCase() === endCode)
       : -1;
     const endIdx = endIdxRaw > startIdx ? endIdxRaw : -1;
     const progress = Math.max(0, Math.min(1, Number.isFinite(gpsOverride.segmentProgress) ? gpsOverride.segmentProgress : 0));
@@ -1090,7 +1104,7 @@ export default function TrainCorridorNearView({
                   const km = segKms[i] || 0;
 
                   return (
-                    <g key={`seg-${seg.fromCode}-${seg.toCode}`}>
+                    <g key={`seg-${i}-${seg.fromCode}-${seg.toCode}`}>
                       {straightBot > straightTop &&
                         buildSleeperYs(straightTop, straightBot, 9).map((sy) => (
                           <g key={`sl-${i}-${sy}`} stroke="#334155" strokeWidth="1.15" opacity="0.62">
@@ -1153,7 +1167,7 @@ export default function TrainCorridorNearView({
                   const lowerCol = lowerSeg && lowerSeg.trackSource === 'OSM' && lowerSeg.trackCount >= 3 ? '#7dd3fc' : '#7b91ab';
 
                   return (
-                    <g key={s.stationCode}>
+                    <g key={`${s.stationCode}-${idx}`}>
                       {/* Top turnout throat: every upper rail smoothly splits/merges into loopTopY (ZERO stubs!) */}
                       {upperPairs.map(([ux, lx], pi) => {
                         const midY = (upperThroatY + loopTopY) / 2;
@@ -1164,7 +1178,7 @@ export default function TrainCorridorNearView({
                             : upperCol;
                         return (
                           <path
-                            key={`ut-${s.stationCode}-${pi}`}
+                            key={`ut-${s.stationCode}-${idx}-${pi}`}
                             d={
                               isStraight
                                 ? `M ${ux} ${upperThroatY} L ${lx} ${loopTopY}`
@@ -1188,7 +1202,7 @@ export default function TrainCorridorNearView({
                             : lowerCol;
                         return (
                           <path
-                            key={`lt-${s.stationCode}-${pi}`}
+                            key={`lt-${s.stationCode}-${idx}-${pi}`}
                             d={
                               isStraight
                                 ? `M ${lx} ${loopBotY} L ${dx} ${lowerThroatY}`
@@ -1204,7 +1218,7 @@ export default function TrainCorridorNearView({
 
                       {/* Platform sleepers + straight continuous platform rails (loopTopY .. loopBotY) */}
                       {loopXs.map((lx, li) => (
-                        <g key={`${s.stationCode}-lp-${li}`}>
+                        <g key={`${s.stationCode}-${idx}-lp-${li}`}>
                           {buildSleeperYs(loopTopY, loopBotY, 8).map((sy) => (
                             <line
                               key={`lsl-${li}-${sy}`}
@@ -1283,9 +1297,18 @@ export default function TrainCorridorNearView({
                     pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
 
                   return rendered.map(({ br, fanIdx, fanCount }) => {
-                    const jIdx = stations.findIndex(
-                      (st) => st.stationCode.trim().toUpperCase() === br.junctionCode.trim().toUpperCase()
-                    );
+                    const targetJCode = br.junctionCode.trim().toUpperCase();
+                    const curStationIdx = stations.findIndex((st) => st.isCurrentLocation);
+                    let jIdx = -1;
+                    let bestJDist = Infinity;
+                    for (let si = 0; si < stations.length; si++) {
+                      if (stations[si].stationCode.trim().toUpperCase() !== targetJCode) continue;
+                      const d = curStationIdx >= 0 ? Math.abs(si - curStationIdx) : si;
+                      if (d < bestJDist) {
+                        bestJDist = d;
+                        jIdx = si;
+                      }
+                    }
                     if (jIdx < 0) return null;
                     const jStation = stations[jIdx];
                     const jy = stationYs[jIdx];
@@ -1652,7 +1675,7 @@ export default function TrainCorridorNearView({
                   isOwnDeparted && currentIdx >= 0 && idx === currentIdx + 1 && ownTrain != null && ownTrain.corridorPos >= currentIdx + 0.65;
                 return (
                   <div
-                    key={`lbl-${s.stationCode}`}
+                    key={`lbl-${s.stationCode}-${idx}`}
                     className="absolute left-0 right-0 -translate-y-1/2 pr-1 animate-fade-in"
                     style={{ top: y, transition: 'top 500ms ease-out' }}
                   >

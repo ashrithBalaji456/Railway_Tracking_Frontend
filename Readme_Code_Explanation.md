@@ -4518,6 +4518,10 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Replaced quadratic polyline branch spurs with `28`-sample cubic Bezier `<path>` double rails (`railOffset = 2.0`, `strokeWidth = 1.55 / 1.35`) leaving the junction's outer platform rail vertically (tangential merge into the main line, fanning `[-46]`, `[-54, +54]`, `[-68, 0, +68]`).
   - Added color-matched dashed connector lines + anchor dots wiring each stacked branch train card directly to its arrow `(pt.x, pt.y)` on the branch curve, truncated overly long branch labels with `<title>` tooltips, inset cards cleanly (`6px` margin), and softened main left-card connectors (`opacity="0.38"`).
   - Verified with `tsc -b && vite build` (`index-BdNTCaKy.js`, `TrainDetails-CpMbd-8y.js`).
+- **Duplicate-Station Loop Safety (`TrainCorridorNearView.tsx`, Dec 27, 2026):**
+  - Indexed React keys for segments, station groups, turnout throats, platform loops, and station labels (`${s.stationCode}-${idx}`, `seg-${i}-${fromCode}-${toCode}`) so looping/reversal routes never collide on duplicate keys.
+  - Updated GPS comfort-zone (`loadedStations.some(...)`), GPS `startIdx`/`endIdx`, and junction branch `jIdx` lookups to select the occurrence closest to the active train position (identical on unique routes).
+  - Verified with `tsc -b && vite build` (`index-CAolreWu.js`, `TrainDetails-CoHWLo9K.js`).
 
 
 
