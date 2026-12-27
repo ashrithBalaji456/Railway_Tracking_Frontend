@@ -4522,6 +4522,10 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Indexed React keys for segments, station groups, turnout throats, platform loops, and station labels (`${s.stationCode}-${idx}`, `seg-${i}-${fromCode}-${toCode}`) so looping/reversal routes never collide on duplicate keys.
   - Updated GPS comfort-zone (`loadedStations.some(...)`), GPS `startIdx`/`endIdx`, and junction branch `jIdx` lookups to select the occurrence closest to the active train position (identical on unique routes).
   - Verified with `tsc -b && vite build` (`index-CAolreWu.js`, `TrainDetails-CoHWLo9K.js`).
+- **Pre-Departure Corridor Gate & Scheduled vs. Expected Labels (`TrainDetails.tsx`, Dec 27, 2026):**
+  - Split `originPreDepartureState` into `originScheduledDepStr` and `originExpectedDepStr` so delayed-start waiting notices print **`(scheduled 2:35 PM, expected 2:54 PM)`** instead of mislabeling the expected departure as `scheduled` (also updated `RESCHEDULED_WAITING` and `SHORT_ORIGIN_WAITING`).
+  - Gated `Near / Crossings` on `isYetToStart && (originDepParsed ? originDepInFuture : true)` with overnight midnight rollover matching `TrainCorridorService.isFirstDepartureMoreThan15mAway`, so it unlocks automatically `15 min` before revised departure (and anytime past departure) while keeping `isYetToStart` untouched for `0 km/h`, headline, and alarm gating.
+  - Verified with `tsc -b && vite build` (`index-MBu1MzLF.js`, `TrainDetails-_AKovx3P.js`).
 
 
 

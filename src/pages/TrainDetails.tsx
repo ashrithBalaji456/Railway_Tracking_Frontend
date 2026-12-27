@@ -782,6 +782,10 @@ export default function TrainDetails() {
         originCode: null as string | null,
         originName: null as string | null,
         originDepTimeStr: null as string | null,
+        originScheduledDepStr: null as string | null,
+        originExpectedDepStr: null as string | null,
+        originDepInFuture: false,
+        originDepParsed: false,
         hasConfirmedDeparture: false,
         isOriginShortOriginated: false,
         cancelledOriginName: null as string | null,
@@ -867,9 +871,23 @@ export default function TrainDetails() {
       runStatusLower === 'reached-destination' ||
       runStatusLower === 'completed';
 
-    const depTimeRaw = firstLiveStop?.expectedDeparture || firstLiveStop?.scheduledDeparture || firstRouteStop?.departureTime || firstRouteStop?.arrivalTime || null;
+    const originScheduledDepStr = firstLiveStop?.scheduledDeparture || firstRouteStop?.departureTime || firstRouteStop?.arrivalTime || null;
+    const originExpectedDepStr = firstLiveStop?.expectedDeparture || null;
+    const depTimeRaw = originExpectedDepStr || originScheduledDepStr || null;
     const dateStrRaw = liveStatus.startDate || selectedJourneyDate || '';
+    const parseClockMin = (raw: string | null): number | null => {
+      if (!raw) return null;
+      let t = String(raw).trim();
+      if (t.includes('T')) t = t.slice(t.indexOf('T') + 1);
+      if (/^\d:\d{2}/.test(t)) t = '0' + t;
+      const m = t.match(/^(\d{2}):(\d{2})/);
+      if (!m) return null;
+      const hh = Number(m[1]);
+      const mm = Number(m[2]);
+      return Number.isFinite(hh) && Number.isFinite(mm) ? hh * 60 + mm : null;
+    };
     let originDepInFuture = false;
+    let originDepParsed = false;
     if (depTimeRaw && /^\d{4}-\d{2}-\d{2}/.test(dateStrRaw)) {
       const cleanDate = dateStrRaw.slice(0, 10);
       let t = String(depTimeRaw).trim();
@@ -877,9 +895,16 @@ export default function TrainDetails() {
       if (/^\d:\d{2}/.test(t)) t = '0' + t;
       const match = t.match(/^(\d{2}):(\d{2})/);
       if (match) {
-        const depDayOffset = Math.max(0, Number(firstRouteStop?.departureDay ?? 1) - 1);
+        let depDayOffset = Math.max(0, Number(firstRouteStop?.departureDay ?? 1) - 1);
+        // Handle overnight reschedule/delay past midnight (e.g. scheduled 23:50, expected 02:50 -> next day)
+        const expMin = parseClockMin(originExpectedDepStr);
+        const schMin = parseClockMin(originScheduledDepStr);
+        if (expMin != null && schMin != null && expMin < schMin && schMin - expMin > 360) {
+          depDayOffset += 1;
+        }
         const parsedMs = Date.parse(`${cleanDate}T${match[1]}:${match[2]}:00+05:30`);
         if (!Number.isNaN(parsedMs)) {
+          originDepParsed = true;
           const depIstMs = parsedMs + depDayOffset * 86400_000;
           originDepInFuture = Date.now() < depIstMs - 15 * 60_000;
         }
@@ -913,6 +938,10 @@ export default function TrainDetails() {
       originCode,
       originName,
       originDepTimeStr: depTimeRaw,
+      originScheduledDepStr,
+      originExpectedDepStr,
+      originDepInFuture,
+      originDepParsed,
       hasConfirmedDeparture: anyConfirmedDeparture || anyDownstreamArrival,
       isOriginShortOriginated,
       cancelledOriginName,
@@ -4957,7 +4986,16 @@ export default function TrainDetails() {
         const istTodayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
         const effectiveStartDate = String(liveStatus?.startDate || selectedJourneyDate || '').slice(0, 10);
         const isFutureStartDate = /^\d{4}-\d{2}-\d{2}$/.test(effectiveStartDate) && effectiveStartDate > istTodayIso;
-        const depTime12 = originPreDepartureState.originDepTimeStr ? format12Hour(originPreDepartureState.originDepTimeStr) : '';
+        const schDepTime12 = originPreDepartureState.originScheduledDepStr
+          ? format12Hour(originPreDepartureState.originScheduledDepStr)
+          : '';
+        const expDepTime12 = originPreDepartureState.originExpectedDepStr
+          ? format12Hour(originPreDepartureState.originExpectedDepStr)
+          : '';
+        const depTime12 = expDepTime12 || schDepTime12;
+        const isWaitingBeforeCorridorWindow =
+          originPreDepartureState.isYetToStart &&
+          (originPreDepartureState.originDepParsed ? originPreDepartureState.originDepInFuture : true);
         const originText = originPreDepartureState.originName
           ? `${originPreDepartureState.originName}${originPreDepartureState.originCode ? ` (${originPreDepartureState.originCode})` : ''}`
           : (train?.sourceStation || 'origin');
@@ -4986,16 +5024,24 @@ export default function TrainDetails() {
           });
           inactiveReason = 'FUTURE_DATE';
           inactiveDetail = `Starts on ${prettyDate}${depTime12 ? ` at ${depTime12}` : ''} from ${originText}`;
-        } else if (originPreDepartureState.isYetToStart) {
+        } else if (isWaitingBeforeCorridorWindow) {
+          const schedAndExp =
+            schDepTime12 && expDepTime12 && schDepTime12 !== expDepTime12
+              ? `scheduled ${schDepTime12}, expected ${expDepTime12}`
+              : schDepTime12
+              ? `scheduled ${schDepTime12}`
+              : expDepTime12
+              ? `expected ${expDepTime12}`
+              : '';
           if (originPreDepartureState.isOriginShortOriginated) {
             inactiveReason = 'SHORT_ORIGIN_WAITING';
-            inactiveDetail = `Partially cancelled before ${originText} — starts${depTime12 ? ` at ${depTime12}` : ''}`;
+            inactiveDetail = `Partially cancelled before ${originText} — starts${depTime12 ? ` at ${depTime12}` : ''}${schDepTime12 && expDepTime12 && schDepTime12 !== expDepTime12 ? ` (scheduled ${schDepTime12})` : ''}`;
           } else if (liveStatus?.isRescheduled) {
             inactiveReason = 'RESCHEDULED_WAITING';
-            inactiveDetail = `Rescheduled — now expected to depart ${originText}${depTime12 ? ` at ${depTime12}` : ''}`;
+            inactiveDetail = `Rescheduled — now expected to depart ${originText}${depTime12 ? ` at ${depTime12}` : ''}${schDepTime12 && expDepTime12 && schDepTime12 !== expDepTime12 ? ` (scheduled ${schDepTime12})` : ''}`;
           } else {
             inactiveReason = 'NOT_STARTED';
-            inactiveDetail = `Has not departed ${originText} yet${depTime12 ? ` (scheduled ${depTime12})` : ''}`;
+            inactiveDetail = `Has not departed ${originText} yet${schedAndExp ? ` (${schedAndExp})` : ''}`;
           }
         }
 
