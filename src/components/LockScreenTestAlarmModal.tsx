@@ -24,7 +24,8 @@ import {
   stopNativeAlarm,
   syncCustomAudioToNative,
   checkNativeAlarmPermissions, 
-  requestNativeOverlayPermission, 
+  requestNativeFullScreenIntentPermission,
+  requestNativeExactAlarmPermission,
   requestNativeNotificationPermission,
   openNativeNotificationSettings,
   triggerTestNotification,
@@ -65,16 +66,22 @@ export default function LockScreenTestAlarmModal({
 
   useModalBackGesture(isOpen, onClose);
 
-  // Check notification & native permissions when opened
+  // Check notification & native permissions when opened and whenever returning from Android Settings
   useEffect(() => {
-    if (isOpen) {
-      setHasPermission(webNotificationService.getPermission() === 'granted');
-      if (isNativeApp()) {
-        checkNativeAlarmPermissions().then((perms) => {
-          if (perms) setNativePerms(perms);
-        });
-      }
-    }
+    if (!isOpen) return;
+    setHasPermission(webNotificationService.getPermission() === 'granted');
+    if (!isNativeApp()) return;
+    const refresh = () => {
+      checkNativeAlarmPermissions().then((perms) => {
+        if (perms) setNativePerms(perms);
+      });
+    };
+    refresh();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
   }, [isOpen]);
 
   // Clean up worker & audio if unmounted
@@ -310,12 +317,20 @@ export default function LockScreenTestAlarmModal({
     setSecondsRemaining(null);
   };
 
-  const handleGrantOverlay = async () => {
-    await requestNativeOverlayPermission();
+  const handleGrantFullScreen = async () => {
+    await requestNativeFullScreenIntentPermission();
     setTimeout(async () => {
       const p = await checkNativeAlarmPermissions();
       if (p) setNativePerms(p);
-    }, 1500);
+    }, 1000);
+  };
+
+  const handleGrantExactAlarm = async () => {
+    await requestNativeExactAlarmPermission();
+    setTimeout(async () => {
+      const p = await checkNativeAlarmPermissions();
+      if (p) setNativePerms(p);
+    }, 1000);
   };
 
   const handleGrantNotifications = async () => {
@@ -450,23 +465,45 @@ export default function LockScreenTestAlarmModal({
                 )}
               </div>
 
-              {/* Display over other apps (Overlay) */}
+              {/* Full-Screen Notifications (replaces removed SYSTEM_ALERT_WINDOW overlay) */}
               <div className="flex items-center justify-between bg-slate-900/80 px-2.5 py-1.5 rounded-lg border border-slate-800">
                 <span className="text-slate-300 flex items-center gap-1.5">
                   <Smartphone className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Display Over Other Apps</span>
+                  <span>Full-Screen Notifications</span>
                 </span>
-                {nativePerms?.overlay ? (
+                {nativePerms?.fullScreenIntent ? (
                   <span className="text-emerald-400 font-bold flex items-center gap-1 text-[11px]">
                     <CheckCircle2 className="w-3 h-3" /> Granted
                   </span>
                 ) : (
                   <button
                     type="button"
-                    onClick={handleGrantOverlay}
+                    onClick={handleGrantFullScreen}
                     className="text-[10px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer"
                   >
-                    <span>Grant in Settings</span>
+                    <span>Allow</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Exact Alarms & Reminders */}
+              <div className="flex items-center justify-between bg-slate-900/80 px-2.5 py-1.5 rounded-lg border border-slate-800">
+                <span className="text-slate-300 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Alarms &amp; Reminders</span>
+                </span>
+                {nativePerms?.exactAlarm ? (
+                  <span className="text-emerald-400 font-bold flex items-center gap-1 text-[11px]">
+                    <CheckCircle2 className="w-3 h-3" /> Granted
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleGrantExactAlarm}
+                    className="text-[10px] font-bold bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Allow</span>
                     <ExternalLink className="w-2.5 h-2.5" />
                   </button>
                 )}

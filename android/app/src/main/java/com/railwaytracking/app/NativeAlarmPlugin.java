@@ -733,20 +733,63 @@ public class NativeAlarmPlugin extends Plugin {
     public void requestFullScreenIntentPermission(PluginCall call) {
         Context context = getContext();
         boolean opened = false;
+        boolean alreadyGranted = true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             NotificationManager nmCheck = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nmCheck != null && !nmCheck.canUseFullScreenIntent()) {
+            alreadyGranted = nmCheck == null || nmCheck.canUseFullScreenIntent();
+            if (!alreadyGranted) {
                 try {
                     Intent intent = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
                     intent.setData(Uri.parse("package:" + context.getPackageName()));
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     context.startActivity(intent);
                     opened = true;
-                } catch (Exception ignored) {}
+                } catch (Exception e1) {
+                    try {
+                        Intent fallback = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                        fallback.putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
+                        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        context.startActivity(fallback);
+                        opened = true;
+                    } catch (Exception ignored) {}
+                }
             }
         }
         JSObject ret = new JSObject();
         ret.put("opened", opened);
+        ret.put("alreadyGranted", alreadyGranted);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestExactAlarmPermission(PluginCall call) {
+        Context context = getContext();
+        boolean opened = false;
+        boolean alreadyGranted = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            alreadyGranted = alarmManager == null || alarmManager.canScheduleExactAlarms();
+            if (!alreadyGranted) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                    intent.setData(Uri.parse("package:" + context.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(intent);
+                    opened = true;
+                } catch (Exception e1) {
+                    try {
+                        Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        fallback.setData(Uri.parse("package:" + context.getPackageName()));
+                        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        context.startActivity(fallback);
+                        opened = true;
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("opened", opened);
+        ret.put("alreadyGranted", alreadyGranted);
         call.resolve(ret);
     }
 

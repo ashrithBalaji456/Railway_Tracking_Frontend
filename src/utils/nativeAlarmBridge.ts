@@ -4,6 +4,8 @@ export interface NativeAlarmPermissions {
   notifications: boolean;
   overlay: boolean;
   exactAlarm: boolean;
+  fullScreenIntent?: boolean;
+  location?: boolean;
   batteryOptimization?: boolean;
 }
 
@@ -76,6 +78,8 @@ export interface NativeAlarmPluginInterface {
     nextTriggerMillis: number;
   }>;
   checkPermissions(): Promise<NativeAlarmPermissions>;
+  requestFullScreenIntentPermission(): Promise<{ opened?: boolean; alreadyGranted?: boolean }>;
+  requestExactAlarmPermission(): Promise<{ opened?: boolean; alreadyGranted?: boolean }>;
   requestOverlayPermission(): Promise<{ openedSettings?: boolean; alreadyGranted?: boolean }>;
   requestBatteryOptimizationExemption(): Promise<{ openedSettings?: boolean; alreadyGranted?: boolean }>;
   ensureLocationPermission(): Promise<{ granted: boolean }>;
@@ -382,6 +386,32 @@ export const checkNativeAlarmPermissions = async (): Promise<NativeAlarmPermissi
       return await callNative<NativeAlarmPermissions>('checkPermissions');
     } catch (e) {
       console.warn('Error checking native permissions:', e);
+    }
+  }
+  return null;
+};
+
+export const requestNativeFullScreenIntentPermission = async () => {
+  if (isNativeApp()) {
+    try {
+      return await callNative<{ opened?: boolean; alreadyGranted?: boolean }>(
+        'requestFullScreenIntentPermission'
+      );
+    } catch (e) {
+      console.warn('Error requesting full-screen intent permission:', e);
+    }
+  }
+  return null;
+};
+
+export const requestNativeExactAlarmPermission = async () => {
+  if (isNativeApp()) {
+    try {
+      return await callNative<{ opened?: boolean; alreadyGranted?: boolean }>(
+        'requestExactAlarmPermission'
+      );
+    } catch (e) {
+      console.warn('Error requesting exact alarm permission:', e);
     }
   }
   return null;

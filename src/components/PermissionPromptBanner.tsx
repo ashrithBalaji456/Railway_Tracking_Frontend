@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
-import { Bell, ShieldCheck, X, CheckCircle2, Smartphone, ExternalLink, ArrowRight, BatteryCharging } from 'lucide-react';
+import { Bell, ShieldCheck, X, CheckCircle2, Smartphone, ExternalLink, ArrowRight, BatteryCharging, AlarmClock } from 'lucide-react';
 import webNotificationService from '../utils/webNotificationService';
 import { 
   isNativeApp, 
   checkNativeAlarmPermissions, 
   requestNativeNotificationPermission,
   openNativeNotificationSettings,
-  requestNativeOverlayPermission,
+  requestNativeFullScreenIntentPermission,
+  requestNativeExactAlarmPermission,
   requestNativeBatteryOptimizationExemption,
   type NativeAlarmPermissions 
 } from '../utils/nativeAlarmBridge';
@@ -33,7 +34,12 @@ export default function PermissionPromptBanner() {
           if (!isMounted) return;
           if (perms) {
             setNativePerms(perms);
-            if (!perms.notifications || !perms.overlay || perms.batteryOptimization === false) {
+            const missingAny =
+              !perms.notifications ||
+              perms.fullScreenIntent === false ||
+              perms.exactAlarm === false ||
+              perms.batteryOptimization === false;
+            if (missingAny) {
               if (!sessionStorage.getItem('rail_permission_modal_dismissed')) {
                 setShowModal(true);
               }
@@ -64,7 +70,12 @@ export default function PermissionPromptBanner() {
             if (!isMounted) return;
             if (perms) {
               setNativePerms(perms);
-              if (perms.notifications && perms.overlay && perms.batteryOptimization !== false) {
+              const allGranted =
+                perms.notifications &&
+                perms.fullScreenIntent !== false &&
+                perms.exactAlarm !== false &&
+                perms.batteryOptimization !== false;
+              if (allGranted) {
                 setGrantedSuccess(true);
                 setTimeout(() => {
                   if (isMounted) {
@@ -120,10 +131,15 @@ export default function PermissionPromptBanner() {
     if (isNativeApp()) {
       try {
         await requestNativeNotificationPermission();
+        const check = await checkNativeAlarmPermissions();
+        if (check?.notifications) {
+          setNativePerms(check);
+          return;
+        }
       } catch (err) {
         console.warn('requestNativeNotificationPermission failed:', err);
       }
-      // Immediately open app notification settings so user can toggle on if OS prompt is suppressed
+      // Fallback: open app notification settings directly if OS suppressed the popup
       try {
         await openNativeNotificationSettings();
       } catch (err) {
@@ -145,12 +161,22 @@ export default function PermissionPromptBanner() {
     }
   };
 
-  const handleRequestOverlay = async () => {
+  const handleRequestFullScreen = async () => {
     if (isNativeApp()) {
       try {
-        await requestNativeOverlayPermission();
+        await requestNativeFullScreenIntentPermission();
       } catch (err) {
-        console.warn('requestNativeOverlayPermission failed:', err);
+        console.warn('requestNativeFullScreenIntentPermission failed:', err);
+      }
+    }
+  };
+
+  const handleRequestExactAlarm = async () => {
+    if (isNativeApp()) {
+      try {
+        await requestNativeExactAlarmPermission();
+      } catch (err) {
+        console.warn('requestNativeExactAlarmPermission failed:', err);
       }
     }
   };
@@ -254,7 +280,7 @@ export default function PermissionPromptBanner() {
                 )}
               </div>
 
-              {/* 2. Display Over Other Apps Card (Android Native Only) */}
+              {/* 2–4. Lock-Screen, Exact Alarms & Battery (Android Native Only — all 1-tap direct toggles!) */}
               {isNativeApp() && (
                 <>
                   <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-3">
@@ -263,12 +289,12 @@ export default function PermissionPromptBanner() {
                         <Smartphone className="w-4 h-4" />
                       </div>
                       <div>
-                        <h4 className="text-xs font-bold text-white">2. Display Over Other Apps</h4>
-                        <p className="text-[10px] text-slate-400">Wakes screen & displays full-screen alarm</p>
+                        <h4 className="text-xs font-bold text-white">2. Full-Screen Notifications</h4>
+                        <p className="text-[10px] text-slate-400">Wakes lock screen directly with full alarm view</p>
                       </div>
                     </div>
 
-                    {nativePerms?.overlay ? (
+                    {nativePerms?.fullScreenIntent ? (
                       <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/30">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         Granted
@@ -276,23 +302,51 @@ export default function PermissionPromptBanner() {
                     ) : (
                       <button
                         type="button"
-                        onClick={handleRequestOverlay}
+                        onClick={handleRequestFullScreen}
                         className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold transition cursor-pointer flex items-center gap-1 active:scale-95"
                       >
-                        <span>Enable</span>
+                        <span>Allow</span>
                         <ExternalLink className="w-3 h-3" />
                       </button>
                     )}
                   </div>
 
-                  {/* 3. Unrestricted Background Battery (Android Native Only) */}
+                  <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-sky-500/10 flex items-center justify-center text-sky-400 shrink-0">
+                        <AlarmClock className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-white">3. Alarms &amp; Reminders</h4>
+                        <p className="text-[10px] text-slate-400">Fires dynamic &amp; station alarms on the exact minute</p>
+                      </div>
+                    </div>
+
+                    {nativePerms?.exactAlarm ? (
+                      <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/30">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Granted
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleRequestExactAlarm}
+                        className="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 text-xs font-bold transition cursor-pointer flex items-center gap-1 active:scale-95"
+                      >
+                        <span>Allow</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 4. Unrestricted Background Battery (Android Native Only) */}
                   <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
                       <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400 shrink-0">
                         <BatteryCharging className="w-4 h-4" />
                       </div>
                       <div>
-                        <h4 className="text-xs font-bold text-white">3. Unrestricted Battery</h4>
+                        <h4 className="text-xs font-bold text-white">4. Unrestricted Battery</h4>
                         <p className="text-[10px] text-slate-400">Prevents Doze from pausing live delay checks</p>
                       </div>
                     </div>

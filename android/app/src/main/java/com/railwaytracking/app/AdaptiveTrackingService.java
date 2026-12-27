@@ -523,6 +523,14 @@ public class AdaptiveTrackingService extends Service {
                     }
                     minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, alarmIntervalMs);
 
+                    // Keep hardware RTC_WAKEUP (AdaptiveSyncReceiver) on the SAME shared multi-user wall-clock grid
+                    // whenever cadence shortens (e.g. 10m -> 5m -> 2m inside 12 km) so screen-off Doze never misses a slot.
+                    // The service Handler keeps its +20s stagger so AdaptiveSyncReceiver leads and tryReserveSyncSlot deduplicates.
+                    long alarmAlignedDelay = alarmIntervalMs >= (2 * 60 * 1000L)
+                            ? AdaptiveAlarmManager.alignDelayToSharedClockGrid(this, System.currentTimeMillis(), alarmIntervalMs)
+                            : alarmIntervalMs;
+                    AdaptiveAlarmManager.getInstance().scheduleNextSync(this, trainNumber, stationCode, alarmAlignedDelay, true);
+
                     boolean isLandmarkPastClockEta = (triggerMinutes == 0 && newTargetMillis > 0 && newTargetMillis <= System.currentTimeMillis()
                             && (remainingKmForCadence < 0 || remainingKmForCadence > 1.0));
 
