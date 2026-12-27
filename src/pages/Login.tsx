@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { Lock, User, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import api from '../services/api';
+import { notifyAuthChanged } from '../utils/userSessionCleanup';
+import { syncBookmarksFromCloud } from '../utils/bookmarkUtils';
 
 export default function Login() {
   const [username, setUsername] = useState('');
@@ -40,6 +42,8 @@ export default function Login() {
         localStorage.setItem('email', response.data.email);
         localStorage.setItem('userId', response.data.id.toString());
         localStorage.setItem('roles', JSON.stringify(response.data.roles));
+        notifyAuthChanged();
+        syncBookmarksFromCloud().catch(() => {});
         navigate(from, { replace: true });
       } else {
         setError(response.message || 'Login failed');

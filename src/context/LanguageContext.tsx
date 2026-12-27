@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
 export type LanguageType = 'en' | 'hi' | 'te' | 'bn';
@@ -394,6 +394,8 @@ const translations: Record<LanguageType, Record<string, string>> = {
   }
 };
 
+import api from '../services/api';
+
 const LanguageContext = createContext<LanguageContextProps | undefined>(undefined);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
@@ -402,9 +404,31 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     return (saved as LanguageType) || 'en';
   });
 
+  useEffect(() => {
+    const syncFromCloud = () => {
+      if (!localStorage.getItem('accessToken')) return;
+      api
+        .get('/api/v1/user/settings')
+        .then((res: any) => {
+          const lang = res?.data?.preferredLanguage as LanguageType | undefined;
+          if (lang && translations[lang]) {
+            setLanguageState(lang);
+            localStorage.setItem('appLanguage', lang);
+          }
+        })
+        .catch(() => {});
+    };
+    syncFromCloud();
+    window.addEventListener('rail-auth-changed', syncFromCloud);
+    return () => window.removeEventListener('rail-auth-changed', syncFromCloud);
+  }, []);
+
   const setLanguage = (lang: LanguageType) => {
     setLanguageState(lang);
     localStorage.setItem('appLanguage', lang);
+    if (localStorage.getItem('accessToken')) {
+      api.put('/api/v1/user/settings', { preferredLanguage: lang }).catch(() => {});
+    }
   };
 
   const t = (key: string): string => {

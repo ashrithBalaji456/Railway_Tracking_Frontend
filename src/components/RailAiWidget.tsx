@@ -135,11 +135,58 @@ export default function RailAiWidget() {
   };
 
   const trainCtx = getTrainContext();
-  const isAuthenticated = !!localStorage.getItem('accessToken');
+  const [hasAuthToken, setHasAuthToken] = useState<boolean>(() => !!localStorage.getItem('accessToken'));
+  const isAuthenticated = hasAuthToken;
+  const loadedCloudHistoryRef = useRef<boolean>(false);
 
   useEffect(() => {
-    // Add welcome message on widget open
-    if (isOpen && messages.length === 0) {
+    const onAuthChanged = () => {
+      const authed = !!localStorage.getItem('accessToken');
+      setHasAuthToken(authed);
+      loadedCloudHistoryRef.current = false;
+      setMessages([]);
+    };
+    window.addEventListener('rail-auth-changed', onAuthChanged);
+    return () => window.removeEventListener('rail-auth-changed', onAuthChanged);
+  }, []);
+
+  useEffect(() => {
+    // Load persisted PostgreSQL chat history for signed-in users; show welcome message for guests or empty chats
+    if (!isOpen) return;
+    if (isAuthenticated && !loadedCloudHistoryRef.current) {
+      loadedCloudHistoryRef.current = true;
+      api
+        .get('/api/v1/user/railai/history')
+        .then((res: any) => {
+          const hist: any[] = Array.isArray(res?.data) ? res.data : [];
+          if (hist.length > 0) {
+            setMessages(
+              hist.map((m) => ({
+                sender: m.sender === 'user' ? 'user' : 'ai',
+                text: String(m.text || ''),
+                toolsUsed: Array.isArray(m.toolsUsed) ? m.toolsUsed : undefined,
+                confidence: m.confidence || undefined,
+                responseType: m.responseType || undefined,
+              }))
+            );
+          } else if (messages.length === 0) {
+            setMessages([
+              {
+                sender: 'ai',
+                text: trainCtx
+                  ? `Hi! I see you are tracking train No. **${trainCtx}**. I can investigate its delays, check live status, show route details, and answer any railway questions!\n\nTry asking:\n• "Why is my train delayed?"\n• "Show the route schedule"\n• "What stations has it passed?"`
+                  : "Hello! I am **RailAI**, your intelligent Indian Railways assistant powered by Gemini AI.\n\nI can:\n• Check live train status & delays\n• Show route schedules & stations\n• Find trains between cities\n• Investigate delay causes\n\nAsk me anything about Indian Railways!",
+                responseType: 'GENERAL',
+              },
+            ]);
+          }
+        })
+        .catch(() => {
+          loadedCloudHistoryRef.current = false;
+        });
+      return;
+    }
+    if (messages.length === 0) {
       setMessages([
         {
           sender: 'ai',
@@ -150,7 +197,7 @@ export default function RailAiWidget() {
         }
       ]);
     }
-  }, [isOpen, trainCtx, messages.length]);
+  }, [isOpen, isAuthenticated, trainCtx, messages.length]);
 
   useEffect(() => {
     // Scroll to bottom

@@ -289,9 +289,10 @@ export default function ArticleCommunityTips({ slug }: ArticleCommunityTipsProps
         const res = await getArticleTips(slug);
         if (isMounted && res?.data && Array.isArray(res.data) && res.data.length > 0) {
           const liked = getLikedIds();
+          const hasToken = Boolean(localStorage.getItem('accessToken'));
           const mapped: PassengerTip[] = res.data.map((t: any) => ({
             ...t,
-            userLiked: liked.includes(t.id)
+            userLiked: hasToken ? Boolean(t.userLiked) : (Boolean(t.userLiked) || liked.includes(t.id))
           }));
           setTips(mapped);
           setLoading(false);

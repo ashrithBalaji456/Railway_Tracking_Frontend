@@ -49,16 +49,35 @@ export default function PnrStatus() {
   const [copied, setCopied] = useState(false);
   const navigate = useNavigate();
 
-  // Load saved PNR history from localStorage
+  // Load saved PNR history (cloud PostgreSQL for signed-in users, localStorage for guests)
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('rail_pnr_history');
-      if (stored) {
-        setSavedPnrs(JSON.parse(stored));
+    const loadPnrs = () => {
+      try {
+        const stored = localStorage.getItem('rail_pnr_history');
+        if (stored) {
+          setSavedPnrs(JSON.parse(stored));
+        } else {
+          setSavedPnrs([]);
+        }
+      } catch (e) {
+        console.error('Error loading saved PNRs', e);
       }
-    } catch (e) {
-      console.error('Error loading saved PNRs', e);
-    }
+      if (localStorage.getItem('accessToken')) {
+        api
+          .get('/api/v1/user/pnr-history')
+          .then((res: any) => {
+            const items: SavedPnr[] = Array.isArray(res?.data) ? res.data : [];
+            setSavedPnrs(items);
+            try {
+              localStorage.setItem('rail_pnr_history', JSON.stringify(items));
+            } catch {}
+          })
+          .catch(() => {});
+      }
+    };
+    loadPnrs();
+    window.addEventListener('rail-auth-changed', loadPnrs);
+    return () => window.removeEventListener('rail-auth-changed', loadPnrs);
   }, []);
 
   const cleanPnr = pnrInput.replace(/\D/g, '').slice(0, 10);
@@ -95,17 +114,18 @@ export default function PnrStatus() {
     if (!isValidPnr) return;
     try {
       const existing = savedPnrs.filter(item => item.pnr !== cleanPnr);
-      const updated: SavedPnr[] = [
-        {
-          pnr: cleanPnr,
-          zone: prsInfo.zone,
-          timestamp: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-        },
-        ...existing
-      ].slice(0, 8); // Keep last 8
+      const entry: SavedPnr = {
+        pnr: cleanPnr,
+        zone: prsInfo.zone,
+        timestamp: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+      };
+      const updated: SavedPnr[] = [entry, ...existing].slice(0, 8); // Keep last 8
 
       setSavedPnrs(updated);
       localStorage.setItem('rail_pnr_history', JSON.stringify(updated));
+      if (localStorage.getItem('accessToken')) {
+        api.put('/api/v1/user/pnr-history', entry).catch(() => {});
+      }
     } catch (e) {
       console.error('Failed to save PNR', e);
     }
@@ -118,6 +138,9 @@ export default function PnrStatus() {
       localStorage.setItem('rail_pnr_history', JSON.stringify(updated));
     } catch (e) {
       console.error(e);
+    }
+    if (localStorage.getItem('accessToken')) {
+      api.delete(`/api/v1/user/pnr-history/${encodeURIComponent(pnrToDelete)}`).catch(() => {});
     }
   };
 

@@ -6,6 +6,7 @@ import NotificationPreferencesModal from './NotificationPreferencesModal';
 import AlarmCockpitModal from './AlarmCockpitModal';
 import CurvedSelect from './CurvedSelect';
 import { useModalBackGesture } from '../utils/modalBackGesture';
+import { clearSessionAndUserLocalData } from '../utils/userSessionCleanup';
 
 export default function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
@@ -43,11 +44,7 @@ export default function Navbar() {
   const username = localStorage.getItem('username');
 
   const handleLogout = () => {
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('username');
-    localStorage.removeItem('email');
-    localStorage.removeItem('userId');
-    localStorage.removeItem('roles');
+    clearSessionAndUserLocalData();
     navigate('/login');
   };
 

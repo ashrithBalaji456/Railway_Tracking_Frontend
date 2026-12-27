@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { clearSessionAndUserLocalData } from '../utils/userSessionCleanup';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://railway-tracking-backend-gwa2.onrender.com';
 
@@ -29,11 +30,7 @@ api.interceptors.response.use(
   (error) => {
     const isAuthRequest = error.config?.url?.includes('/api/v1/auth/');
     if (error.response && error.response.status === 401 && !isAuthRequest) {
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('username');
-      localStorage.removeItem('email');
-      localStorage.removeItem('userId');
-      localStorage.removeItem('roles');
+      clearSessionAndUserLocalData();
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';
       }
