@@ -4526,6 +4526,11 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Split `originPreDepartureState` into `originScheduledDepStr` and `originExpectedDepStr` so delayed-start waiting notices print **`(scheduled 2:35 PM, expected 2:54 PM)`** instead of mislabeling the expected departure as `scheduled` (also updated `RESCHEDULED_WAITING` and `SHORT_ORIGIN_WAITING`).
   - Gated `Near / Crossings` on `isYetToStart && (originDepParsed ? originDepInFuture : true)` with overnight midnight rollover matching `TrainCorridorService.isFirstDepartureMoreThan15mAway`, so it unlocks automatically `15 min` before revised departure (and anytime past departure) while keeping `isYetToStart` untouched for `0 km/h`, headline, and alarm gating.
   - Verified with `tsc -b && vite build` (`index-MBu1MzLF.js`, `TrainDetails-_AKovx3P.js`).
+- **Branch Label Clearance & Crowded Mega-Terminal Layout (`TrainCorridorNearView.tsx`, Dec 27, 2026):**
+  - Moved each branch label to the opposite side of the steel rail from the stacked cards (`endOffsetY > 0 ? endY - 10 : endY + 14`) and adjusted 3-train arrow spacing (`0.36, 0.58, 0.80`) so labels never collide with arrows or outer nodes.
+  - Added per-station dynamic `loopHalves` (`20px → up to 48px` only when `>= 5` trains occupy one station) with matching segment gap and top/bottom padding, keeping `100%` panning scale intact and normal `1–4`-train stations unchanged.
+  - Prioritized the `CURRENT` train first during pin/pill placement, bounded crowded-hub pin spreading inside straight platform rails, expanded pill clearance to `42×16` while keeping pills off active `LEFT`/`RIGHT` branch turnout throats, added dashed hairline leader ticks for offset pills (`hypot > 22`), and bumped `effectiveHeight` bottom clearance (`lowestCard + 128`, `totalHeight + 64` floor) so the last card clears the floating bottom bar.
+  - Verified with `tsc -b && vite build` (`index-DPDbn62-.js`, `TrainDetails-Drpkl3iY.js`).
 
 
 

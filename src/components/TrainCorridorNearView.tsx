@@ -483,7 +483,32 @@ export default function TrainCorridorNearView({
     return fallback;
   }, [data?.segments, stations]);
 
-  // Distance-proportional Y coordinates (bottom -> top) with gentle sqrt scaling (92..200px per segment)
+  const branches = data?.branches || [];
+  const hasLeftBranch = useMemo(() => branches.some((b) => b.side === 'LEFT'), [branches]);
+  const hasRightBranch = useMemo(() => branches.some((b) => b.side === 'RIGHT'), [branches]);
+  const hasLeftActive = useMemo(() => branches.some((b) => b.side === 'LEFT' && (b.trains?.length || 0) > 0), [branches]);
+  const hasRightActive = useMemo(() => branches.some((b) => b.side === 'RIGHT' && (b.trains?.length || 0) > 0), [branches]);
+  const rightBranchJunctionSet = useMemo(
+    () => new Set(branches.filter((b) => b.side === 'RIGHT').map((b) => b.junctionCode.trim().toUpperCase())),
+    [branches]
+  );
+  const leftBranchJunctionSet = useMemo(
+    () => new Set(branches.filter((b) => b.side === 'LEFT').map((b) => b.junctionCode.trim().toUpperCase())),
+    [branches]
+  );
+
+  // Grow straight platform blocks taller ONLY at heavily crowded hubs (>= 5 trains at one station)
+  // so every arrow sits cleanly inside straight platform rails without spilling onto turnout throats.
+  const loopHalves = useMemo(() => {
+    const countsByIdx = new Array<number>(stations.length).fill(0);
+    for (const t of trains) {
+      const idx = Math.max(0, Math.min(stations.length - 1, Math.round(t.corridorPos)));
+      if (Math.abs(t.corridorPos - idx) <= 0.16) countsByIdx[idx]++;
+    }
+    return countsByIdx.map((cnt) => (cnt >= 5 ? Math.min(48, LOOP_HALF + (cnt - 4) * 5) : LOOP_HALF));
+  }, [stations.length, trains]);
+
+  // Distance-proportional Y coordinates (bottom -> top) with gentle sqrt scaling + extra height for crowded platforms
   const { stationYs, totalHeight, segKms } = useMemo(() => {
     if (stations.length === 0) return { stationYs: [] as number[], totalHeight: 360, segKms: [] as number[] };
     if (stations.length === 1) return { stationYs: [180], totalHeight: 360, segKms: [] as number[] };
@@ -492,14 +517,18 @@ export default function TrainCorridorNearView({
     for (let i = 0; i < stations.length - 1; i++) {
       const d = Math.max(0, (stations[i + 1].distanceKm || 0) - (stations[i].distanceKm || 0));
       kms.push(d);
-      gaps.push(d > 0 ? Math.round(Math.max(114, Math.min(204, 96 + Math.sqrt(d) * 14))) : 124);
+      const baseGap = d > 0 ? Math.round(Math.max(114, Math.min(204, 96 + Math.sqrt(d) * 14))) : 124;
+      const extraLoop = ((loopHalves[i] ?? LOOP_HALF) - LOOP_HALF) + ((loopHalves[i + 1] ?? LOOP_HALF) - LOOP_HALF);
+      gaps.push(baseGap + extraLoop);
     }
-    const ys = new Array<number>(stations.length).fill(TOP_PAD);
+    const topPad = Math.max(TOP_PAD, (loopHalves[stations.length - 1] ?? LOOP_HALF) + THROAT_LEN + 20);
+    const botPad = Math.max(BOTTOM_PAD, (loopHalves[0] ?? LOOP_HALF) + THROAT_LEN + 28);
+    const ys = new Array<number>(stations.length).fill(topPad);
     for (let i = stations.length - 2; i >= 0; i--) {
       ys[i] = ys[i + 1] + gaps[i];
     }
-    return { stationYs: ys, totalHeight: Math.max(360, ys[0] + BOTTOM_PAD), segKms: kms };
-  }, [stations]);
+    return { stationYs: ys, totalHeight: Math.max(360, ys[0] + botPad), segKms: kms };
+  }, [stations, loopHalves]);
 
   const yForPos = useCallback(
     (pos: number) => {
@@ -567,8 +596,19 @@ export default function TrainCorridorNearView({
       .sort((a, b) => a.trackY - b.trackY);
 
     // Snap overlapping pins onto free REAL drawn rails (never floating off-rail!)
+    // Prioritize CURRENT train first so your own pin & pill never get pushed off-spot or grazed at crowded hubs.
+    const placementOrder = [...raw].sort((a, b) => {
+      const aCur = a.train.relation === 'CURRENT' ? 0 : 1;
+      const bCur = b.train.relation === 'CURRENT' ? 0 : 1;
+      if (aCur !== bCur) return aCur - bCur;
+      return a.trackY - b.trackY;
+    });
     const usedPins: Array<{ x: number; y: number }> = [];
-    for (const item of raw) {
+    for (const item of placementOrder) {
+      const nearestIdx = Math.max(0, Math.min(stations.length - 1, Math.round(item.train.corridorPos)));
+      const atSt = Math.abs(item.train.corridorPos - nearestIdx) <= 0.16;
+      const halfBlock = atSt ? Math.max(LOOP_HALF - 4, (loopHalves[nearestIdx] ?? LOOP_HALF) - 6) : 56;
+      const stationCenterY = stationYs[nearestIdx] ?? item.trackY;
       const collides = (cx: number, cy: number) =>
         usedPins.some((u) => Math.abs(u.x - cx) < 9 && Math.abs(u.y - cy) < 20);
 
@@ -580,10 +620,12 @@ export default function TrainCorridorNearView({
         } else if (freeAny !== undefined) {
           item.pinX = freeAny;
         } else {
-          // Spread excess crowded trains longitudinally along free rails instead of stacking on one point
-          for (let step = 1; step <= 6; step++) {
-            const dy = (step % 2 === 1 ? 1 : -1) * Math.ceil(step / 2) * 14;
-            const cy = Math.max(24, Math.min(totalHeight - 24, item.trackY + dy));
+          // Spread excess crowded trains longitudinally along free rails, staying inside taller crowded platform rails
+          for (let step = 1; step <= 12; step++) {
+            const dy = (step % 2 === 1 ? -1 : 1) * Math.ceil(step / 2) * 16;
+            const cy = atSt
+              ? Math.max(stationCenterY - halfBlock, Math.min(stationCenterY + halfBlock, item.trackY + dy))
+              : Math.max(24, Math.min(totalHeight - 24, item.trackY + dy));
             const freeSpread = item.dirPool.find((rx) => !collides(rx, cy)) ?? item.railPool.find((rx) => !collides(rx, cy));
             if (freeSpread !== undefined) {
               item.pinX = freeSpread;
@@ -596,34 +638,43 @@ export default function TrainCorridorNearView({
       usedPins.push({ x: item.pinX, y: item.trackY });
     }
 
-    // De-overlap mini train-number pills in 2D (preferring left/center lanes clear of right-side km labels & station names)
+    // De-overlap mini train-number pills in 2D with generous 42x16 clearance, avoiding right-side km/station text
+    // AND active branch turnout throats at junctions like HWH/BZA/KZJ!
     const kmLabelYs: number[] = [];
     for (let i = 0; i < stations.length - 1; i++) {
       kmLabelYs.push((stationYs[i] + stationYs[i + 1]) / 2);
     }
     const placedPills: Array<{ x: number; y: number }> = [];
-    for (const item of raw) {
+    for (const item of placementOrder) {
       const isOpp = item.train.directionSign < 0;
-      const basePy = isOpp ? item.trackY + 9 : item.trackY - 21;
+      const nearestIdx = Math.max(0, Math.min(stations.length - 1, Math.round(item.train.corridorPos)));
+      const nearStCode = (stations[nearestIdx]?.stationCode || '').trim().toUpperCase();
+      const nearRightBranch = Math.abs(item.train.corridorPos - nearestIdx) <= 0.35 && rightBranchJunctionSet.has(nearStCode);
+      const nearLeftBranch = Math.abs(item.train.corridorPos - nearestIdx) <= 0.35 && leftBranchJunctionSet.has(nearStCode);
+      const basePy = isOpp ? item.trackY + 10 : item.trackY - 22;
       const ySteps = isOpp
-        ? [0, 14, 28, 42, -30, 56, -44, 70, -58, 84, -72, 98, -86, 112]
-        : [0, -14, -28, 30, -42, 44, -56, 58, -70, 72, -84, 86, -98, 100];
-      const xOffsets = [0, -34, 30, -68, 56];
+        ? [0, 17, 34, -34, 51, -51, 68, -68, 85, -85, 102, -102, 119]
+        : [0, -17, -34, 34, -51, 51, -68, 68, -85, 85, -102, 102, -119];
+      const xOffsets = nearRightBranch
+        ? [0, -40, -76]
+        : nearLeftBranch
+        ? [0, 38, -36]
+        : [0, -40, 38, -76, 62];
 
-      let chosenX = Math.max(20, Math.min(96, item.pinX));
+      let chosenX = Math.max(20, Math.min(nearRightBranch ? 84 : 96, item.pinX));
       let chosenY = Math.max(6, basePy);
       let placed = false;
       for (const dy of ySteps) {
         const candY = basePy + dy;
-        if (candY < 6 || candY > Math.max(totalHeight - 16, item.trackY + 120)) continue;
+        if (candY < 6 || candY > Math.max(totalHeight - 12, item.trackY + 130)) continue;
         const nearRightLabel =
-          kmLabelYs.some((ky) => Math.abs(candY + 6 - ky) < 11) ||
-          stationYs.some((sy) => Math.abs(candY + 6 - sy) < 13);
+          kmLabelYs.some((ky) => Math.abs(candY + 6 - ky) < 12) ||
+          stationYs.some((sy) => Math.abs(candY + 6 - sy) < 14);
         for (const dx of xOffsets) {
-          const candX = Math.max(20, Math.min(SVG_WIDTH - 20, item.pinX + dx));
+          const candX = Math.max(20, Math.min(nearRightBranch ? 86 : SVG_WIDTH - 20, item.pinX + dx));
           // Keep pills away from the right-shoulder km/station text column (x >= 100)
           if (nearRightLabel && candX + 18 > 96) continue;
-          const hit = placedPills.some((p) => Math.abs(p.x - candX) < 38 && Math.abs(p.y - candY) < 13);
+          const hit = placedPills.some((p) => Math.abs(p.x - candX) < 42 && Math.abs(p.y - candY) < 16);
           if (!hit) {
             chosenX = candX;
             chosenY = candY;
@@ -636,10 +687,11 @@ export default function TrainCorridorNearView({
       if (!placed) {
         // Fallback grid inside safe bounds so 12+ clustered pills never pile on (chosenX, 6)
         const idx = placedPills.length;
-        const laneX = [22, 60, 96][idx % 3];
-        const rowShift = Math.floor(idx / 3) * 13 * (isOpp ? 1 : -1);
+        const laneX = nearRightBranch ? [22, 62][idx % 2] : [22, 62, 100][idx % 3];
+        const cols = nearRightBranch ? 2 : 3;
+        const rowShift = Math.floor(idx / cols) * 16 * (isOpp ? 1 : -1);
         chosenX = laneX;
-        chosenY = Math.max(6, Math.min(totalHeight + 80, basePy + rowShift));
+        chosenY = Math.max(6, Math.min(totalHeight + 100, basePy + rowShift));
       }
       item.pillX = chosenX;
       item.pillTopY = chosenY;
@@ -672,12 +724,13 @@ export default function TrainCorridorNearView({
       }
     }
     return raw;
-  }, [trains, yForPos, stations, segments, totalHeight]);
+  }, [trains, yForPos, stations, segments, totalHeight, loopHalves, stationYs, rightBranchJunctionSet, leftBranchJunctionSet]);
 
   const effectiveHeight = useMemo(() => {
     if (positionedTrains.length === 0) return totalHeight;
     const lowestCard = Math.max(...positionedTrains.map((p) => p.cardY));
-    return Math.max(totalHeight, lowestCard + 56);
+    // Extra 128px bottom clearance so the last card always scrolls above the floating status bar
+    return Math.max(totalHeight + 64, lowestCard + 128);
   }, [positionedTrains, totalHeight]);
 
   useEffect(() => {
@@ -698,11 +751,6 @@ export default function TrainCorridorNearView({
   }, [trains]);
 
   const hasOsmTracks = useMemo(() => segments.some((s) => s.trackSource === 'OSM'), [segments]);
-  const branches = data?.branches || [];
-  const hasLeftBranch = useMemo(() => branches.some((b) => b.side === 'LEFT'), [branches]);
-  const hasRightBranch = useMemo(() => branches.some((b) => b.side === 'RIGHT'), [branches]);
-  const hasLeftActive = useMemo(() => branches.some((b) => b.side === 'LEFT' && (b.trains?.length || 0) > 0), [branches]);
-  const hasRightActive = useMemo(() => branches.some((b) => b.side === 'RIGHT' && (b.trains?.length || 0) > 0), [branches]);
   const leftWing = hasLeftActive ? 166 : hasLeftBranch ? 88 : 0;
   const rightWing = hasRightActive ? 166 : hasRightBranch ? 88 : 0;
   const totalSvgWidth = SVG_WIDTH + leftWing + rightWing;
@@ -1096,8 +1144,8 @@ export default function TrainCorridorNearView({
                   const yBot = stationYs[i];       // lower station on screen
                   const yTop = stationYs[i + 1];   // upper station on screen
                   const segXs = segmentTrackXs(seg.trackCount);
-                  const straightTop = yTop + LOOP_HALF + THROAT_LEN;
-                  const straightBot = yBot - LOOP_HALF - THROAT_LEN;
+                  const straightTop = yTop + (loopHalves[i + 1] ?? LOOP_HALF) + THROAT_LEN;
+                  const straightBot = yBot - (loopHalves[i] ?? LOOP_HALF) - THROAT_LEN;
                   const railColor =
                     seg.trackSource === 'OSM' && seg.trackCount >= 3 ? '#7dd3fc' : '#7b91ab';
                   const midY = (yBot + yTop) / 2;
@@ -1147,8 +1195,9 @@ export default function TrainCorridorNearView({
                 {stations.map((s, idx) => {
                   const y = stationYs[idx];
                   const loopXs = stationLoopXs(s.platformCount);
-                  const loopTopY = y - LOOP_HALF;
-                  const loopBotY = y + LOOP_HALF;
+                  const stLoopHalf = loopHalves[idx] ?? LOOP_HALF;
+                  const loopTopY = y - stLoopHalf;
+                  const loopBotY = y + stLoopHalf;
 
                   // Upper segment sits between idx and idx+1 (screen above)
                   const hasUpper = idx < segments.length;
@@ -1357,7 +1406,8 @@ export default function TrainCorridorNearView({
 
                     const labelAnchor = isLeft ? 'start' : 'end';
                     const labelX = isLeft ? -leftWing + 6 : SVG_WIDTH + rightWing - 6;
-                    const labelY = Math.max(12, Math.min(effectiveHeight - 6, endOffsetY > 0 ? endY + 14 : endY - 10));
+                    // Place branch direction label on the opposite side of the rail from stacked cards so it never touches arrows
+                    const labelY = Math.max(12, Math.min(effectiveHeight - 6, endOffsetY > 0 ? endY - 10 : endY + 14));
                     const shortBranchLabel =
                       br.branchLabel.length > 20
                         ? br.branchLabel.replace(/\s+side$/i, '').slice(0, 19) + '…'
@@ -1376,8 +1426,8 @@ export default function TrainCorridorNearView({
                       )
                     );
                     const arrowPts = visibleTrains.map((_, bi) => {
-                      const tFrac = visibleTrains.length === 1 ? 0.58 : (0.40 + bi * 0.24);
-                      return evalCubic(Math.min(0.88, tFrac), startX, startY, c1x, c1y, c2x, c2y, endX, endY);
+                      const tFrac = visibleTrains.length === 1 ? 0.58 : (0.36 + bi * 0.22);
+                      return evalCubic(Math.min(0.84, tFrac), startX, startY, c1x, c1y, c2x, c2y, endX, endY);
                     });
 
                     return (
@@ -1590,7 +1640,7 @@ export default function TrainCorridorNearView({
                           transition: 'x2 650ms cubic-bezier(0.22, 1, 0.36, 1), y1 650ms cubic-bezier(0.22, 1, 0.36, 1), y2 650ms cubic-bezier(0.22, 1, 0.36, 1)',
                         }}
                       />
-                      {Math.abs(pillX - pinX) > 4 && (
+                      {Math.hypot(pillX - pinX, pillTopY + 6 - trackY) > 22 && (
                         <line
                           x1={pinX}
                           y1={trackY}
@@ -1598,7 +1648,8 @@ export default function TrainCorridorNearView({
                           y2={pillTopY + 6}
                           stroke={fill}
                           strokeWidth="0.7"
-                          opacity="0.5"
+                          strokeDasharray="2 1.5"
+                          opacity="0.48"
                           style={{
                             transition: 'x1 650ms cubic-bezier(0.22, 1, 0.36, 1), y1 650ms cubic-bezier(0.22, 1, 0.36, 1), x2 650ms cubic-bezier(0.22, 1, 0.36, 1), y2 650ms cubic-bezier(0.22, 1, 0.36, 1)',
                           }}
