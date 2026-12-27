@@ -4510,6 +4510,10 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Uses dynamic SVG side wings (`viewBox="${-leftWing} 0 ${totalSvgWidth} ${effectiveHeight}"`, `leftWing`/`rightWing = 68` only when branches exist on that side) and CSS `--wing-extra` so mainline coordinates stay untouched and plain open sections remain compact inside `390px`.
   - Fans up to `3` separate curved amber spurs per side per junction (`[-36]`, `[-44, +40]`, `[-52, 0, +52]`) with clickable train arrows/pills, renders a scrollable **Junction Branches** chip bar with `→`/`←` direction, branch label, real station name, cyan text-only `mergeEtaNote`, delay, and `LIVE` badge, and adds two-finger pinch-to-zoom plus `−`/`100%`/`+` controls (`0.75×–2.0×`) keeping native single-finger pan intact.
   - Verified with `tsc -b && vite build` (`index-jJkSm8lS.js`, `TrainDetails-BHcRaIs7.js`).
+- **Real Steel-Rail Junction Turnouts & Branch Cards (`TrainCorridorNearView.tsx`, Dec 27, 2026):**
+  - Replaced dashed yellow branch paths with sampled parallel steel double rails (`#93c5fd` active, `#64748b` structural) and perpendicular wooden cross-tie sleepers (`#334155`) snapped directly onto `loopXs[0]` / `loopXs[last]` (zero gap).
+  - Added outer branch station marker circles (`⊙`), tangent-aligned directional arrows (`#38bdf8` inbound / `#f43f5e` outbound), and compact clickable `foreignObject` branch info cards (`→<Junction>`, train number/name, real station, delay, `LIVE` badge), with adaptive wing widths (`88px` structural, `138px` active, `0px` plain corridors).
+  - Verified with `tsc -b && vite build` (`index-ChN0D8nk.js`, `TrainDetails-LuMNGqeV.js`).
 
 
 

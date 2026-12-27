@@ -687,8 +687,10 @@ export default function TrainCorridorNearView({
   const branches = data?.branches || [];
   const hasLeftBranch = useMemo(() => branches.some((b) => b.side === 'LEFT'), [branches]);
   const hasRightBranch = useMemo(() => branches.some((b) => b.side === 'RIGHT'), [branches]);
-  const leftWing = hasLeftBranch ? 68 : 0;
-  const rightWing = hasRightBranch ? 68 : 0;
+  const hasLeftActive = useMemo(() => branches.some((b) => b.side === 'LEFT' && (b.trains?.length || 0) > 0), [branches]);
+  const hasRightActive = useMemo(() => branches.some((b) => b.side === 'RIGHT' && (b.trains?.length || 0) > 0), [branches]);
+  const leftWing = hasLeftActive ? 138 : hasLeftBranch ? 88 : 0;
+  const rightWing = hasRightActive ? 138 : hasRightBranch ? 88 : 0;
   const totalSvgWidth = SVG_WIDTH + leftWing + rightWing;
   const totalWingExtra = leftWing + rightWing;
   const totalBranchTrains = useMemo(
@@ -1247,7 +1249,7 @@ export default function TrainCorridorNearView({
                   );
                 })}
 
-                {/* 2b. Angled junction branch spurs — fanned separately per branch line (up to 3 per side, 0 extra API calls) */}
+                {/* 2b. Real steel-rail junction turnouts with sleepers, branch station nodes & compact live info cards */}
                 {(() => {
                   const sideGroups = new Map<string, CorridorBranch[]>();
                   for (const br of branches) {
@@ -1262,96 +1264,199 @@ export default function TrainCorridorNearView({
                     const arr = sideGroups.get(sk) || [br];
                     rendered.push({ br, fanIdx: arr.indexOf(br), fanCount: arr.length });
                   }
+                  const evalQuad = (
+                    t: number,
+                    sx: number, sy: number,
+                    cx: number, cy: number,
+                    ex: number, ey: number
+                  ) => {
+                    const it = 1 - t;
+                    const x = it * it * sx + 2 * it * t * cx + t * t * ex;
+                    const y = it * it * sy + 2 * it * t * cy + t * t * ey;
+                    const tx = 2 * it * (cx - sx) + 2 * t * (ex - cx);
+                    const ty = 2 * it * (cy - sy) + 2 * t * (ey - cy);
+                    const len = Math.hypot(tx, ty) || 1;
+                    return { x, y, nx: -ty / len, ny: tx / len, ux: tx / len, uy: ty / len };
+                  };
+
                   return rendered.map(({ br, fanIdx, fanCount }) => {
                     const jIdx = stations.findIndex(
                       (st) => st.stationCode.trim().toUpperCase() === br.junctionCode.trim().toUpperCase()
                     );
                     if (jIdx < 0) return null;
+                    const jStation = stations[jIdx];
                     const jy = stationYs[jIdx];
+                    const loopXs = stationLoopXs(jStation.platformCount);
                     const isLeft = br.side === 'LEFT';
-                    const startX = isLeft ? CENTER_X - 18 : CENTER_X + 18;
-                    const endX = isLeft ? -leftWing + 8 : SVG_WIDTH + rightWing - 8;
+                    // Snap turnout directly onto the junction's REAL outer platform rail (ZERO floating gaps!)
+                    const startX = isLeft ? loopXs[0] : loopXs[loopXs.length - 1];
+                    const endX = isLeft ? -leftWing + 22 : SVG_WIDTH + rightWing - 22;
                     const fanOffsets =
                       fanCount === 1
-                        ? [-36]
+                        ? [-34]
                         : fanCount === 2
-                          ? [-44, 40]
-                          : [-52, 0, 52];
+                          ? [-46, 46]
+                          : [-56, 0, 56];
                     const endOffsetY = fanOffsets[Math.min(fanIdx, fanOffsets.length - 1)];
-                    const startOffsetY = endOffsetY === 0 ? 0 : endOffsetY < 0 ? -6 : 6;
+                    const startOffsetY = endOffsetY === 0 ? 0 : endOffsetY < 0 ? -12 : 12;
                     const startY = jy + startOffsetY;
                     const endY = jy + endOffsetY;
                     const ctrlX = isLeft ? startX - 24 : startX + 24;
-                    const ctrlY = jy + startOffsetY * 1.3;
-                    const tipAnchorX = isLeft ? endX + 2 : endX - 2;
-                    const labelY = endOffsetY > 0 ? endY + 11 : endY - 6;
+                    const ctrlY = jy + startOffsetY * 1.15;
+
+                    const hasActiveTrains = (br.trains?.length || 0) > 0;
+                    const railStroke = hasActiveTrains ? '#93c5fd' : '#64748b';
+                    const railOffset = 2.6;
+                    const leftRailPts: string[] = [];
+                    const rightRailPts: string[] = [];
+                    const sleepers: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+                    const steps = 14;
+                    for (let k = 0; k <= steps; k++) {
+                      const pt = evalQuad(k / steps, startX, startY, ctrlX, ctrlY, endX, endY);
+                      leftRailPts.push(`${(pt.x + pt.nx * railOffset).toFixed(1)},${(pt.y + pt.ny * railOffset).toFixed(1)}`);
+                      rightRailPts.push(`${(pt.x - pt.nx * railOffset).toFixed(1)},${(pt.y - pt.ny * railOffset).toFixed(1)}`);
+                      if (k >= 1 && k < steps) {
+                        sleepers.push({
+                          x1: pt.x + pt.nx * 5.2,
+                          y1: pt.y + pt.ny * 5.2,
+                          x2: pt.x - pt.nx * 5.2,
+                          y2: pt.y - pt.ny * 5.2,
+                        });
+                      }
+                    }
+
+                    const labelAnchor = isLeft ? 'start' : 'end';
+                    const labelX = isLeft ? endX - 10 : endX + 10;
+                    const labelY = endOffsetY > 0 ? endY + 14 : endY - 9;
+                    const activeTrain = hasActiveTrains ? br.trains[0] : null;
+                    const activeDelayInfo = activeTrain ? delaySummary(activeTrain.delayMinutes) : null;
+                    const cardX = isLeft ? -leftWing + 2 : SVG_WIDTH + 6;
+                    const cardY = endOffsetY > 0 ? endY + 18 : endY - 56;
+                    const cardW = Math.max(92, (isLeft ? leftWing : rightWing) - 8);
 
                     return (
                       <g key={`br-${br.junctionCode}-${br.side}-${br.towardStationCode}`}>
-                        <path
-                          d={`M ${startX} ${startY} Q ${ctrlX} ${ctrlY}, ${endX} ${endY}`}
+                        {/* Cross-tie wooden sleepers along curved branch track */}
+                        {sleepers.map((sl, si) => (
+                          <line
+                            key={`bsl-${si}`}
+                            x1={sl.x1}
+                            y1={sl.y1}
+                            x2={sl.x2}
+                            y2={sl.y2}
+                            stroke="#334155"
+                            strokeWidth="1.2"
+                            opacity="0.7"
+                          />
+                        ))}
+                        {/* Parallel steel rails seamlessly leaving the station's outer platform rail */}
+                        <polyline
+                          points={leftRailPts.join(' ')}
                           fill="none"
-                          stroke="#f59e0b"
-                          strokeWidth="2.0"
-                          strokeDasharray="4 2"
+                          stroke={railStroke}
+                          strokeWidth="1.75"
                           strokeLinecap="round"
-                          opacity="0.88"
+                          strokeLinejoin="round"
+                        />
+                        <polyline
+                          points={rightRailPts.join(' ')}
+                          fill="none"
+                          stroke={railStroke}
+                          strokeWidth="1.75"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+
+                        {/* Branch station node circle at outer spur end */}
+                        <circle
+                          cx={endX}
+                          cy={endY}
+                          r={hasActiveTrains ? 4.4 : 3.6}
+                          fill="#0f172a"
+                          stroke={hasActiveTrains ? '#93c5fd' : '#64748b'}
+                          strokeWidth="1.7"
+                        />
+                        <circle
+                          cx={endX}
+                          cy={endY}
+                          r={1.4}
+                          fill={hasActiveTrains ? '#e0f2fe' : '#94a3b8'}
                         />
                         <text
-                          x={tipAnchorX}
+                          x={labelX}
                           y={labelY}
-                          textAnchor={isLeft ? 'start' : 'end'}
-                          fill="#fcd34d"
-                          fontSize="7.2"
+                          textAnchor={labelAnchor}
+                          fill={hasActiveTrains ? '#bae6fd' : '#94a3b8'}
+                          fontSize="7.4"
                           fontWeight="700"
                         >
                           {br.branchLabel}
                         </text>
+
+                        {/* Directional train arrows placed cleanly on the branch rails */}
                         {br.trains.slice(0, 3).map((bt, bi) => {
-                          const tFrac = 0.42 + bi * 0.24;
-                          const it = 1 - tFrac;
-                          const bx = it * it * startX + 2 * it * tFrac * ctrlX + tFrac * tFrac * endX;
-                          const by = it * it * startY + 2 * it * tFrac * ctrlY + tFrac * tFrac * endY;
+                          const tFrac = 0.36 + bi * 0.24;
+                          const pt = evalQuad(tFrac, startX, startY, ctrlX, ctrlY, endX, endY);
                           const towardJ = bt.branchDirection === 'INBOUND';
-                          const pts = isLeft
-                            ? towardJ
-                              ? `${bx + 5},${by + 1} ${bx - 4},${by - 4} ${bx - 4},${by + 5}`
-                              : `${bx - 5},${by - 1} ${bx + 4},${by - 5} ${bx + 4},${by + 4}`
-                            : towardJ
-                              ? `${bx - 5},${by + 1} ${bx + 4},${by - 4} ${bx + 4},${by + 5}`
-                              : `${bx + 5},${by - 1} ${bx - 4},${by - 5} ${bx - 4},${by + 4}`;
-                          const pillShiftY = endOffsetY > 0 ? -19 : (bi % 2 === 0 ? 7 : -19);
+                          // Tangent points from junction -> outer spur; invert for inbound trains!
+                          const dirSignX = towardJ ? -pt.ux : pt.ux;
+                          const dirSignY = towardJ ? -pt.uy : pt.uy;
+                          const fillCol = towardJ ? '#38bdf8' : '#f43f5e';
+                          const angleDeg = (Math.atan2(dirSignY, dirSignX) * 180) / Math.PI;
                           return (
                             <g
                               key={`bt-${bt.trainNumber}`}
                               className="pointer-events-auto cursor-pointer"
                               onClick={() => navigate(`/trains/${encodeURIComponent(bt.trainNumber)}`)}
+                              transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) rotate(${angleDeg.toFixed(1)})`}
                             >
-                              <polygon points={pts} fill="#f59e0b" stroke="#020617" strokeWidth="1" />
-                              <rect
-                                x={bx - 16}
-                                y={by + pillShiftY}
-                                width="32"
-                                height="11"
-                                rx="2.5"
-                                fill="#020617"
-                                stroke="#f59e0b"
-                                strokeWidth="0.85"
+                              <polygon
+                                points="6,0 -4,-4.5 -4,4.5"
+                                fill={fillCol}
+                                stroke="#020617"
+                                strokeWidth="1"
                               />
-                              <text
-                                x={bx}
-                                y={by + pillShiftY + 8.2}
-                                textAnchor="middle"
-                                fill="#fde68a"
-                                fontSize="6.8"
-                                fontWeight="700"
-                                fontFamily="ui-monospace, monospace"
-                              >
-                                {bt.trainNumber}
-                              </text>
                             </g>
                           );
                         })}
+
+                        {/* Real compact clickable branch train card (no cryptic floating yellow number!) */}
+                        {activeTrain && (
+                          <foreignObject
+                            x={cardX}
+                            y={cardY}
+                            width={cardW}
+                            height={52}
+                            className="pointer-events-auto overflow-visible"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/trains/${encodeURIComponent(activeTrain.trainNumber)}`)}
+                              className="w-full text-left rounded-md border border-slate-600/90 bg-slate-950/95 hover:border-sky-400/70 px-1.5 py-1 shadow-md cursor-pointer leading-tight"
+                            >
+                              <div className="flex items-center gap-1">
+                                <span className="text-[7px] font-bold px-1 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35">
+                                  {activeTrain.branchDirection === 'INBOUND' ? `→${br.junctionCode}` : `←${br.junctionCode}`}
+                                </span>
+                                <span className="text-[9px] font-mono font-extrabold text-slate-100">
+                                  {activeTrain.trainNumber}
+                                </span>
+                                <span className="ml-auto text-[6.5px] font-bold text-sky-300">LIVE</span>
+                              </div>
+                              <div className="text-[7.5px] text-slate-300 truncate mt-0.5">
+                                {activeTrain.trainName}
+                              </div>
+                              <div className="flex items-center gap-1 text-[7px] mt-0.5 truncate">
+                                <span className="text-slate-400 truncate">{activeTrain.stationName}</span>
+                                {activeDelayInfo && (
+                                  <span className={`font-semibold shrink-0 ${activeDelayInfo.cls}`}>
+                                    {activeDelayInfo.text}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          </foreignObject>
+                        )}
                       </g>
                     );
                   });
