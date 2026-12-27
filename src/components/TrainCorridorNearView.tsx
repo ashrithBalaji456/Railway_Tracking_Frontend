@@ -1249,7 +1249,7 @@ export default function TrainCorridorNearView({
                   );
                 })}
 
-                {/* 2b. Real steel-rail junction turnouts with sleepers, branch station nodes & compact live info cards */}
+                {/* 2b. Real steel-rail cubic Bezier junction turnouts merging tangentially into main line + wired branch cards */}
                 {(() => {
                   const sideGroups = new Map<string, CorridorBranch[]>();
                   for (const br of branches) {
@@ -1264,20 +1264,23 @@ export default function TrainCorridorNearView({
                     const arr = sideGroups.get(sk) || [br];
                     rendered.push({ br, fanIdx: arr.indexOf(br), fanCount: arr.length });
                   }
-                  const evalQuad = (
+                  const evalCubic = (
                     t: number,
                     sx: number, sy: number,
-                    cx: number, cy: number,
+                    c1x: number, c1y: number,
+                    c2x: number, c2y: number,
                     ex: number, ey: number
                   ) => {
                     const it = 1 - t;
-                    const x = it * it * sx + 2 * it * t * cx + t * t * ex;
-                    const y = it * it * sy + 2 * it * t * cy + t * t * ey;
-                    const tx = 2 * it * (cx - sx) + 2 * t * (ex - cx);
-                    const ty = 2 * it * (cy - sy) + 2 * t * (ey - cy);
+                    const x = it * it * it * sx + 3 * it * it * t * c1x + 3 * it * t * t * c2x + t * t * t * ex;
+                    const y = it * it * it * sy + 3 * it * it * t * c1y + 3 * it * t * t * c2y + t * t * t * ey;
+                    const tx = 3 * it * it * (c1x - sx) + 6 * it * t * (c2x - c1x) + 3 * t * t * (ex - c2x);
+                    const ty = 3 * it * it * (c1y - sy) + 6 * it * t * (c2y - c1y) + 3 * t * t * (ey - c2y);
                     const len = Math.hypot(tx, ty) || 1;
                     return { x, y, nx: -ty / len, ny: tx / len, ux: tx / len, uy: ty / len };
                   };
+                  const buildPath = (pts: Array<{ x: number; y: number }>) =>
+                    pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
 
                   return rendered.map(({ br, fanIdx, fanCount }) => {
                     const jIdx = stations.findIndex(
@@ -1288,39 +1291,43 @@ export default function TrainCorridorNearView({
                     const jy = stationYs[jIdx];
                     const loopXs = stationLoopXs(jStation.platformCount);
                     const isLeft = br.side === 'LEFT';
-                    // Snap turnout directly onto the junction's REAL outer platform rail (ZERO floating gaps!)
+                    // Snap turnout directly onto the junction's REAL outer platform rail and depart vertically (tangential merge!)
                     const startX = isLeft ? loopXs[0] : loopXs[loopXs.length - 1];
-                    const endX = isLeft ? -leftWing + 22 : SVG_WIDTH + rightWing - 22;
+                    const endX = isLeft ? -leftWing + 20 : SVG_WIDTH + rightWing - 20;
                     const fanOffsets =
                       fanCount === 1
-                        ? [-34]
+                        ? [-46]
                         : fanCount === 2
-                          ? [-46, 46]
-                          : [-56, 0, 56];
+                          ? [-54, 54]
+                          : [-68, 0, 68];
                     const endOffsetY = fanOffsets[Math.min(fanIdx, fanOffsets.length - 1)];
-                    const startOffsetY = endOffsetY === 0 ? 0 : endOffsetY < 0 ? -12 : 12;
+                    const startOffsetY = endOffsetY === 0 ? 0 : endOffsetY < 0 ? -4 : 4;
                     const startY = jy + startOffsetY;
                     const endY = jy + endOffsetY;
-                    const ctrlX = isLeft ? startX - 24 : startX + 24;
-                    const ctrlY = jy + startOffsetY * 1.15;
+                    const dirOut = isLeft ? -1 : 1;
+                    // Smooth S-curve turnout: vertical tangent leaving main rail -> graceful sweep to outer branch station
+                    const c1x = startX;
+                    const c1y = endOffsetY === 0 ? jy - 10 : jy + (endOffsetY < 0 ? -28 : 28);
+                    const c2x = startX + dirOut * 42;
+                    const c2y = endY;
 
                     const hasActiveTrains = (br.trains?.length || 0) > 0;
                     const railStroke = hasActiveTrains ? '#93c5fd' : '#64748b';
-                    const railOffset = 2.6;
-                    const leftRailPts: string[] = [];
-                    const rightRailPts: string[] = [];
+                    const railOffset = 2.0;
+                    const leftRailCoords: Array<{ x: number; y: number }> = [];
+                    const rightRailCoords: Array<{ x: number; y: number }> = [];
                     const sleepers: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-                    const steps = 14;
+                    const steps = 28;
                     for (let k = 0; k <= steps; k++) {
-                      const pt = evalQuad(k / steps, startX, startY, ctrlX, ctrlY, endX, endY);
-                      leftRailPts.push(`${(pt.x + pt.nx * railOffset).toFixed(1)},${(pt.y + pt.ny * railOffset).toFixed(1)}`);
-                      rightRailPts.push(`${(pt.x - pt.nx * railOffset).toFixed(1)},${(pt.y - pt.ny * railOffset).toFixed(1)}`);
-                      if (k >= 1 && k < steps) {
+                      const pt = evalCubic(k / steps, startX, startY, c1x, c1y, c2x, c2y, endX, endY);
+                      leftRailCoords.push({ x: pt.x + pt.nx * railOffset, y: pt.y + pt.ny * railOffset });
+                      rightRailCoords.push({ x: pt.x - pt.nx * railOffset, y: pt.y - pt.ny * railOffset });
+                      if (k >= 2 && k < steps && k % 2 === 0) {
                         sleepers.push({
-                          x1: pt.x + pt.nx * 5.2,
-                          y1: pt.y + pt.ny * 5.2,
-                          x2: pt.x - pt.nx * 5.2,
-                          y2: pt.y - pt.ny * 5.2,
+                          x1: pt.x + pt.nx * 4.4,
+                          y1: pt.y + pt.ny * 4.4,
+                          x2: pt.x - pt.nx * 4.4,
+                          y2: pt.y - pt.ny * 4.4,
                         });
                       }
                     }
@@ -1328,24 +1335,31 @@ export default function TrainCorridorNearView({
                     const labelAnchor = isLeft ? 'start' : 'end';
                     const labelX = isLeft ? -leftWing + 6 : SVG_WIDTH + rightWing - 6;
                     const labelY = Math.max(12, Math.min(effectiveHeight - 6, endOffsetY > 0 ? endY + 14 : endY - 10));
+                    const shortBranchLabel =
+                      br.branchLabel.length > 20
+                        ? br.branchLabel.replace(/\s+side$/i, '').slice(0, 19) + '…'
+                        : br.branchLabel;
                     const visibleTrains = hasActiveTrains ? br.trains.slice(0, 3) : [];
-                    const estCardHeight = visibleTrains.reduce(
-                      (acc, bt) => acc + (bt.mergeEtaNote ? 74 : 62) + 4,
-                      0
-                    );
-                    const cardX = isLeft ? -leftWing + 2 : SVG_WIDTH + 6;
+                    const cardHeights = visibleTrains.map((bt) => (bt.mergeEtaNote ? 74 : 62));
+                    const cardGap = 4;
+                    const estCardHeight = cardHeights.reduce((acc, h) => acc + h, 0) + Math.max(0, visibleTrains.length - 1) * cardGap;
+                    const cardX = isLeft ? -leftWing + 6 : SVG_WIDTH + 6;
+                    const cardW = Math.max(112, (isLeft ? leftWing : rightWing) - 12);
                     const cardY = Math.max(
                       8,
                       Math.min(
                         effectiveHeight - Math.max(66, estCardHeight) - 6,
-                        endOffsetY > 0 ? endY + 20 : endY - Math.max(66, estCardHeight) - 16
+                        endOffsetY > 0 ? endY + 20 : endY - Math.max(66, estCardHeight) - 18
                       )
                     );
-                    const cardW = Math.max(112, (isLeft ? leftWing : rightWing) - 8);
+                    const arrowPts = visibleTrains.map((_, bi) => {
+                      const tFrac = visibleTrains.length === 1 ? 0.58 : (0.40 + bi * 0.24);
+                      return evalCubic(Math.min(0.88, tFrac), startX, startY, c1x, c1y, c2x, c2y, endX, endY);
+                    });
 
                     return (
                       <g key={`br-${br.junctionCode}-${br.side}-${br.towardStationCode}`}>
-                        {/* Cross-tie wooden sleepers along curved branch track */}
+                        {/* Cross-tie wooden sleepers along smooth curved branch track */}
                         {sleepers.map((sl, si) => (
                           <line
                             key={`bsl-${si}`}
@@ -1354,24 +1368,24 @@ export default function TrainCorridorNearView({
                             x2={sl.x2}
                             y2={sl.y2}
                             stroke="#334155"
-                            strokeWidth="1.2"
-                            opacity="0.7"
+                            strokeWidth="1.15"
+                            opacity="0.65"
                           />
                         ))}
-                        {/* Parallel steel rails seamlessly leaving the station's outer platform rail */}
-                        <polyline
-                          points={leftRailPts.join(' ')}
+                        {/* Smooth continuous steel double rails merging tangentially into main line */}
+                        <path
+                          d={buildPath(leftRailCoords)}
                           fill="none"
                           stroke={railStroke}
-                          strokeWidth="1.75"
+                          strokeWidth={hasActiveTrains ? '1.55' : '1.35'}
                           strokeLinecap="round"
                           strokeLinejoin="round"
                         />
-                        <polyline
-                          points={rightRailPts.join(' ')}
+                        <path
+                          d={buildPath(rightRailCoords)}
                           fill="none"
                           stroke={railStroke}
-                          strokeWidth="1.75"
+                          strokeWidth={hasActiveTrains ? '1.55' : '1.35'}
                           strokeLinecap="round"
                           strokeLinejoin="round"
                         />
@@ -1399,15 +1413,39 @@ export default function TrainCorridorNearView({
                           fontSize="7.4"
                           fontWeight="700"
                         >
-                          {br.branchLabel}
+                          <title>{br.branchLabel}</title>
+                          {shortBranchLabel}
                         </text>
 
-                        {/* Directional train arrows placed cleanly on the branch rails */}
-                        {br.trains.slice(0, 3).map((bt, bi) => {
-                          const tFrac = 0.36 + bi * 0.24;
-                          const pt = evalQuad(tFrac, startX, startY, ctrlX, ctrlY, endX, endY);
+                        {/* Dashed connector lines wiring EACH branch card straight to its arrow on the rail */}
+                        {visibleTrains.map((bt, bi) => {
+                          const pt = arrowPts[bi];
                           const towardJ = bt.branchDirection === 'INBOUND';
-                          // Tangent points from junction -> outer spur; invert for inbound trains!
+                          const fillCol = towardJ ? '#38bdf8' : '#f43f5e';
+                          const topOffset = cardHeights.slice(0, bi).reduce((a, h) => a + h + cardGap, 0);
+                          const cardEdgeY = endOffsetY > 0 ? cardY + topOffset : cardY + topOffset + cardHeights[bi];
+                          const cardEdgeX = Math.max(cardX + 10, Math.min(cardX + cardW - 10, pt.x));
+                          return (
+                            <g key={`bc-link-${bt.trainNumber}`}>
+                              <line
+                                x1={cardEdgeX}
+                                y1={cardEdgeY}
+                                x2={pt.x}
+                                y2={pt.y}
+                                stroke={fillCol}
+                                strokeWidth="1.1"
+                                strokeDasharray="3 2"
+                                opacity="0.72"
+                              />
+                              <circle cx={cardEdgeX} cy={cardEdgeY} r="1.9" fill={fillCol} opacity="0.9" />
+                            </g>
+                          );
+                        })}
+
+                        {/* Directional train arrows placed cleanly on the branch rails */}
+                        {visibleTrains.map((bt, bi) => {
+                          const pt = arrowPts[bi];
+                          const towardJ = bt.branchDirection === 'INBOUND';
                           const dirSignX = towardJ ? -pt.ux : pt.ux;
                           const dirSignY = towardJ ? -pt.uy : pt.uy;
                           const fillCol = towardJ ? '#38bdf8' : '#f43f5e';
@@ -1420,7 +1458,7 @@ export default function TrainCorridorNearView({
                               transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) rotate(${angleDeg.toFixed(1)})`}
                             >
                               <polygon
-                                points="6,0 -4,-4.5 -4,4.5"
+                                points="6.5,0 -4.5,-4.5 -4.5,4.5"
                                 fill={fillCol}
                                 stroke="#020617"
                                 strokeWidth="1"
@@ -1524,7 +1562,7 @@ export default function TrainCorridorNearView({
                         stroke={fill}
                         strokeWidth="1"
                         strokeDasharray="3 2"
-                        opacity="0.55"
+                        opacity="0.38"
                         style={{
                           transition: 'x2 650ms cubic-bezier(0.22, 1, 0.36, 1), y1 650ms cubic-bezier(0.22, 1, 0.36, 1), y2 650ms cubic-bezier(0.22, 1, 0.36, 1)',
                         }}

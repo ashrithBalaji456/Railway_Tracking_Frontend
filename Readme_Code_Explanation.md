@@ -4514,6 +4514,10 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Replaced dashed yellow branch paths with sampled parallel steel double rails (`#93c5fd` active, `#64748b` structural) and perpendicular wooden cross-tie sleepers (`#334155`) snapped directly onto `loopXs[0]` / `loopXs[last]` (zero gap).
   - Added outer branch station marker circles (`⊙`), tangent-aligned directional arrows (`#38bdf8` inbound / `#f43f5e` outbound), and stacked clickable `foreignObject` branch info cards (up to `3` trains/spur) matching main corridor cards: category pill (`SUF`/`MEX`/`MEMU`), train number, `PF`, train name, `→/←<Junction>` direction pill, delay (`Xh Ym`) or `12h` clock, `LIVE` badge, full `locationLabel`, and cyan `mergeEtaNote`, with adaptive wing widths (`88px` structural, `166px` active, `0px` plain corridors), clamped `cardY` / `labelY`, and left-edge `labelX = -leftWing + 6` alignment so top-station branch cards never clip and `LEFT` labels clear the rails.
   - Verified with `tsc -b && vite build` (`index-CqO8cPBw.js`, `TrainDetails-B2Om6JTt.js`).
+- **Tangential Cubic Junction Turnouts & Wired Branch Connectors (`TrainCorridorNearView.tsx`, Dec 27, 2026):**
+  - Replaced quadratic polyline branch spurs with `28`-sample cubic Bezier `<path>` double rails (`railOffset = 2.0`, `strokeWidth = 1.55 / 1.35`) leaving the junction's outer platform rail vertically (tangential merge into the main line, fanning `[-46]`, `[-54, +54]`, `[-68, 0, +68]`).
+  - Added color-matched dashed connector lines + anchor dots wiring each stacked branch train card directly to its arrow `(pt.x, pt.y)` on the branch curve, truncated overly long branch labels with `<title>` tooltips, inset cards cleanly (`6px` margin), and softened main left-card connectors (`opacity="0.38"`).
+  - Verified with `tsc -b && vite build` (`index-BdNTCaKy.js`, `TrainDetails-CpMbd-8y.js`).
 
 
 
