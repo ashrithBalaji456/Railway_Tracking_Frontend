@@ -689,8 +689,8 @@ export default function TrainCorridorNearView({
   const hasRightBranch = useMemo(() => branches.some((b) => b.side === 'RIGHT'), [branches]);
   const hasLeftActive = useMemo(() => branches.some((b) => b.side === 'LEFT' && (b.trains?.length || 0) > 0), [branches]);
   const hasRightActive = useMemo(() => branches.some((b) => b.side === 'RIGHT' && (b.trains?.length || 0) > 0), [branches]);
-  const leftWing = hasLeftActive ? 138 : hasLeftBranch ? 88 : 0;
-  const rightWing = hasRightActive ? 138 : hasRightBranch ? 88 : 0;
+  const leftWing = hasLeftActive ? 166 : hasLeftBranch ? 88 : 0;
+  const rightWing = hasRightActive ? 166 : hasRightBranch ? 88 : 0;
   const totalSvgWidth = SVG_WIDTH + leftWing + rightWing;
   const totalWingExtra = leftWing + rightWing;
   const totalBranchTrains = useMemo(
@@ -1328,11 +1328,20 @@ export default function TrainCorridorNearView({
                     const labelAnchor = isLeft ? 'start' : 'end';
                     const labelX = isLeft ? -leftWing + 6 : SVG_WIDTH + rightWing - 6;
                     const labelY = Math.max(12, Math.min(effectiveHeight - 6, endOffsetY > 0 ? endY + 14 : endY - 10));
-                    const activeTrain = hasActiveTrains ? br.trains[0] : null;
-                    const activeDelayInfo = activeTrain ? delaySummary(activeTrain.delayMinutes) : null;
+                    const visibleTrains = hasActiveTrains ? br.trains.slice(0, 3) : [];
+                    const estCardHeight = visibleTrains.reduce(
+                      (acc, bt) => acc + (bt.mergeEtaNote ? 74 : 62) + 4,
+                      0
+                    );
                     const cardX = isLeft ? -leftWing + 2 : SVG_WIDTH + 6;
-                    const cardY = Math.max(8, Math.min(effectiveHeight - 58, endOffsetY > 0 ? endY + 20 : endY - 68));
-                    const cardW = Math.max(92, (isLeft ? leftWing : rightWing) - 8);
+                    const cardY = Math.max(
+                      8,
+                      Math.min(
+                        effectiveHeight - Math.max(66, estCardHeight) - 6,
+                        endOffsetY > 0 ? endY + 20 : endY - Math.max(66, estCardHeight) - 16
+                      )
+                    );
+                    const cardW = Math.max(112, (isLeft ? leftWing : rightWing) - 8);
 
                     return (
                       <g key={`br-${br.junctionCode}-${br.side}-${br.towardStationCode}`}>
@@ -1420,41 +1429,78 @@ export default function TrainCorridorNearView({
                           );
                         })}
 
-                        {/* Real compact clickable branch train card (no cryptic floating yellow number!) */}
-                        {activeTrain && (
+                        {/* Full clickable branch train card stack (matches main corridor cards: badge, PF, delay, location & merge ETA) */}
+                        {visibleTrains.length > 0 && (
                           <foreignObject
                             x={cardX}
                             y={cardY}
                             width={cardW}
-                            height={52}
+                            height={Math.max(66, estCardHeight)}
                             className="pointer-events-auto overflow-visible"
                           >
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/trains/${encodeURIComponent(activeTrain.trainNumber)}`)}
-                              className="w-full text-left rounded-md border border-slate-600/90 bg-slate-950/95 hover:border-sky-400/70 px-1.5 py-1 shadow-md cursor-pointer leading-tight"
-                            >
-                              <div className="flex items-center gap-1">
-                                <span className="text-[7px] font-bold px-1 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35">
-                                  {activeTrain.branchDirection === 'INBOUND' ? `→${br.junctionCode}` : `←${br.junctionCode}`}
-                                </span>
-                                <span className="text-[9px] font-mono font-extrabold text-slate-100">
-                                  {activeTrain.trainNumber}
-                                </span>
-                                <span className="ml-auto text-[6.5px] font-bold text-sky-300">LIVE</span>
-                              </div>
-                              <div className="text-[7.5px] text-slate-300 truncate mt-0.5">
-                                {activeTrain.trainName}
-                              </div>
-                              <div className="flex items-center gap-1 text-[7px] mt-0.5 truncate">
-                                <span className="text-slate-400 truncate">{activeTrain.stationName}</span>
-                                {activeDelayInfo && (
-                                  <span className={`font-semibold shrink-0 ${activeDelayInfo.cls}`}>
-                                    {activeDelayInfo.text}
-                                  </span>
-                                )}
-                              </div>
-                            </button>
+                            <div className="flex flex-col gap-1">
+                              {visibleTrains.map((bt) => {
+                                const btDelay = delaySummary(bt.delayMinutes);
+                                const btTime12 = format12h(bt.timeLabel);
+                                const inbound = bt.branchDirection === 'INBOUND';
+                                return (
+                                  <button
+                                    key={`bc-${bt.trainNumber}`}
+                                    type="button"
+                                    onClick={() => navigate(`/trains/${encodeURIComponent(bt.trainNumber)}`)}
+                                    className="w-full text-left rounded-lg border border-slate-700/90 bg-slate-950/95 hover:border-sky-400/70 hover:bg-slate-900 px-1.5 py-1.5 shadow-md cursor-pointer leading-tight"
+                                    title={`${bt.trainName} (${br.branchLabel}) — ${bt.locationLabel}`}
+                                  >
+                                    <div className="flex items-center gap-1">
+                                      <span className={`text-[7px] font-bold px-1 py-0.25 rounded border leading-none ${categoryPillClass(bt.categoryBadge)}`}>
+                                        {bt.categoryBadge}
+                                      </span>
+                                      <span className="text-[9.5px] font-mono font-extrabold text-slate-100 tabular-nums">
+                                        {bt.trainNumber}
+                                      </span>
+                                      {bt.platform && (
+                                        <span className="ml-auto text-[7px] font-bold px-1 py-0.25 rounded bg-slate-800 border border-slate-700 text-slate-300 leading-none">
+                                          PF {bt.platform}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[8px] font-medium text-slate-300 truncate mt-0.5">
+                                      {bt.trainName}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                      <span
+                                        className={`text-[7px] font-bold px-1 py-0.25 rounded border leading-none ${
+                                          inbound
+                                            ? 'bg-sky-500/20 text-sky-200 border-sky-400/40'
+                                            : 'bg-rose-500/20 text-rose-200 border-rose-400/40'
+                                        }`}
+                                      >
+                                        {inbound ? `→${br.junctionCode}` : `←${br.junctionCode}`}
+                                      </span>
+                                      {btDelay && (
+                                        <span className={`text-[7.5px] font-semibold leading-tight ${btDelay.cls}`}>
+                                          {btDelay.text}
+                                        </span>
+                                      )}
+                                      {!btDelay && btTime12 && (
+                                        <span className="text-[7.5px] text-slate-400 leading-tight">{btTime12}</span>
+                                      )}
+                                      <span className="ml-auto text-[6.5px] font-bold px-1 py-0.25 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 leading-none">
+                                        LIVE
+                                      </span>
+                                    </div>
+                                    <div className="text-[7px] text-slate-400 truncate mt-0.5">
+                                      {bt.locationLabel || bt.stationName}
+                                    </div>
+                                    {bt.mergeEtaNote && (
+                                      <div className="text-[7px] text-cyan-300 font-semibold truncate mt-0.5">
+                                        {bt.mergeEtaNote}
+                                      </div>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </foreignObject>
                         )}
                       </g>
