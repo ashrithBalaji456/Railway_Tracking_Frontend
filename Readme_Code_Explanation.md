@@ -4512,8 +4512,8 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Verified with `tsc -b && vite build` (`index-jJkSm8lS.js`, `TrainDetails-BHcRaIs7.js`).
 - **Real Steel-Rail Junction Turnouts & Branch Cards (`TrainCorridorNearView.tsx`, Dec 27, 2026):**
   - Replaced dashed yellow branch paths with sampled parallel steel double rails (`#93c5fd` active, `#64748b` structural) and perpendicular wooden cross-tie sleepers (`#334155`) snapped directly onto `loopXs[0]` / `loopXs[last]` (zero gap).
-  - Added outer branch station marker circles (`⊙`), tangent-aligned directional arrows (`#38bdf8` inbound / `#f43f5e` outbound), and compact clickable `foreignObject` branch info cards (`→<Junction>`, train number/name, real station, delay, `LIVE` badge), with adaptive wing widths (`88px` structural, `138px` active, `0px` plain corridors).
-  - Verified with `tsc -b && vite build` (`index-ChN0D8nk.js`, `TrainDetails-LuMNGqeV.js`).
+  - Added outer branch station marker circles (`⊙`), tangent-aligned directional arrows (`#38bdf8` inbound / `#f43f5e` outbound), and compact clickable `foreignObject` branch info cards (`→<Junction>`, train number/name, real station, delay, `LIVE` badge), with adaptive wing widths (`88px` structural, `138px` active, `0px` plain corridors), clamped `cardY` / `labelY`, and left-edge `labelX = -leftWing + 6` alignment so top-station branch cards never clip and `LEFT` labels clear the rails.
+  - Verified with `tsc -b && vite build` (`index-CU_x5sHf.js`, `TrainDetails-DeLnNX-E.js`).
 
 
 

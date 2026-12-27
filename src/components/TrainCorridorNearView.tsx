@@ -1326,12 +1326,12 @@ export default function TrainCorridorNearView({
                     }
 
                     const labelAnchor = isLeft ? 'start' : 'end';
-                    const labelX = isLeft ? endX - 10 : endX + 10;
-                    const labelY = endOffsetY > 0 ? endY + 14 : endY - 9;
+                    const labelX = isLeft ? -leftWing + 6 : SVG_WIDTH + rightWing - 6;
+                    const labelY = Math.max(12, Math.min(effectiveHeight - 6, endOffsetY > 0 ? endY + 14 : endY - 10));
                     const activeTrain = hasActiveTrains ? br.trains[0] : null;
                     const activeDelayInfo = activeTrain ? delaySummary(activeTrain.delayMinutes) : null;
                     const cardX = isLeft ? -leftWing + 2 : SVG_WIDTH + 6;
-                    const cardY = endOffsetY > 0 ? endY + 18 : endY - 56;
+                    const cardY = Math.max(8, Math.min(effectiveHeight - 58, endOffsetY > 0 ? endY + 20 : endY - 68));
                     const cardW = Math.max(92, (isLeft ? leftWing : rightWing) - 8);
 
                     return (
