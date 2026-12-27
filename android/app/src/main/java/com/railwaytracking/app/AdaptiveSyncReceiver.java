@@ -91,6 +91,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
         final String stationName = targetAlarm.optString("stationName", stationCode);
         final int triggerMinutes = targetAlarm.optInt("triggerMinutes", 30);
         final String journeyDate = targetAlarm.optString("journeyDate", "");
+        final int arrivalDayOffset = targetAlarm.optInt("arrivalDayOffset", -1);
         final String backendUrl = AdaptiveAlarmManager.sanitizeBackendUrl(targetAlarm.optString("backendUrl", ""));
         final String defaultExpectedArrival = targetAlarm.optString("expectedArrival", "");
         final String scheduledTime = targetAlarm.optString("scheduledTime", "");
@@ -116,6 +117,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                     AdaptiveAlarmManager.getInstance().evaluateOfflineGpsForAlarm(
                             context, trainNumber, stationCode, triggerMinutes, currentTargetMillis);
             if (gpsRes.handled) {
+                AdaptiveAlarmManager.stampOfflineGpsHandled(context, finalAlarmId);
                 Log.d(TAG, String.format(java.util.Locale.US,
                         "Offline GPS background check for %s (%s): %.1f km left, %.0f km/h (0 API calls)",
                         trainNumber, stationCode, gpsRes.remainingKm, gpsRes.speedKmph));
@@ -196,8 +198,10 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 int responseCode = conn.getResponseCode();
                 if (responseCode != 200) {
                     AdaptiveAlarmManager.clearSyncSlotOnFailure(context, trainNumber, finalAlarmId);
-                    Log.w(TAG, "Live status HTTP failed with code: " + responseCode + " for train " + trainNumber + ". Retrying in 3 mins.");
-                    AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 3 * 60 * 1000L);
+                    AdaptiveAlarmManager.markSyncOutcome(context, finalAlarmId, false);
+                    long retryDelay = AdaptiveAlarmManager.computeOfflineRetryDelayMillis(currentTargetMillis);
+                    Log.w(TAG, "Live status HTTP failed with code: " + responseCode + " for train " + trainNumber + ". Retrying in " + (retryDelay / 60000) + "m.");
+                    AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, retryDelay);
                     return;
                 }
 
@@ -213,10 +217,13 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 JSONObject root = new JSONObject(sb.toString());
                 if (!root.optBoolean("success", false) || !root.has("data")) {
                     AdaptiveAlarmManager.clearSyncSlotOnFailure(context, trainNumber, finalAlarmId);
-                    Log.w(TAG, "Backend returned unsuccessful live payload for train " + trainNumber + ". Retrying in 10 mins.");
-                    AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 10 * 60 * 1000L);
+                    AdaptiveAlarmManager.markSyncOutcome(context, finalAlarmId, false);
+                    long retryDelay = AdaptiveAlarmManager.computeOfflineRetryDelayMillis(currentTargetMillis);
+                    Log.w(TAG, "Backend returned unsuccessful live payload for train " + trainNumber + ". Retrying in " + (retryDelay / 60000) + "m.");
+                    AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, retryDelay);
                     return;
                 }
+                AdaptiveAlarmManager.markSyncOutcome(context, finalAlarmId, true);
 
                 JSONObject data = root.getJSONObject("data");
                 int currentDelay = data.optInt("delayMinutes", 0);
@@ -359,7 +366,10 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                                 firstStation.optString("expectedDeparture",
                                 data.optString("originDepartureTime", ""))));
                         if (!originDepartureStr.isEmpty()) {
-                            long originDepMillis = AdaptiveAlarmManager.calculateTriggerMillis(originDepartureStr, 0);
+                            long originDepMillis = AdaptiveAlarmManager.parseTimeWithJourneyDateToMillis(originDepartureStr, journeyDate, 0);
+                            if (originDepMillis <= 0L) {
+                                originDepMillis = AdaptiveAlarmManager.calculateTriggerMillis(originDepartureStr, 0);
+                            }
                             millisUntilOriginDeparture = originDepMillis - System.currentTimeMillis();
                         }
                     }
@@ -384,15 +394,15 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 long newTargetMillis = 0L;
                 long expectedArrivalMillis = 0L;
 
-                if (!fixedSnoozeActive && stationFound && liveArrival != null && !liveArrival.trim().isEmpty() && !liveArrival.equalsIgnoreCase("null")) {
-                    expectedArrivalMillis = AdaptiveAlarmManager.parseClockTimeToMillis(liveArrival);
+                if (!fixedSnoozeActive && (stationFound || (!effectiveScheduledTime.isEmpty() && !effectiveScheduledTime.equalsIgnoreCase("null")))) {
+                    expectedArrivalMillis = AdaptiveAlarmManager.resolveExpectedArrivalMillis(
+                            stationFound ? liveArrival : null,
+                            effectiveScheduledTime,
+                            currentDelay,
+                            journeyDate,
+                            arrivalDayOffset
+                    );
                     if (expectedArrivalMillis > 0) {
-                        newTargetMillis = expectedArrivalMillis - (triggerMinutes * 60 * 1000L);
-                    }
-                } else if (!fixedSnoozeActive && !effectiveScheduledTime.isEmpty() && !effectiveScheduledTime.equalsIgnoreCase("null")) {
-                    long schedBase = AdaptiveAlarmManager.parseClockTimeToMillis(effectiveScheduledTime);
-                    if (schedBase > 0) {
-                        expectedArrivalMillis = schedBase + (currentDelay * 60 * 1000L);
                         newTargetMillis = expectedArrivalMillis - (triggerMinutes * 60 * 1000L);
                     }
                 }
@@ -529,8 +539,7 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 // and scheduled origin departure is more than 1 hour away:
                 // Put background sync into deep sleep until 30 minutes before origin departure (capped at 90 mins max).
                 if (!isOriginStation && !hasDepartedOrigin && millisUntilOriginDeparture > (60 * 60 * 1000L)) {
-                    long sleepUntilOriginWindow = millisUntilOriginDeparture - (30 * 60 * 1000L);
-                    nextDelay = Math.min(90 * 60 * 1000L, Math.max(30 * 60 * 1000L, sleepUntilOriginWindow));
+                    nextDelay = AdaptiveAlarmManager.computeOriginWaitDelayMillis(millisUntilOriginDeparture);
                     Log.d(TAG, "Train " + trainNumber + " unstarted. Origin departure in "
                             + (millisUntilOriginDeparture / 3600000) + "h " + ((millisUntilOriginDeparture % 3600000) / 60000)
                             + "m. Sleeping sync for " + (nextDelay / 60000) + "m until 30m before origin start.");
@@ -540,11 +549,9 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
                 long alignedDelay = AdaptiveAlarmManager.alignDelayToSharedClockGrid(context, nowMs, nextDelay);
                 long nextSyncMillis = nowMs + alignedDelay;
 
-                SimpleDateFormat arrivalFmt = new SimpleDateFormat("hh:mm a", Locale.getDefault());
-                arrivalFmt.setTimeZone(AdaptiveAlarmManager.IST_TZ);
                 String arrivalDisplay = "";
                 if (expectedArrivalMillis > 0) {
-                    arrivalDisplay = arrivalFmt.format(new Date(expectedArrivalMillis));
+                    arrivalDisplay = AdaptiveAlarmManager.formatTargetDateTime(expectedArrivalMillis);
                 } else if (liveArrival != null && !liveArrival.isEmpty() && !liveArrival.equalsIgnoreCase("null")) {
                     arrivalDisplay = liveArrival;
                 } else if (!effectiveScheduledTime.isEmpty() && !effectiveScheduledTime.equalsIgnoreCase("null")) {
@@ -572,8 +579,10 @@ public class AdaptiveSyncReceiver extends BroadcastReceiver {
 
             } catch (Exception e) {
                 AdaptiveAlarmManager.clearSyncSlotOnFailure(context, trainNumber, finalAlarmId);
-                Log.w(TAG, "Adaptive sync network check failed for train " + trainNumber + ": " + e.getMessage() + ". Retrying in 3 mins.");
-                AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 3 * 60 * 1000L);
+                AdaptiveAlarmManager.markSyncOutcome(context, finalAlarmId, false);
+                long retryDelay = AdaptiveAlarmManager.computeOfflineRetryDelayMillis(currentTargetMillis);
+                Log.w(TAG, "Adaptive sync network check failed for train " + trainNumber + ": " + e.getMessage() + ". Retrying in " + (retryDelay / 60000) + "m.");
+                AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, retryDelay);
             } finally {
                 if (conn != null) conn.disconnect();
                 releaseLocks(asyncWakeLock, asyncScreenLock);

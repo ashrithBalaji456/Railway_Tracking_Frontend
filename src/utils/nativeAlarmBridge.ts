@@ -37,6 +37,7 @@ export interface NativeAlarmPluginInterface {
     distanceKm?: number;
     trainName?: string;
     journeyDate?: string;
+    arrivalDayOffset?: number;
     backendUrl?: string;
     backupEmail?: string;
   }): Promise<{
@@ -231,6 +232,7 @@ export const armAdaptiveNativeAlarm = async (options: {
   currentDistanceKm?: number;
   trainName?: string;
   journeyDate?: string;
+  arrivalDayOffset?: number;
   backendUrl?: string;
   backupEmail?: string;
   stationDistances?: Record<string, number>;

@@ -5584,7 +5584,8 @@ export default function TrainDetails() {
                                     stationName: s.stationName,
                                     expectedArrival: liveStop?.expectedArrival || s.arrivalTime,
                                     distance: s.distance,
-                                    platform: liveStop?.platform || s.platform
+                                    platform: liveStop?.platform || s.platform,
+                                    arrivalDayOffset: Math.max(0, (stationDayMap.get(s.sequenceNumber ?? -1) ?? Number(s.arrivalDay || s.departureDay || 1)) - 1)
                                   });
                                 }}
                                 title={armedAlarms.some(a => a.stationCode?.toUpperCase() === s.stationCode?.toUpperCase()) ? "Wake-up alarm is on for this station. Tap to change or turn off." : "Set station wake-up alarm"}
@@ -6293,7 +6294,8 @@ export default function TrainDetails() {
                                               departureTime: passStation.departureTime,
                                               distance: passStation.distance,
                                               platform: passLiveStop?.platform || passStation.platform,
-                                              isNonStopping: true
+                                              isNonStopping: true,
+                                              arrivalDayOffset: Math.max(0, (stationDayMap.get(passStation.sequenceNumber ?? -1) ?? Number(passStation.arrivalDay || passStation.departureDay || 1)) - 1)
                                             });
                                           }}
                                           title={armedAlarms.some(a => a.stationCode?.toUpperCase() === passStation.stationCode?.toUpperCase()) ? "Waypoint alarm armed for this passing station! Tap to manage." : "Set milestone alarm for this non-stopping passing station"}
@@ -7083,10 +7085,15 @@ export default function TrainDetails() {
           allStations={route?.stations || train?.stations || []}
           currentArmedConfig={multiAlarmManager.getArmedAlarm(trainNumber || train?.trainNumber || '', selectedAlarmStation?.stationCode || '')}
           onArmAlarm={async (cfg) => {
-            const effectiveJourneyDate = selectedJourneyDate || liveStatus?.startDate || '';
+            const effectiveJourneyDate = (selectedJourneyDate || (liveStatus?.startDate ? String(liveStatus.startDate).slice(0, 10) : '')).slice(0, 10);
             const targetCode = cfg.stationCode.toUpperCase();
             const targetStop = liveStatus?.stations?.find((ls: any) => ls.stationCode?.toUpperCase() === targetCode);
-            const routeStop = route?.stations?.find((rs: any) => rs.stationCode?.toUpperCase() === targetCode);
+            const routeStopIdx = route?.stations?.findIndex((rs: any) => rs.stationCode?.toUpperCase() === targetCode) ?? -1;
+            const routeStop = routeStopIdx >= 0 ? route?.stations?.[routeStopIdx] : undefined;
+            const resolvedSeq = routeStop?.sequenceNumber ?? (routeStopIdx >= 0 ? routeStopIdx + 1 : -1);
+            const arrivalDayOffset = cfg.arrivalDayOffset !== undefined
+              ? Math.max(0, Number(cfg.arrivalDayOffset))
+              : Math.max(0, (stationDayMap.get(resolvedSeq) ?? Number(routeStop?.arrivalDay || routeStop?.departureDay || 1)) - 1);
             // Immutable static timetable schedule time (never tainted with live delay)
             const staticScheduleTime = routeStop?.arrivalTime || routeStop?.departureTime || selectedAlarmStation?.arrivalTime || selectedAlarmStation?.departureTime || targetStop?.arrivalTime || targetStop?.departureTime || '';
             // Live dynamic expected arrival with downstream delay propagation
@@ -7125,6 +7132,7 @@ export default function TrainDetails() {
             }, {
               expectedArrival: expArrival,
               journeyDate: effectiveJourneyDate,
+              arrivalDayOffset,
               trainName: train?.trainName,
               platform: platform,
               distanceKm: targetDist,

@@ -247,6 +247,7 @@ public class AdaptiveTrackingService extends Service {
                     String stationName = alarm.optString("stationName", stationCode);
                     int triggerMinutes = alarm.optInt("triggerMinutes", 30);
                     String journeyDate = alarm.optString("journeyDate", "");
+                    int arrivalDayOffset = alarm.optInt("arrivalDayOffset", -1);
                     String backendUrl = AdaptiveAlarmManager.sanitizeBackendUrl(alarm.optString("backendUrl", ""));
                     long currentTargetMillis = alarm.optLong("targetTriggerMillis", 0L);
                     String platform = alarm.optString("platform", "");
@@ -266,6 +267,7 @@ public class AdaptiveTrackingService extends Service {
                             AdaptiveAlarmManager.getInstance().evaluateOfflineGpsForAlarm(
                                     this, trainNumber, stationCode, triggerMinutes, currentTargetMillis);
                     if (gpsRes.handled) {
+                        AdaptiveAlarmManager.stampOfflineGpsHandled(this, alarmId);
                         Log.d(TAG, String.format(Locale.US,
                                 "Service offline GPS check for %s (%s): %.1f km left, %.0f km/h (0 API calls)",
                                 trainNumber, stationCode, gpsRes.remainingKm, gpsRes.speedKmph));
@@ -331,8 +333,10 @@ public class AdaptiveTrackingService extends Service {
                             int responseCode = conn.getResponseCode();
                             if (responseCode != 200) {
                                 AdaptiveAlarmManager.clearSyncSlotOnFailure(this, trainNumber, alarmId);
-                                Log.w(TAG, "Live check HTTP " + responseCode + " for train " + trainNumber + ". Retrying in 2 mins.");
-                                minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, 2 * 60 * 1000L);
+                                AdaptiveAlarmManager.markSyncOutcome(this, alarmId, false);
+                                long retryDelay = AdaptiveAlarmManager.computeOfflineRetryDelayMillis(currentTargetMillis);
+                                Log.w(TAG, "Live check HTTP " + responseCode + " for train " + trainNumber + ". Retrying in " + (retryDelay / 60000) + "m.");
+                                minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, retryDelay);
                                 continue;
                             }
 
@@ -349,8 +353,12 @@ public class AdaptiveTrackingService extends Service {
                         root = new JSONObject(sb.toString());
                         if (!root.optBoolean("success", false) || !root.has("data")) {
                             AdaptiveAlarmManager.clearSyncSlotOnFailure(this, trainNumber, alarmId);
+                            AdaptiveAlarmManager.markSyncOutcome(this, alarmId, false);
+                            long retryDelay = AdaptiveAlarmManager.computeOfflineRetryDelayMillis(currentTargetMillis);
+                            minIntervalAcrossAlarms = Math.min(minIntervalAcrossAlarms, retryDelay);
                             continue;
                         }
+                        AdaptiveAlarmManager.markSyncOutcome(this, alarmId, true);
                         passLiveCache.put(passKey, root);
                     }
 
@@ -465,7 +473,10 @@ public class AdaptiveTrackingService extends Service {
                                     firstStation.optString("expectedDeparture",
                                     data.optString("originDepartureTime", ""))));
                             if (!originDepartureStr.isEmpty()) {
-                                long originDepMillis = AdaptiveAlarmManager.calculateTriggerMillis(originDepartureStr, 0);
+                                long originDepMillis = AdaptiveAlarmManager.parseTimeWithJourneyDateToMillis(originDepartureStr, journeyDate, 0);
+                                if (originDepMillis <= 0L) {
+                                    originDepMillis = AdaptiveAlarmManager.calculateTriggerMillis(originDepartureStr, 0);
+                                }
                                 millisUntilOriginDeparture = originDepMillis - System.currentTimeMillis();
                             }
                         }
@@ -492,15 +503,15 @@ public class AdaptiveTrackingService extends Service {
 
                     long newTargetMillis = 0L;
                     long expectedArrivalMillis = 0L;
-                    if (stationFound && liveArrival != null && !liveArrival.trim().isEmpty() && !liveArrival.equalsIgnoreCase("null")) {
-                        expectedArrivalMillis = AdaptiveAlarmManager.parseClockTimeToMillis(liveArrival);
+                    if (stationFound || (!scheduledTime.isEmpty() && !scheduledTime.equalsIgnoreCase("null"))) {
+                        expectedArrivalMillis = AdaptiveAlarmManager.resolveExpectedArrivalMillis(
+                                stationFound ? liveArrival : null,
+                                scheduledTime,
+                                currentDelay,
+                                journeyDate,
+                                arrivalDayOffset
+                        );
                         if (expectedArrivalMillis > 0) {
-                            newTargetMillis = expectedArrivalMillis - (triggerMinutes * 60 * 1000L);
-                        }
-                    } else if (!scheduledTime.isEmpty() && !scheduledTime.equalsIgnoreCase("null")) {
-                        long schedBase = AdaptiveAlarmManager.parseClockTimeToMillis(scheduledTime);
-                        if (schedBase > 0) {
-                            expectedArrivalMillis = schedBase + (currentDelay * 60 * 1000L);
                             newTargetMillis = expectedArrivalMillis - (triggerMinutes * 60 * 1000L);
                         }
                     }
@@ -512,7 +523,7 @@ public class AdaptiveTrackingService extends Service {
 
                     long alarmIntervalMs;
                     if (!isOriginStation && !hasDepartedOrigin && millisUntilOriginDeparture > (60 * 60 * 1000L)) {
-                        alarmIntervalMs = Math.min(60 * 60 * 1000L, Math.max(15 * 60 * 1000L, millisUntilOriginDeparture - (30 * 60 * 1000L)));
+                        alarmIntervalMs = AdaptiveAlarmManager.computeOriginWaitDelayMillis(millisUntilOriginDeparture);
                         Log.d(TAG, "Train " + trainNumber + " unstarted from origin. Service polling relaxed to " + (alarmIntervalMs / 60000) + "m.");
                     } else {
                         alarmIntervalMs = AdaptiveAlarmManager.computeAdaptivePollIntervalMillis(
@@ -637,15 +648,13 @@ public class AdaptiveTrackingService extends Service {
                                 ? (System.currentTimeMillis() + AdaptiveAlarmManager.estimateDynamicEtaMillis(remainingKmForCadence))
                                 : (shiftDelta >= (3 * 60 * 1000L) ? newTargetMillis : currentTargetMillis);
                         double remainingDistInfo = (targetDistanceKm > 0 && currentDist > 0) ? Math.max(0.0, targetDistanceKm - currentDist) : -1.0;
-                        SimpleDateFormat istFmt = new SimpleDateFormat("hh:mm a", Locale.getDefault());
-                        istFmt.setTimeZone(AdaptiveAlarmManager.IST_TZ);
                         AdaptiveAlarmManager.getInstance().postTelemetryStatusNotification(
                                 this,
                                 trainNumber,
                                 stationName,
                                 stationCode,
                                 currentDelay,
-                                expectedArrivalMillis > 0 ? istFmt.format(new Date(expectedArrivalMillis)) : liveArrival,
+                                expectedArrivalMillis > 0 ? AdaptiveAlarmManager.formatTargetDateTime(expectedArrivalMillis) : liveArrival,
                                 displayTargetMillis > 0 ? displayTargetMillis : newTargetMillis,
                                 System.currentTimeMillis() + minIntervalAcrossAlarms,
                                 remainingDistInfo,

@@ -26,6 +26,7 @@ export interface WakeUpAlarmConfig {
   distanceKm?: number;
   currentDistanceKm?: number;
   journeyDate?: string;
+  arrivalDayOffset?: number;
   armedAt: string;
 }
 
@@ -80,7 +81,7 @@ class MultiAlarmManager {
 
   public async armAlarm(
     config: WakeUpAlarmConfig,
-    liveContext?: { expectedArrival?: string; journeyDate?: string; trainName?: string; platform?: string; distanceKm?: number; currentDistanceKm?: number; scheduledTime?: string; stationDistances?: Record<string, number> }
+    liveContext?: { expectedArrival?: string; journeyDate?: string; arrivalDayOffset?: number; trainName?: string; platform?: string; distanceKm?: number; currentDistanceKm?: number; scheduledTime?: string; stationDistances?: Record<string, number> }
   ): Promise<void> {
     const id = this.buildId(config.trainNumber, config.stationCode);
     const fullConfig: WakeUpAlarmConfig = {
@@ -93,6 +94,7 @@ class MultiAlarmManager {
       distanceKm: config.distanceKm !== undefined ? config.distanceKm : liveContext?.distanceKm,
       currentDistanceKm: config.currentDistanceKm !== undefined ? config.currentDistanceKm : liveContext?.currentDistanceKm,
       journeyDate: config.journeyDate || liveContext?.journeyDate,
+      arrivalDayOffset: config.arrivalDayOffset !== undefined ? config.arrivalDayOffset : liveContext?.arrivalDayOffset,
       armedAt: config.armedAt || new Date().toISOString()
     };
 
@@ -130,6 +132,7 @@ class MultiAlarmManager {
       distanceKm: fullConfig.distanceKm,
       currentDistanceKm: fullConfig.currentDistanceKm,
       journeyDate: fullConfig.journeyDate,
+      arrivalDayOffset: fullConfig.arrivalDayOffset,
       backupEmail: fullConfig.backupEmail,
       stationDistances: liveContext?.stationDistances
     });

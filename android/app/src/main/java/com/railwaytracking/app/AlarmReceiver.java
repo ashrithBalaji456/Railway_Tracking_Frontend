@@ -109,22 +109,40 @@ public class AlarmReceiver extends BroadcastReceiver {
 
             boolean isPhysicalArrivalConfirmed = (targetDist > 0 && lastKnownDist > 0 && lastKnownDist >= (targetDist - 1.0));
             if (!isPhysicalArrivalConfirmed) {
-                double remainingDist = (targetDist > 0 && lastKnownDist > 0 && targetDist >= lastKnownDist)
-                        ? (targetDist - lastKnownDist) : -1.0;
-                Log.d(TAG, "Landmark Alarm clock reached, but train is at " + lastKnownDist
-                        + " km (target " + targetDist + " km, remaining " + remainingDist + " km). Keeping screen OFF and delegating to distance-based sync.");
-                String tn = targetAlarm != null ? targetAlarm.optString("trainName") : ("Train " + trainNumber);
-                String sn = targetAlarm != null ? targetAlarm.optString("stationName") : stationCode;
-                String pf = targetAlarm != null ? targetAlarm.optString("platform", "") : "";
-                // Schedule safety backup clock at realistic distance ETA (>= 5 mins) instead of a 60s screen-waking loop
-                long backupDelayMs = Math.max(5 * 60 * 1000L, AdaptiveAlarmManager.estimateDynamicEtaMillis(remainingDist));
-                AdaptiveAlarmManager.getInstance().scheduleAlarmClock(context, System.currentTimeMillis() + backupDelayMs, trainNumber, tn, stationCode, sn, pf, 0);
-                // Only nudge telemetry sync if not already polled within the last 30s
-                long lastSyncMs = targetAlarm != null ? targetAlarm.optLong("lastSyncMillis", 0L) : 0L;
-                if (System.currentTimeMillis() - lastSyncMs > 30_000L) {
-                    AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 0);
+                long nowMs = System.currentTimeMillis();
+                boolean networkOnline = AdaptiveAlarmManager.isNetworkAvailable(context);
+                long lastGoodSync = targetAlarm != null ? targetAlarm.optLong("lastSuccessfulSyncMillis", 0L) : 0L;
+                long lastGpsHandled = targetAlarm != null ? targetAlarm.optLong("lastOfflineGpsHandledMillis", 0L) : 0L;
+                boolean lastSyncFailed = targetAlarm != null && targetAlarm.optBoolean("lastSyncFailed", false);
+                boolean gpsActive = lastGpsHandled > 0L && (nowMs - lastGpsHandled) <= 12 * 60 * 1000L;
+                boolean offlineFallbackDue = !gpsActive && (
+                        (!networkOnline && (lastGoodSync <= 0L || (nowMs - lastGoodSync) >= 15 * 60 * 1000L))
+                        || (lastSyncFailed && lastGoodSync > 0L && (nowMs - lastGoodSync) >= 45 * 60 * 1000L)
+                );
+
+                if (offlineFallbackDue) {
+                    String sn = targetAlarm != null ? targetAlarm.optString("stationName", stationCode) : stationCode;
+                    title = "🔔 " + sn + " Saved Alarm Time";
+                    body = "No internet — ringing at your saved arrival time for " + sn + " (Train " + trainNumber + ").";
+                    Log.d(TAG, "Offline fallback triggered for Landmark Alarm [" + targetAlarmId + "] (networkOnline=" + networkOnline + ", lastSyncFailed=" + lastSyncFailed + "). Ringing at saved time.");
+                } else {
+                    double remainingDist = (targetDist > 0 && lastKnownDist > 0 && targetDist >= lastKnownDist)
+                            ? (targetDist - lastKnownDist) : -1.0;
+                    Log.d(TAG, "Landmark Alarm clock reached, but train is at " + lastKnownDist
+                            + " km (target " + targetDist + " km, remaining " + remainingDist + " km). Keeping screen OFF and delegating to distance-based sync.");
+                    String tn = targetAlarm != null ? targetAlarm.optString("trainName") : ("Train " + trainNumber);
+                    String sn = targetAlarm != null ? targetAlarm.optString("stationName") : stationCode;
+                    String pf = targetAlarm != null ? targetAlarm.optString("platform", "") : "";
+                    // Schedule safety backup clock at realistic distance ETA (>= 5 mins) instead of a 60s screen-waking loop
+                    long backupDelayMs = Math.max(5 * 60 * 1000L, AdaptiveAlarmManager.estimateDynamicEtaMillis(remainingDist));
+                    AdaptiveAlarmManager.getInstance().scheduleAlarmClock(context, nowMs + backupDelayMs, trainNumber, tn, stationCode, sn, pf, 0);
+                    // Only nudge telemetry sync if not already polled within the last 30s
+                    long lastSyncMs = targetAlarm != null ? targetAlarm.optLong("lastSyncMillis", 0L) : 0L;
+                    if (nowMs - lastSyncMs > 30_000L) {
+                        AdaptiveAlarmManager.getInstance().scheduleNextSync(context, trainNumber, stationCode, 0);
+                    }
+                    return;
                 }
-                return;
             }
         }
 

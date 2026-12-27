@@ -12,6 +12,10 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.os.Build;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
@@ -340,9 +344,41 @@ public class AdaptiveAlarmManager {
             double currentDistanceKm,
             String scheduledTime
     ) {
+        armAlarm(context, trainNumber, trainName, stationCode, stationName, triggerMinutes, expectedArrival, journeyDate, backendUrl, platform, backupEmail, distanceKm, currentDistanceKm, scheduledTime, -1);
+    }
+
+    public synchronized void armAlarm(
+            Context context,
+            String trainNumber,
+            String trainName,
+            String stationCode,
+            String stationName,
+            int triggerMinutes,
+            String expectedArrival,
+            String journeyDate,
+            String backendUrl,
+            String platform,
+            String backupEmail,
+            double distanceKm,
+            double currentDistanceKm,
+            String scheduledTime,
+            int arrivalDayOffset
+    ) {
         String effectiveTime = (expectedArrival != null && !expectedArrival.trim().isEmpty() && !expectedArrival.equalsIgnoreCase("null"))
                 ? expectedArrival : scheduledTime;
-        long targetTriggerMillis = calculateTriggerMillis(effectiveTime, triggerMinutes);
+        long targetTriggerMillis = 0L;
+        long resolvedArrMs = resolveExpectedArrivalMillis(effectiveTime, scheduledTime, 0, journeyDate, arrivalDayOffset);
+        if (resolvedArrMs > 0L) {
+            long nowArm = System.currentTimeMillis();
+            long rawTarget = resolvedArrMs - (triggerMinutes * 60 * 1000L);
+            if (rawTarget <= nowArm && resolvedArrMs > nowArm) {
+                targetTriggerMillis = nowArm + 5000L;
+            } else {
+                targetTriggerMillis = Math.max(nowArm + 10000L, rawTarget);
+            }
+        } else {
+            targetTriggerMillis = calculateTriggerMillis(effectiveTime, triggerMinutes, journeyDate, arrivalDayOffset);
+        }
         if (targetTriggerMillis <= 0) {
             targetTriggerMillis = System.currentTimeMillis() + (triggerMinutes * 60 * 1000L);
         }
@@ -352,6 +388,7 @@ public class AdaptiveAlarmManager {
         JSONObject alarmsMap = getAlarmsMap(prefs);
 
         try {
+            long armedNow = System.currentTimeMillis();
             JSONObject alarmObj = new JSONObject();
             alarmObj.put("id", alarmId);
             alarmObj.put("trainNumber", trainNumber);
@@ -365,10 +402,14 @@ public class AdaptiveAlarmManager {
             alarmObj.put("scheduledTime", scheduledTime != null ? scheduledTime : "");
             alarmObj.put("distanceKm", distanceKm);
             alarmObj.put("journeyDate", journeyDate != null ? journeyDate : "");
+            alarmObj.put("arrivalDayOffset", arrivalDayOffset);
             alarmObj.put("backendUrl", sanitizeBackendUrl(backendUrl));
             alarmObj.put("backupEmail", backupEmail != null ? backupEmail : "");
             alarmObj.put("targetTriggerMillis", targetTriggerMillis);
-            alarmObj.put("lastSyncMillis", System.currentTimeMillis());
+            alarmObj.put("armedAtMillis", armedNow);
+            alarmObj.put("lastSyncMillis", armedNow);
+            alarmObj.put("lastSuccessfulSyncMillis", armedNow);
+            alarmObj.put("lastSyncFailed", false);
 
             alarmsMap.put(alarmId, alarmObj);
 
@@ -896,9 +937,7 @@ public class AdaptiveAlarmManager {
 
         createSyncChannel(nm);
 
-        SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.getDefault());
-        sdf.setTimeZone(IST_TZ);
-        String formattedTime = sdf.format(new Date(newTriggerMillis));
+        String formattedTime = formatTargetDateTime(newTriggerMillis);
         String delayText = formatDelayHoursAndMinutes(delayMinutes);
 
         String title = "🚆 Train " + trainNumber + " time updated";
@@ -1157,11 +1196,13 @@ public class AdaptiveAlarmManager {
 
         SimpleDateFormat timeFmt = new SimpleDateFormat("hh:mm a", Locale.getDefault());
         timeFmt.setTimeZone(IST_TZ);
-        String alarmTimeStr = timeFmt.format(new Date(targetTriggerMillis));
-        String nextSyncStr = timeFmt.format(new Date(nextSyncMillis));
+        String alarmTimeStr = formatTargetDateTime(targetTriggerMillis);
+        String nextSyncStr = formatTargetDateTime(nextSyncMillis);
         String checkedNowStr = timeFmt.format(new Date());
 
-        String cleanArrival = formatTimeClean(expectedArrival);
+        String cleanArrival = (expectedArrival != null && (expectedArrival.contains(",") || expectedArrival.contains("Dec") || expectedArrival.contains("Jan") || expectedArrival.contains("Feb") || expectedArrival.contains("Mar") || expectedArrival.contains("Apr") || expectedArrival.contains("May") || expectedArrival.contains("Jun") || expectedArrival.contains("Jul") || expectedArrival.contains("Aug") || expectedArrival.contains("Sep") || expectedArrival.contains("Oct") || expectedArrival.contains("Nov")))
+                ? expectedArrival.trim()
+                : formatTimeClean(expectedArrival);
         String delayText = formatDelayHoursAndMinutes(delayMinutes);
         String title = "🚆 Train " + trainNumber + " • " + stationCode + " (" + delayText + ")";
         String summary;
@@ -1242,6 +1283,170 @@ public class AdaptiveAlarmManager {
         }
     }
 
+    public static boolean isNetworkAvailable(Context context) {
+        if (context == null) return false;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network active = cm.getActiveNetwork();
+                if (active == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            } else {
+                NetworkInfo info = cm.getActiveNetworkInfo();
+                return info != null && info.isConnected();
+            }
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    public static void markSyncOutcome(Context context, String alarmId, boolean success) {
+        if (context == null || alarmId == null || alarmId.isEmpty()) return;
+        try {
+            synchronized (SYNC_COORD_LOCK) {
+                SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                JSONObject alarmsMap = getAlarmsMap(prefs);
+                JSONObject obj = alarmsMap.optJSONObject(alarmId);
+                if (obj != null) {
+                    long now = System.currentTimeMillis();
+                    obj.put("lastSyncFailed", !success);
+                    if (success) {
+                        obj.put("lastSuccessfulSyncMillis", now);
+                    }
+                    alarmsMap.put(alarmId, obj);
+                    prefs.edit().putString(PREF_ALARMS_MAP, alarmsMap.toString()).apply();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static void stampOfflineGpsHandled(Context context, String alarmId) {
+        if (context == null || alarmId == null || alarmId.isEmpty()) return;
+        try {
+            synchronized (SYNC_COORD_LOCK) {
+                SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                JSONObject alarmsMap = getAlarmsMap(prefs);
+                JSONObject obj = alarmsMap.optJSONObject(alarmId);
+                if (obj != null) {
+                    obj.put("lastOfflineGpsHandledMillis", System.currentTimeMillis());
+                    alarmsMap.put(alarmId, obj);
+                    prefs.edit().putString(PREF_ALARMS_MAP, alarmsMap.toString()).apply();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static long computeOfflineRetryDelayMillis(long targetTriggerMillis) {
+        long now = System.currentTimeMillis();
+        long remaining = targetTriggerMillis > 0L ? (targetTriggerMillis - now) : 0L;
+        if (remaining > 4 * 60 * 60 * 1000L) {
+            return 15 * 60 * 1000L;
+        }
+        if (remaining > 60 * 60 * 1000L) {
+            return 5 * 60 * 1000L;
+        }
+        return 3 * 60 * 1000L;
+    }
+
+    public static long computeOriginWaitDelayMillis(long millisUntilOriginDeparture) {
+        long sleepUntilOriginWindow = millisUntilOriginDeparture - (30 * 60 * 1000L);
+        if (millisUntilOriginDeparture > 6 * 60 * 60 * 1000L) {
+            return Math.min(4 * 60 * 60 * 1000L, Math.max(90 * 60 * 1000L, sleepUntilOriginWindow));
+        }
+        return Math.min(90 * 60 * 1000L, Math.max(30 * 60 * 1000L, sleepUntilOriginWindow));
+    }
+
+    public static String formatTargetDateTime(long targetMillis) {
+        long now = System.currentTimeMillis();
+        Calendar cNow = Calendar.getInstance(IST_TZ);
+        cNow.setTimeInMillis(now);
+        Calendar cTarget = Calendar.getInstance(IST_TZ);
+        cTarget.setTimeInMillis(targetMillis);
+        boolean sameDay = cNow.get(Calendar.YEAR) == cTarget.get(Calendar.YEAR)
+                && cNow.get(Calendar.DAY_OF_YEAR) == cTarget.get(Calendar.DAY_OF_YEAR);
+        String pattern = (!sameDay && Math.abs(targetMillis - now) >= 12 * 60 * 60 * 1000L)
+                ? "dd MMM, hh:mm a"
+                : "hh:mm a";
+        SimpleDateFormat fmt = new SimpleDateFormat(pattern, Locale.getDefault());
+        fmt.setTimeZone(IST_TZ);
+        return fmt.format(new Date(targetMillis));
+    }
+
+    /**
+     * Parses a clock time anchored to an explicit IST journeyDate (yyyy-MM-dd) + 0-based dayOffset.
+     * Returns 0L if timeStr cannot be parsed; falls back to parseClockTimeToMillis when journeyDate/dayOffset missing.
+     */
+    public static long parseTimeWithJourneyDateToMillis(String timeStr, String journeyDate, int dayOffset) {
+        long isoMs = parseIsoInstantMillis(timeStr);
+        if (isoMs > 0L) {
+            return isoMs;
+        }
+        int[] hm = parseHourMinute(timeStr);
+        if (hm == null) return 0L;
+
+        if (journeyDate != null) {
+            String jd = journeyDate.trim();
+            if (jd.length() >= 10) {
+                jd = jd.substring(0, 10);
+            }
+            if (jd.matches("\\d{4}-\\d{2}-\\d{2}") && dayOffset >= 0) {
+                try {
+                    int year = Integer.parseInt(jd.substring(0, 4));
+                    int month = Integer.parseInt(jd.substring(5, 7));
+                    int day = Integer.parseInt(jd.substring(8, 10));
+                    Calendar cal = Calendar.getInstance(IST_TZ);
+                    cal.clear();
+                    cal.set(year, month - 1, day, hm[0], hm[1], 0);
+                    cal.set(Calendar.MILLISECOND, 0);
+                    cal.add(Calendar.DAY_OF_YEAR, dayOffset);
+                    return cal.getTimeInMillis();
+                } catch (Exception ignored) {}
+            }
+        }
+        return parseClockTimeToMillis(timeStr);
+    }
+
+    /**
+     * Resolves absolute expected arrival millis using journeyDate + arrivalDayOffset while handling
+     * midnight rollover (e.g. 23:45 + 90m -> 01:15 next day) and multi-day fog delays cleanly.
+     */
+    public static long resolveExpectedArrivalMillis(
+            String liveArrival,
+            String scheduledTime,
+            int delayMinutes,
+            String journeyDate,
+            int dayOffset
+    ) {
+        boolean hasLive = liveArrival != null && !liveArrival.trim().isEmpty() && !liveArrival.equalsIgnoreCase("null");
+        boolean hasSched = scheduledTime != null && !scheduledTime.trim().isEmpty() && !scheduledTime.equalsIgnoreCase("null");
+
+        long schedBase = hasSched ? parseTimeWithJourneyDateToMillis(scheduledTime, journeyDate, dayOffset) : 0L;
+        if (hasLive) {
+            long isoLive = parseIsoInstantMillis(liveArrival);
+            if (isoLive > 0L) {
+                return isoLive;
+            }
+            long liveMs = parseTimeWithJourneyDateToMillis(liveArrival, journeyDate, dayOffset);
+            if (liveMs > 0L && schedBase > 0L) {
+                long approxExpected = schedBase + (delayMinutes * 60 * 1000L);
+                final long DAY_MS = 24L * 60L * 60L * 1000L;
+                while (liveMs < approxExpected - (DAY_MS / 2L)) {
+                    liveMs += DAY_MS;
+                }
+                while (liveMs > approxExpected + (DAY_MS / 2L)) {
+                    liveMs -= DAY_MS;
+                }
+            }
+            return liveMs;
+        }
+        if (schedBase > 0L) {
+            return schedBase + (delayMinutes * 60 * 1000L);
+        }
+        return 0L;
+    }
+
     /**
      * Parse static clock timetable time (e.g. "03:02", "12:00 AM", or ISO) into absolute epoch milliseconds
      * without clamping to System.currentTimeMillis().
@@ -1270,6 +1475,24 @@ public class AdaptiveAlarmManager {
             millis = cal.getTimeInMillis();
         }
         return millis;
+    }
+
+    public static long calculateTriggerMillis(String timeStr, int triggerMinutes, String journeyDate, int dayOffset) {
+        long arrivalMillis = 0L;
+        boolean hasExplicitDate = journeyDate != null && journeyDate.trim().length() >= 10
+                && journeyDate.trim().substring(0, 10).matches("\\d{4}-\\d{2}-\\d{2}") && dayOffset >= 0;
+        if (hasExplicitDate) {
+            arrivalMillis = parseTimeWithJourneyDateToMillis(timeStr, journeyDate, dayOffset);
+            if (arrivalMillis > 0L) {
+                long now = System.currentTimeMillis();
+                long targetTrigger = arrivalMillis - (triggerMinutes * 60 * 1000L);
+                if (targetTrigger <= now && arrivalMillis > now) {
+                    return now + 5000L;
+                }
+                return Math.max(now + 10000L, targetTrigger);
+            }
+        }
+        return calculateTriggerMillis(timeStr, triggerMinutes);
     }
 
     public static long calculateTriggerMillis(String timeStr, int triggerMinutes) {

@@ -183,6 +183,7 @@ public class NativeAlarmPlugin extends Plugin {
         String expectedArrival = call.getString("expectedArrival", "");
         String trainName = call.getString("trainName", "Train " + trainNumber);
         String journeyDate = call.getString("journeyDate", "");
+        Integer arrivalDayOffset = call.getInt("arrivalDayOffset", -1);
         String backendUrl = call.getString("backendUrl", "https://railway-tracking-backend-gwa2.onrender.com");
         String platform = call.getString("platform", "");
         String backupEmail = call.getString("backupEmail", "");
@@ -243,7 +244,8 @@ public class NativeAlarmPlugin extends Plugin {
                 backupEmail,
                 distanceKm != null ? distanceKm : -1.0,
                 currentDistanceKm != null ? currentDistanceKm : -1.0,
-                scheduledTime != null ? scheduledTime : ""
+                scheduledTime != null ? scheduledTime : "",
+                arrivalDayOffset != null ? arrivalDayOffset : -1
         );
 
         JSObject ret = new JSObject();

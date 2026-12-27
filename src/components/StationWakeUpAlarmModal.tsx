@@ -46,6 +46,7 @@ export interface WakeUpAlarmConfig {
   scheduledTime?: string;
   distanceKm?: number;
   journeyDate?: string;
+  arrivalDayOffset?: number;
   armedAt: string;
 }
 
@@ -61,6 +62,7 @@ interface StationWakeUpAlarmModalProps {
     distance?: number;
     platform?: string;
     isNonStopping?: boolean;
+    arrivalDayOffset?: number;
   };
   allStations?: any[];
   currentArmedConfig: WakeUpAlarmConfig | null;
@@ -231,6 +233,7 @@ export default function StationWakeUpAlarmModal({
       customSoundName: isCustom ? customSound?.name : undefined,
       backupEmail: backupEmail.trim() || undefined,
       expectedArrival: station.expectedArrival,
+      arrivalDayOffset: station.arrivalDayOffset,
       armedAt: new Date().toISOString()
     });
     onClose();
