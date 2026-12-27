@@ -1,4 +1,5 @@
 import api from './api';
+import { scopedKey } from '../utils/userSessionCleanup';
 
 export interface SearchHistoryItem {
   id: string;
@@ -15,7 +16,7 @@ const STORAGE_KEY = 'rail_search_history';
 class SearchHistoryService {
   private getStorage(): SearchHistoryItem[] {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(scopedKey(STORAGE_KEY));
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed : [];
@@ -26,7 +27,7 @@ class SearchHistoryService {
 
   private saveStorage(items: SearchHistoryItem[]) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(0, 100)));
+      localStorage.setItem(scopedKey(STORAGE_KEY), JSON.stringify(items.slice(0, 100)));
       window.dispatchEvent(new CustomEvent('search-history-updated'));
     } catch (e) {
       console.error('Failed to save search history', e);

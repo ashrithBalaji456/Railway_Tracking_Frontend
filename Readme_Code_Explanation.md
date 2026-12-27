@@ -4540,6 +4540,10 @@ If a passenger searches a rural halt (e.g. `RVKH` Ravindrakhani) that is not in 
   - Added shared `clearSessionAndUserLocalData()` + `notifyAuthChanged()` (used by `Navbar.tsx` logout and `api.ts` `401` interceptor) wiping all account-tied `localStorage` keys (`accessToken`, `username`, `email`, `userId`, `roles`, `whatsapp_phone`, `rail_pnr_history`, `rail_liked_tips`, `rail_tracker_saved_stories`, `rail_search_history`, `rail_story_*`, `rail_article_tips_*`) while keeping device-only custom ringtones intact.
   - Synced signed-in users with PostgreSQL `/api/v1/user/**` (`preferredLanguage`, `bookmarks`, `pnr-history`, `railai/history`) and server `userLiked` blog tip states, while keeping guest flows purely device-local with zero `401` redirects; `Login.tsx` fires `rail-auth-changed` + `syncBookmarksFromCloud()`.
   - Verified with `tsc -b && vite build` (`index-Csdj0MZ3.js`, `RailAiWidget-DanayIsb.js`, `PnrStatus-BxbQRYLB.js`, `Login-C0Jm9bmD.js`, `14.31s`).
+- **Guest vs. Per-User Scoped Local Storage (`userSessionCleanup.ts`, Dec 27, 2026):**
+  - Added `getStorageScopePrefix()` and `scopedKey()` separating `guest_*` (never overwritten on login and never deleted on logout) from `u_<userId>_*` (mirrored to PostgreSQL, wiped on logout/`401` alongside legacy unscoped keys) across `bookmarkUtils.ts`, `searchHistoryService.ts`, `PnrStatus.tsx`, and `ArticleCommunityTips.tsx`.
+  - Preserves original guest data across `Guest → Login → Logout → Guest` while guaranteeing zero cross-account leak on shared devices.
+  - Verified with `tsc -b && vite build` (`index-I8bU6OoS.js`, `10.49s`).
 
 
 

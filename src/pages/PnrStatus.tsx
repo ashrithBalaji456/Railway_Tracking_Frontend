@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { getIstDateYmd } from '../utils/liveStatusUtils';
+import { scopedKey } from '../utils/userSessionCleanup';
 import whatsappShareService from '../utils/whatsappShareService';
 import SmartPnrPredictorCard from '../components/SmartPnrPredictorCard';
 import CustomSoundManagerModal from '../components/CustomSoundManagerModal';
@@ -49,11 +50,11 @@ export default function PnrStatus() {
   const [copied, setCopied] = useState(false);
   const navigate = useNavigate();
 
-  // Load saved PNR history (cloud PostgreSQL for signed-in users, localStorage for guests)
+  // Load saved PNR history (u_<id>_* + PostgreSQL for signed-in users, untouched guest_* for guests)
   useEffect(() => {
     const loadPnrs = () => {
       try {
-        const stored = localStorage.getItem('rail_pnr_history');
+        const stored = localStorage.getItem(scopedKey('rail_pnr_history'));
         if (stored) {
           setSavedPnrs(JSON.parse(stored));
         } else {
@@ -69,7 +70,7 @@ export default function PnrStatus() {
             const items: SavedPnr[] = Array.isArray(res?.data) ? res.data : [];
             setSavedPnrs(items);
             try {
-              localStorage.setItem('rail_pnr_history', JSON.stringify(items));
+              localStorage.setItem(scopedKey('rail_pnr_history'), JSON.stringify(items));
             } catch {}
           })
           .catch(() => {});
@@ -122,7 +123,7 @@ export default function PnrStatus() {
       const updated: SavedPnr[] = [entry, ...existing].slice(0, 8); // Keep last 8
 
       setSavedPnrs(updated);
-      localStorage.setItem('rail_pnr_history', JSON.stringify(updated));
+      localStorage.setItem(scopedKey('rail_pnr_history'), JSON.stringify(updated));
       if (localStorage.getItem('accessToken')) {
         api.put('/api/v1/user/pnr-history', entry).catch(() => {});
       }
@@ -135,7 +136,7 @@ export default function PnrStatus() {
     const updated = savedPnrs.filter(item => item.pnr !== pnrToDelete);
     setSavedPnrs(updated);
     try {
-      localStorage.setItem('rail_pnr_history', JSON.stringify(updated));
+      localStorage.setItem(scopedKey('rail_pnr_history'), JSON.stringify(updated));
     } catch (e) {
       console.error(e);
     }

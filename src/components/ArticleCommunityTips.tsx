@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { MessageSquare, ThumbsUp, Send, Sparkles, Plus, X, LogIn } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { scopedKey } from '../utils/userSessionCleanup';
 import { getArticleTips, addArticleTip, likeArticleTip } from '../services/api';
 
 export interface PassengerTip {
@@ -48,10 +49,10 @@ export default function ArticleCommunityTips({ slug }: ArticleCommunityTipsProps
   const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
   const username = typeof window !== 'undefined' ? (localStorage.getItem('username') || 'Passenger') : 'Passenger';
 
-  // Load Liked Tips from localStorage to preserve UI state
+  // Load Liked Tips from scoped storage (guest_* survives login/logout; u_<id>_* clears on logout)
   const getLikedIds = (): string[] => {
     try {
-      const stored = localStorage.getItem('rail_liked_tips');
+      const stored = localStorage.getItem(scopedKey('rail_liked_tips'));
       return stored ? JSON.parse(stored) : [];
     } catch {
       return [];
@@ -63,7 +64,7 @@ export default function ArticleCommunityTips({ slug }: ArticleCommunityTipsProps
       const liked = getLikedIds();
       if (!liked.includes(id)) {
         liked.push(id);
-        localStorage.setItem('rail_liked_tips', JSON.stringify(liked));
+        localStorage.setItem(scopedKey('rail_liked_tips'), JSON.stringify(liked));
       }
     } catch (e) {
       console.warn('Error saving liked tip', e);
@@ -304,7 +305,7 @@ export default function ArticleCommunityTips({ slug }: ArticleCommunityTipsProps
 
       // Offline / Local seed fallback
       try {
-        const localKey = `rail_article_tips_${slug}`;
+        const localKey = scopedKey(`rail_article_tips_${slug}`);
         const cached = localStorage.getItem(localKey);
         if (cached && isMounted) {
           const parsed = JSON.parse(cached);
@@ -412,7 +413,7 @@ export default function ArticleCommunityTips({ slug }: ArticleCommunityTipsProps
     const updated = [localNewTip, ...tips];
     setTips(updated);
     try {
-      localStorage.setItem(`rail_article_tips_${slug}`, JSON.stringify(updated));
+      localStorage.setItem(scopedKey(`rail_article_tips_${slug}`), JSON.stringify(updated));
     } catch (e) {
       console.warn('Local storage write error:', e);
     }
