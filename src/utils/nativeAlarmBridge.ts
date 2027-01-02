@@ -262,6 +262,36 @@ export const updateNativeTrainDistance = async (distanceKm: number) => {
   return null;
 };
 
+export const saveNativeRefreshToken = async (token: string): Promise<boolean> => {
+  if (!isNativeApp() || !token || !token.trim()) return false;
+  try {
+    const res = await callNative('saveSecureRefreshToken', { token: token.trim() });
+    return Boolean(res?.saved);
+  } catch (e) {
+    console.warn('Could not save refresh token to Android Keystore:', e);
+    return false;
+  }
+};
+
+export const getNativeRefreshToken = async (): Promise<string | null> => {
+  if (!isNativeApp()) return null;
+  try {
+    const res = await callNative('getSecureRefreshToken', {});
+    return res?.token && String(res.token).trim() ? String(res.token).trim() : null;
+  } catch {
+    return null;
+  }
+};
+
+export const clearNativeRefreshToken = async (): Promise<void> => {
+  if (!isNativeApp()) return;
+  try {
+    await callNative('clearSecureRefreshToken', {});
+  } catch {
+    // Ignore cleanup errors
+  }
+};
+
 export const startNativeAlarm = async (options?: {
   title?: string;
   body?: string;

@@ -5,6 +5,8 @@
  *   so no private account data leaks to guests or other users on the same device.
  * Device-only hardware prefs (custom ringtones, alarms, language) stay unscoped.
  */
+import { clearNativeRefreshToken } from './nativeAlarmBridge';
+
 const AUTH_AND_SENSITIVE_KEYS = [
   'accessToken',
   'username',
@@ -58,6 +60,7 @@ export function clearSessionAndUserLocalData(): void {
     for (const k of keysToRemove) {
       localStorage.removeItem(k);
     }
+    clearNativeRefreshToken().catch(() => {});
     window.dispatchEvent(new CustomEvent('search-history-updated'));
     window.dispatchEvent(new CustomEvent('rail-auth-changed'));
   } catch {

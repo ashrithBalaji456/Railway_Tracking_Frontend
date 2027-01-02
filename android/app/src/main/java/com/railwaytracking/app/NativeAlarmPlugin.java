@@ -21,6 +21,8 @@ import android.util.Log;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
+import androidx.security.crypto.EncryptedSharedPreferences;
+import androidx.security.crypto.MasterKey;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -1423,5 +1425,71 @@ public class NativeAlarmPlugin extends Plugin {
         ret.put("simSpeed", (double) prefs.getFloat("simSpeed", 1.0f));
         ret.put("firedKeys", prefs.getString("firedKeys", ""));
         call.resolve(ret);
+    }
+
+    // ==================== ANDROID KEYSTORE SECURE REFRESH TOKEN STORAGE ====================
+
+    private android.content.SharedPreferences getEncryptedAuthPrefs(Context context) throws Exception {
+        MasterKey masterKey = new MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build();
+        return EncryptedSharedPreferences.create(
+                context,
+                "railtrack_secure_auth",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        );
+    }
+
+    @PluginMethod
+    public void saveSecureRefreshToken(PluginCall call) {
+        String token = call.getString("token", "");
+        if (token == null || token.trim().isEmpty()) {
+            call.reject("token is required");
+            return;
+        }
+        try {
+            android.content.SharedPreferences securePrefs = getEncryptedAuthPrefs(getContext());
+            securePrefs.edit().putString("refresh_token", token.trim()).apply();
+            JSObject ret = new JSObject();
+            ret.put("saved", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            Log.e(TAG, "Failed saving refresh token to Android Keystore: " + e.getMessage());
+            call.reject("Secure storage unavailable: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getSecureRefreshToken(PluginCall call) {
+        try {
+            android.content.SharedPreferences securePrefs = getEncryptedAuthPrefs(getContext());
+            String token = securePrefs.getString("refresh_token", "");
+            JSObject ret = new JSObject();
+            ret.put("token", token != null ? token : "");
+            call.resolve(ret);
+        } catch (Exception e) {
+            Log.w(TAG, "Failed reading refresh token from Android Keystore: " + e.getMessage());
+            JSObject ret = new JSObject();
+            ret.put("token", "");
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void clearSecureRefreshToken(PluginCall call) {
+        try {
+            android.content.SharedPreferences securePrefs = getEncryptedAuthPrefs(getContext());
+            securePrefs.edit().remove("refresh_token").apply();
+            JSObject ret = new JSObject();
+            ret.put("cleared", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            Log.w(TAG, "Failed clearing refresh token from Android Keystore: " + e.getMessage());
+            JSObject ret = new JSObject();
+            ret.put("cleared", false);
+            call.resolve(ret);
+        }
     }
 }

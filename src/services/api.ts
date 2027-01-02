@@ -1,21 +1,86 @@
 import axios from 'axios';
 import { clearSessionAndUserLocalData } from '../utils/userSessionCleanup';
+import {
+  getNativeRefreshToken,
+  isNativeApp,
+  saveNativeRefreshToken,
+} from '../utils/nativeAlarmBridge';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://railway-tracking-backend-gwa2.onrender.com';
 
+// On hosted web (e.g. Vercel), route REST calls through same-origin /api rewrite proxy
+// so HttpOnly; Secure; SameSite=Strict refresh cookies work across Safari, Brave & Chrome.
+// Android APK and local dev call API_BASE_URL directly; SSE streams continue using API_BASE_URL.
+function resolveRestBaseUrl(): string {
+  if (typeof window === 'undefined' || isNativeApp()) return API_BASE_URL;
+  if (import.meta.env.VITE_DISABLE_SAME_ORIGIN_PROXY === 'true') return API_BASE_URL;
+  const host = window.location.hostname;
+  const isLocal = host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.');
+  return isLocal ? API_BASE_URL : '';
+}
+
+const REST_BASE_URL = resolveRestBaseUrl();
+
 const api = axios.create({
-  baseURL: `${API_BASE_URL}`,
+  baseURL: REST_BASE_URL,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
   },
 });
 
-// Interceptor to inject JWT token
+// Single-flight refresh promise prevents parallel 401s from rotating twice (false replay alarm)
+let refreshInFlight: Promise<string | null> | null = null;
+
+async function requestNewAccessToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const native = isNativeApp();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      let body: Record<string, string> = {};
+      if (native) {
+        const storedRefresh = await getNativeRefreshToken();
+        if (!storedRefresh) return null;
+        headers['X-Client-Platform'] = 'android';
+        body = { refreshToken: storedRefresh };
+      }
+      const res = await axios.post(`${REST_BASE_URL}/api/v1/auth/refresh`, body, {
+        withCredentials: true,
+        headers,
+      });
+      const data = res?.data?.data;
+      if (!res?.data?.success || !data?.token) return null;
+      localStorage.setItem('accessToken', data.token);
+      if (native && data.refreshToken) {
+        await saveNativeRefreshToken(data.refreshToken);
+      }
+      return data.token as string;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+// Interceptor to inject JWT token (and identify native Android APK for Keystore mode)
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('accessToken');
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
+    }
+    if (config.headers) {
+      config.headers['X-Requested-With'] = 'XMLHttpRequest';
+      if (isNativeApp()) {
+        config.headers['X-Client-Platform'] = 'android';
+      }
     }
     return config;
   },
@@ -24,12 +89,34 @@ api.interceptors.request.use(
   }
 );
 
-// Response interceptor to handle token expiry / errors
+// Response interceptor: single-flight silent refresh on 401 before clearing session
 api.interceptors.response.use(
   (response) => response.data,
-  (error) => {
-    const isAuthRequest = error.config?.url?.includes('/api/v1/auth/');
-    if (error.response && error.response.status === 401 && !isAuthRequest) {
+  async (error) => {
+    const originalConfig = error.config;
+    const isAuthRequest = originalConfig?.url?.includes('/api/v1/auth/');
+    const hadSessionToken = Boolean(localStorage.getItem('accessToken'));
+
+    if (
+      error.response &&
+      error.response.status === 401 &&
+      !isAuthRequest &&
+      originalConfig &&
+      !originalConfig._retryAfterRefresh &&
+      hadSessionToken
+    ) {
+      originalConfig._retryAfterRefresh = true;
+      const freshToken = await requestNewAccessToken();
+      if (freshToken) {
+        originalConfig.headers = originalConfig.headers || {};
+        originalConfig.headers.Authorization = `Bearer ${freshToken}`;
+        return api.request(originalConfig);
+      }
+      clearSessionAndUserLocalData();
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
+    } else if (error.response && error.response.status === 401 && !isAuthRequest) {
       clearSessionAndUserLocalData();
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';

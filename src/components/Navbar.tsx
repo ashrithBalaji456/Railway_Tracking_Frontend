@@ -7,6 +7,8 @@ import AlarmCockpitModal from './AlarmCockpitModal';
 import CurvedSelect from './CurvedSelect';
 import { useModalBackGesture } from '../utils/modalBackGesture';
 import { clearSessionAndUserLocalData } from '../utils/userSessionCleanup';
+import { getNativeRefreshToken, isNativeApp } from '../utils/nativeAlarmBridge';
+import api from '../services/api';
 
 export default function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
@@ -43,7 +45,13 @@ export default function Navbar() {
   const token = localStorage.getItem('accessToken');
   const username = localStorage.getItem('username');
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      const nativeRefresh = isNativeApp() ? await getNativeRefreshToken() : null;
+      await api.post('/api/v1/auth/logout', nativeRefresh ? { refreshToken: nativeRefresh } : {});
+    } catch {
+      // Proceed with local cleanup even if offline
+    }
     clearSessionAndUserLocalData();
     navigate('/login');
   };

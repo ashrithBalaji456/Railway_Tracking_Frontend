@@ -4,6 +4,7 @@ import { Lock, User, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import api from '../services/api';
 import { notifyAuthChanged } from '../utils/userSessionCleanup';
 import { syncBookmarksFromCloud } from '../utils/bookmarkUtils';
+import { isNativeApp, saveNativeRefreshToken } from '../utils/nativeAlarmBridge';
 
 export default function Login() {
   const [username, setUsername] = useState('');
@@ -42,6 +43,9 @@ export default function Login() {
         localStorage.setItem('email', response.data.email);
         localStorage.setItem('userId', response.data.id.toString());
         localStorage.setItem('roles', JSON.stringify(response.data.roles));
+        if (isNativeApp() && response.data.refreshToken) {
+          await saveNativeRefreshToken(response.data.refreshToken);
+        }
         notifyAuthChanged();
         syncBookmarksFromCloud().catch(() => {});
         navigate(from, { replace: true });
